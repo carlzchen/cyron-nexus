@@ -32,9 +32,12 @@ function renderProjects() {
 }
 
 async function openCreateForm() {
-  const user = userEvent.setup();
+  // `delay: null` removes userEvent's per-event wait; AntD's Modal/Input emit a
+  // lot of updates under jsdom and the default pacing makes CI runs exceed the
+  // Vitest timeout.
+  const user = userEvent.setup({ delay: null });
   await user.click(screen.getByTestId("new-project-button"));
-  await user.type(screen.getByPlaceholderText("搜索发行人名称"), "甲科技{enter}");
+  await user.type(screen.getByPlaceholderText("搜索发行人名称"), "甲{enter}");
   await user.click(await screen.findByTestId("issuer-choice-100001"));
   await user.click(screen.getByText("项目组一"));
   return user;
@@ -72,7 +75,7 @@ describe("new project", () => {
       group_id: GROUP_ID,
       title: "甲科技股份有限公司",
     });
-  });
+  }, 20_000);
 
   test("AC4: 409 PROJECT_EXISTS without existing_project_id explains the duplicate", async () => {
     server.use(
@@ -93,5 +96,5 @@ describe("new project", () => {
     expect(screen.queryByTestId("existing-project-link")).not.toBeInTheDocument();
     // The form stays open so the user can pick another issuer.
     expect(screen.getByTestId("create-project-submit")).toBeInTheDocument();
-  });
+  }, 20_000);
 });
