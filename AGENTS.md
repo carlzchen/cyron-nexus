@@ -14,6 +14,7 @@
 
 ## 硬性规则
 
+0. **只在当前工作目录（你的 worktree）里工作**。所有文件路径用相对路径；不要 `cd` 到其他目录，不要用 `git -C <其他路径>`，不要读写 `../` 之外或任何以 `/Users/` 开头的路径。主仓库的 main 分支禁止提交（有钩子拦截）。
 1. **只改你的 `owned_paths`**。任务条目里的 `owned_paths` 是你唯一可以新增或修改文件的地方。CI 会逐个文件检查，越界的 PR 一定不过。
 2. **不准改**：`contracts/`、`db/migrations/`、`planning/`、`Makefile`、`.github/`、`.claude/`、`pipeline/`、`AGENTS.md`、`CLAUDE.md`、`README.md`、`opencode.json`、`.gitignore`，以及依赖清单和锁文件（除非任务条目的 `allow_paths` 明确列出）。需要新依赖就写进 `.pipeline/blocked.md`。
 3. **契约是法律**。接口路径、字段名、类型、错误码完全照 `contracts/` 写，不改名、不加字段、不"顺手优化"。
