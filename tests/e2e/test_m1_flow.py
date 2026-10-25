@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import psycopg
@@ -298,10 +298,11 @@ def _install_real_steps(monkeypatch: pytest.MonkeyPatch, org_id: uuid.UUID) -> N
 
     def http_client(name: str, base_url: str = "", read_timeout_s: float | None = None) -> httpx.Client:
         del base_url, read_timeout_s
+        # TestClient is an httpx.Client at runtime but starlette's stubs do not advertise it.
         if name == "graph":
-            return TestClient(graph_app, base_url="http://graph")
+            return cast(httpx.Client, TestClient(graph_app, base_url="http://graph"))
         if name == "rules":
-            return TestClient(rules_app, base_url="http://rules")
+            return cast(httpx.Client, TestClient(rules_app, base_url="http://rules"))
         raise AssertionError(f"unexpected internal dependency in the e2e run: {name!r}")
 
     monkeypatch.setattr(graph_flow, "run_step", _real_step)
