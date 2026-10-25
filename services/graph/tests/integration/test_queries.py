@@ -164,6 +164,54 @@ def test_ac5_private_edge_of_another_org_is_invisible(seed) -> None:
     assert private_key in {edge["edge_key"] for edge in own.json()["edges"]}
 
 
+def test_registry_derived_entity_is_queryable(seed) -> None:
+    org_id = seed.org()
+    issuer = seed.entity(org_id, "company", "发行人甲股份有限公司")
+    registry_holder = seed.entity(org_id, "company", "登记股东R有限公司")
+    project_id = seed.project(org_id, issuer_id=issuer)
+    seed.registry_fact(
+        org_id,
+        issuer,
+        fact_kind="shareholder",
+        payload={
+            "holders": [
+                {
+                    "holder_name": "登记股东R有限公司",
+                    "holder_type": "company",
+                    "ratio": {"value": "0.12"},
+                }
+            ]
+        },
+    )
+    build = seed.build(org_id, project_id)
+    assert build["neo4j_written"] is True
+    registry_key = types.edge_key(None, registry_holder, issuer, "HOLDS")
+    assert seed.edge_row(org_id, registry_key) is not None
+
+    client = seed.client(org_id)
+    graph = client.get(f"/internal/graph/projects/{project_id}/subgraph", params={"depth": 2})
+    assert graph.status_code == 200, graph.text
+    assert str(registry_holder) in {node["id"] for node in graph.json()["nodes"]}
+
+    neighbors = client.post(
+        "/internal/graph/neighbors",
+        json={"project_id": str(project_id), "entity_ids": [str(registry_holder)]},
+    )
+    assert neighbors.status_code == 200, neighbors.text
+    assert registry_key in {edge["edge_key"] for edge in neighbors.json()["edges"]}
+
+    paths = client.post(
+        "/internal/graph/paths",
+        json=_body(project_id, [registry_holder], [issuer], max_hops=1),
+    )
+    assert paths.status_code == 200, paths.text
+    assert paths.json()["paths"][0]["steps"][0]["edge_key"] == registry_key
+
+    edge = client.get(f"/internal/graph/edges/{registry_key}", params={"project_id": str(project_id)})
+    assert edge.status_code == 200, edge.text
+    assert edge.json()["edge"]["rel_type"] == "HOLDS"
+
+
 def test_cycles_terminate_and_limit_sets_truncated(seed) -> None:
     org_id = seed.org()
     issuer = seed.entity(org_id, "company", "发行人甲股份有限公司")

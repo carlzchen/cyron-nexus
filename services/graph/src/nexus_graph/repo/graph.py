@@ -7,9 +7,11 @@ from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from nexus_common.context import actor_var
 from nexus_common.db import Repository
 from nexus_common.models import (
     Entity,
@@ -86,9 +88,8 @@ def project_entity_ids(
 ) -> set[uuid.UUID]:
     """Entities that belong to this project's subgraph.
 
-    The graph itself is org-wide; a project's subgraph is the set of entities referenced by the
-    project's own verified facts plus the issuer (plan.md T18: entity/edge must belong to the
-    project subgraph).
+    Must match what `build_project` writes: issuer + entities referenced by verified facts +
+    entities resolved from registry facts attached to those entities.
     """
     ids: set[uuid.UUID] = set()
     if project.issuer_entity_id is not None:
@@ -98,6 +99,9 @@ def project_entity_ids(
             ids.add(fact.subject_entity_id)
         if fact.object_entity_id is not None:
             ids.add(fact.object_entity_id)
+    entities = entities_by_ids(session, ids)
+    registry = registry_facts_for_entities(session, entities)
+    ids.update(registry_target_entities(session, registry))
     return ids
 
 
@@ -113,6 +117,51 @@ def registry_facts_for_entities(session: Session, entity_ids: Iterable[uuid.UUID
             )
         ).all()
     )
+
+
+def registry_mentions(registry: RegistryFact) -> list[tuple[str, str | None]]:
+    """Names (and optional unique ids) a registry payload contributes to the graph.
+
+    Shared by `build_project` (target resolution) and `project_entity_ids` (membership
+    validation), so registry-derived entities that were written are also queryable.
+    """
+    payload: dict[str, Any] = registry.payload or {}
+    mentions: list[tuple[str, str | None]] = []
+
+    def add(name: Any, uscc: Any = None) -> None:
+        if name:
+            mentions.append((str(name), str(uscc) if uscc else None))
+
+    if registry.fact_kind == "shareholder":
+        for holder in payload.get("holders") or ():
+            add(holder.get("holder_name"), holder.get("holder_uscc"))
+    elif registry.fact_kind == "officer":
+        for officer in payload.get("officers") or ():
+            add(officer.get("person_name"))
+    elif registry.fact_kind == "investment":
+        for investee in payload.get("investees") or ():
+            add(investee.get("investee_name"), investee.get("investee_uscc"))
+    elif registry.fact_kind == "ubo":
+        for owner in payload.get("owners") or ():
+            add(owner.get("person_name"))
+    elif registry.fact_kind == "parent":
+        add(payload.get("parent_name"))
+    elif registry.fact_kind == "basic":
+        add(payload.get("legal_rep"))
+    return mentions
+
+
+def registry_target_entities(
+    session: Session, registry_facts: Iterable[RegistryFact]
+) -> dict[uuid.UUID, Entity]:
+    """Resolve every registry mention to an existing visible entity (same rules as build)."""
+    targets: dict[uuid.UUID, Entity] = {}
+    for registry in registry_facts:
+        for name, uscc in registry_mentions(registry):
+            entity = resolve_entity(session, name=name, uscc=uscc)
+            if entity is not None:
+                targets[entity.id] = entity
+    return targets
 
 
 def resolve_entity(
@@ -183,6 +232,7 @@ def upsert_edge(
     org_id: uuid.UUID | None,
     as_of: date | None,
 ) -> GraphEdge:
+    actor = actor_var.get()
     values: dict[str, Any] = {
         "edge_key": edge_key,
         "src_entity_id": src,
@@ -194,23 +244,33 @@ def upsert_edge(
         "provider": provider,
         "org_id": org_id,
         "as_of": as_of,
+        "created_by": actor,
+        "updated_by": actor,
     }
-    return GraphEdgeRepo(session).upsert(
-        ["edge_key"],
-        values,
-        index_where="is_deleted = 0",
-        update_fields=[
-            "src_entity_id",
-            "dst_entity_id",
-            "rel_type",
-            "strength",
-            "props",
-            "fact_ids",
-            "provider",
-            "org_id",
-            "as_of",
-        ],
-    )
+    stmt: Any = pg_insert(GraphEdge).values(**values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["edge_key"],
+        index_where=text("is_deleted = 0"),
+        set_={
+            "src_entity_id": stmt.excluded.src_entity_id,
+            "dst_entity_id": stmt.excluded.dst_entity_id,
+            "rel_type": stmt.excluded.rel_type,
+            "strength": stmt.excluded.strength,
+            "props": stmt.excluded.props,
+            # An edge backed by facts from several documents keeps every source fact; a plain
+            # `fact_ids = excluded.fact_ids` would drop the earlier document's evidence.
+            "fact_ids": text("ARRAY(SELECT DISTINCT unnest(graph_edges.fact_ids || EXCLUDED.fact_ids))"),
+            "provider": stmt.excluded.provider,
+            "org_id": stmt.excluded.org_id,
+            "as_of": stmt.excluded.as_of,
+            "updated_by": stmt.excluded.updated_by,
+        },
+    ).returning(*GraphEdge.__table__.c)
+    row = session.execute(stmt).one()
+    obj = session.get(GraphEdge, row.id, populate_existing=True)
+    if obj is None:  # pragma: no cover - RETURNING just produced it
+        raise LookupError("graph_edges row disappeared after upsert")
+    return obj
 
 
 def project_linked_edges(

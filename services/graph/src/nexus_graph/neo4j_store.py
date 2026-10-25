@@ -203,6 +203,21 @@ class Neo4jStore:
                     edges=payload,
                 ).consume()
 
+    def delete_edges(self, edge_keys: Sequence[str]) -> None:
+        """Remove retired snapshot edges so Neo4j never serves edges PG has soft-deleted."""
+        keys = list(dict.fromkeys(edge_keys))
+        if not keys:
+            return
+        with self._driver_instance().session() as session:
+            session.run(
+                """
+                UNWIND $keys AS key
+                MATCH ()-[r:REL {edge_key: key}]-()
+                DELETE r
+                """,
+                keys=keys,
+            ).consume()
+
     def subgraph(
         self,
         *,

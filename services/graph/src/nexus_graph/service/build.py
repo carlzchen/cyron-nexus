@@ -313,12 +313,13 @@ def _edges_from_registry(
         if entity is None:
             continue
         payload: Mapping[str, Any] = registry.payload or {}
-        entries: list[tuple[str, dict[str, Any]]] = []
+        entries: list[tuple[str, str | None, dict[str, Any]]] = []
         if registry.fact_kind == "shareholder":
             for holder in payload.get("holders") or ():
                 entries.append(
                     (
                         str(holder.get("holder_name") or ""),
+                        holder.get("holder_uscc"),
                         {
                             "ratio": _as_decimal(holder.get("ratio")),
                             "holder_uscc": holder.get("holder_uscc"),
@@ -330,6 +331,7 @@ def _edges_from_registry(
                 entries.append(
                     (
                         str(officer.get("person_name") or ""),
+                        None,
                         {"position_text": officer.get("position_text")},
                     )
                 )
@@ -338,6 +340,7 @@ def _edges_from_registry(
                 entries.append(
                     (
                         str(investee.get("investee_name") or ""),
+                        investee.get("investee_uscc"),
                         {
                             "ratio": _as_decimal(investee.get("ratio")),
                             "investee_uscc": investee.get("investee_uscc"),
@@ -349,6 +352,7 @@ def _edges_from_registry(
                 entries.append(
                     (
                         str(owner.get("person_name") or ""),
+                        None,
                         {
                             "ratio": _as_decimal(owner.get("ratio")),
                             "control_type": owner.get("control_type"),
@@ -359,20 +363,19 @@ def _edges_from_registry(
             entries.append(
                 (
                     str(payload.get("parent_name") or ""),
+                    None,
                     {"relation": payload.get("relation"), "parent_lei": payload.get("parent_lei")},
                 )
             )
         elif registry.fact_kind == "basic":
             legal_rep = payload.get("legal_rep")
             if legal_rep:
-                entries.append((str(legal_rep), {}))
+                entries.append((str(legal_rep), None, {}))
 
-        for name, extra in entries:
+        for name, lookup_uscc, extra in entries:
             if not name:
                 continue
-            target = repo.resolve_entity(session, name=name, uscc=extra.get("holder_uscc"))
-            if target is None:
-                target = repo.resolve_entity(session, name=name)
+            target = repo.resolve_entity(session, name=name, uscc=lookup_uscc)
             if target is None or target.id == entity.id:
                 continue
             entities[target.id] = target
@@ -449,8 +452,11 @@ def _nodes_for(
     return sorted(nodes, key=lambda node: str(node.id))
 
 
-def _write_pg(org_id: uuid.UUID, edges: Sequence[Edge], all_fact_ids: Sequence[uuid.UUID]) -> int:
+def _write_pg(
+    org_id: uuid.UUID, edges: Sequence[Edge], all_fact_ids: Sequence[uuid.UUID]
+) -> tuple[int, list[str]]:
     retired = 0
+    retired_keys: list[str] = []
     by_scope: dict[uuid.UUID | None, list[Edge]] = {None: [], org_id: []}
     for edge in edges:
         by_scope.setdefault(edge.org_id, []).append(edge)
@@ -478,7 +484,8 @@ def _write_pg(org_id: uuid.UUID, edges: Sequence[Edge], all_fact_ids: Sequence[u
                 if row.edge_key not in keys:
                     repo.GraphEdgeRepo(session).soft_delete(row.id)
                     retired += 1
-    return retired
+                    retired_keys.append(row.edge_key)
+    return retired, retired_keys
 
 
 def build_project_graph(
@@ -520,11 +527,17 @@ def build_project_graph(
         entities.update(extra_entities)
     nodes = _nodes_for(entities, edges, project.issuer_entity_id)
 
-    retired = _write_pg(project_org, edges, all_fact_ids)
+    retired, retired_keys = _write_pg(project_org, edges, all_fact_ids)
 
     neo4j_written = False
     store = get_neo4j_store()
-    result = call_neo4j(lambda: store.upsert_graph(nodes, edges))
+
+    def write_neo4j() -> None:
+        store.upsert_graph(nodes, edges)
+        if retired_keys:
+            store.delete_edges(retired_keys)
+
+    result = call_neo4j(write_neo4j)
     if result is not FALLBACK:
         neo4j_written = True
     else:

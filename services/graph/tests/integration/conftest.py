@@ -5,13 +5,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from nexus_common import degrade
 from nexus_common.auth import Principal, internal_principal
@@ -26,6 +26,7 @@ from nexus_common.models import (
     Project,
     ProjectDocument,
     ProjectGroup,
+    RegistryFact,
 )
 from nexus_common.resilience import reset_breakers
 from nexus_common.resilience._redis import redis_client
@@ -66,6 +67,10 @@ class _ExtractionRunRepo(Repository[ExtractionRun]):
 
 class _FactRepo(Repository[Fact]):
     model = Fact
+
+
+class _RegistryFactRepo(Repository[RegistryFact]):
+    model = RegistryFact
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -220,6 +225,42 @@ class Seed:
                 object_entity_id=object_,
             )
             return fact.id
+
+    def registry_fact(
+        self,
+        org_id: uuid.UUID,
+        entity_id: uuid.UUID,
+        *,
+        fact_kind: str,
+        payload: dict[str, Any],
+        provider: str = "fixture",
+        public: bool = True,
+    ) -> uuid.UUID:
+        scope = None if public else org_id
+        now = datetime.now(UTC)
+        with task_context(scope, "svc:test"), session_scope(scope) as session:
+            row = _RegistryFactRepo(session).add(
+                org_id=scope,
+                entity_id=entity_id,
+                provider=provider,
+                fact_kind=fact_kind,
+                payload=payload,
+                raw_digest=uuid.uuid4().hex * 2,
+                queried_at=now,
+                valid_until=now + timedelta(days=30),
+            )
+            return row.id
+
+    def delete_fact(self, org_id: uuid.UUID, fact_id: uuid.UUID, *, public: bool = True) -> None:
+        scope = None if public else org_id
+        with task_context(scope, "svc:test"), session_scope(scope) as session:
+            session.execute(update(Fact).where(Fact.id == fact_id).values(is_deleted=1))
+
+    def edge_row(self, org_id: uuid.UUID, edge_key: str) -> GraphEdge | None:
+        with session_scope(org_id) as session:
+            return session.scalars(
+                select(GraphEdge).where(GraphEdge.edge_key == edge_key, GraphEdge.is_deleted == 0)
+            ).first()
 
     def edge(
         self,

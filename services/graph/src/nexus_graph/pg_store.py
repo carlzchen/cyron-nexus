@@ -191,6 +191,17 @@ class PgStore:
                    AND (e.src_entity_id = w.last_id OR e.dst_entity_id = w.last_id)
                  WHERE w.hops < :max_hops
                    AND NOT (e.id = ANY(w.edge_ids))
+                   AND NOT (w.last_id = ANY(CAST(:exclude AS uuid[])))
+                   AND (
+                        (CASE WHEN e.src_entity_id = w.last_id
+                              THEN e.dst_entity_id ELSE e.src_entity_id END)
+                            = ANY(CAST(:targets AS uuid[]))
+                     OR NOT (
+                        (CASE WHEN e.src_entity_id = w.last_id
+                              THEN e.dst_entity_id ELSE e.src_entity_id END)
+                            = ANY(CAST(:exclude AS uuid[]))
+                        )
+                   )
                    AND (e.org_id IS NULL OR e.org_id = CAST(:org AS uuid))
                    AND (:include_weak OR e.strength <> 'weak')
                    AND (CAST(:rel_types AS text[]) IS NULL
@@ -237,9 +248,7 @@ class PgStore:
                 current = row["start_id"]
                 steps: list[Edge] = []
                 edge_seq = row["edge_ids"]
-                for index, edge_id in enumerate(edge_seq):
-                    if index > 0 and index < len(edge_seq) and current in exclude:
-                        break
+                for edge_id in edge_seq:
                     edge_row = edge_rows.get(edge_id)
                     if edge_row is None:
                         break
