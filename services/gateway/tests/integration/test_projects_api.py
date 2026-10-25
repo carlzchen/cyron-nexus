@@ -373,31 +373,39 @@ def test_ac1_create_project_starts_run_and_creator_is_analyst_member(
 
     assert response.status_code == 201
     body = response.json()
-    assert body["issuer_key"] == "sse:SSE001"
-    assert body["scenario"] == "cn_ipo"
-    assert body["board"] == "star"
-    assert body["exchange"] == "sse"
-    assert body["external_ref"] == "SSE001"
-    assert body["title"] == ISSUER["name"]
-    assert body["group_id"] == str(seed.group.id)
-    assert body["confidentiality"] == "normal"
-    assert body["status"] == "ingesting"
-    assert body["current_run_no"] == 1
-    uuid.UUID(body["id"])
+    new_id = uuid.UUID(body["id"])
 
     assert ingest_route.call_count == 1
     assert agent_route.call_count == 1
 
+    # AC1 is asserted against the database, which is the source of truth (the agent mock writes nothing).
     with session_scope(seed.org.id) as session:
-        project = session.execute(select(Project).where(Project.id == uuid.UUID(body["id"]))).scalar_one()
+        project = session.execute(select(Project).where(Project.id == new_id)).scalar_one()
+        assert project.issuer_key == "sse:SSE001"
+        assert project.scenario == "cn_ipo"
+        assert project.board == "star"
+        assert project.exchange == "sse"
+        assert project.external_ref == "SSE001"
+        assert project.title == ISSUER["name"]
+        assert project.group_id == seed.group.id
+        assert project.confidentiality == "normal"
+        assert project.status == "created"
+        assert project.current_run_no == 0
         assert project.created_by == f"user:{seed.creator.id}"
-        assert project.current_run_no == 1
         members = list(
             session.execute(select(ProjectMember).where(ProjectMember.project_id == project.id))
             .scalars()
             .all()
         )
+        history = list(
+            session.execute(select(ProjectStatusChange).where(ProjectStatusChange.project_id == project.id))
+            .scalars()
+            .all()
+        )
     assert [(member.user_id, member.member_role) for member in members] == [(seed.creator.id, "analyst")]
+    assert history == []
+    assert body["status"] == "created"
+    assert body["current_run_no"] == 0
 
 
 @respx.mock
@@ -426,6 +434,47 @@ def test_ac2_restricted_project_returns_501(owner_engine: Engine, client: TestCl
             session.execute(select(Project).where(Project.issuer_key == "sse:SSE001")).scalars().first()
             is None
         )
+
+
+@respx.mock
+def test_create_project_does_not_write_agent_status(owner_engine: Engine, client: TestClient) -> None:
+    seed = _seed(owner_engine)
+    respx.get(f"{INGEST_URL}/internal/ingest/issuers/sse/SSE001").mock(
+        return_value=httpx.Response(200, json=ISSUER)
+    )
+
+    def accepted_with_arbitrary_state(request: httpx.Request) -> httpx.Response:
+        project_id = request.url.path.split("/")[-2]
+        return httpx.Response(
+            202,
+            json={"project_id": project_id, "run_no": 7, "status": "done"},
+        )
+
+    respx.post(url__regex=rf"{AGENT_URL}/internal/agent/projects/[0-9a-f-]+/runs").mock(
+        side_effect=accepted_with_arbitrary_state
+    )
+
+    response = client.post(
+        "/api/v1/projects",
+        json={"exchange": "sse", "external_ref": "SSE001", "group_id": str(seed.group.id)},
+        headers=_creator_headers(seed),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["status"] == "created"
+    assert body["current_run_no"] == 0
+
+    with session_scope(seed.org.id) as session:
+        project = session.execute(select(Project).where(Project.id == uuid.UUID(body["id"]))).scalar_one()
+        history = list(
+            session.execute(select(ProjectStatusChange).where(ProjectStatusChange.project_id == project.id))
+            .scalars()
+            .all()
+        )
+    assert project.status == "created"
+    assert project.current_run_no == 0
+    assert history == []
 
 
 @respx.mock
@@ -635,6 +684,9 @@ def test_start_run_from_reviewing_is_invalid_state(owner_engine: Engine, client:
 def test_cancel_run_marks_run_cancelled_and_project_partial(owner_engine: Engine, client: TestClient) -> None:
     seed = _seed(owner_engine)
     with session_scope(seed.org.id) as session:
+        project = session.get(Project, seed.project.id)
+        assert project is not None
+        project.status = "ingesting"
         run = _add(
             session,
             ProjectRun,
@@ -674,6 +726,48 @@ def test_cancel_run_marks_run_cancelled_and_project_partial(owner_engine: Engine
     assert stored_run.status == "cancelled"
     assert stored_task is not None
     assert stored_task.status == "cancelled"
+    assert project is not None
+    assert project.status == "partial"
+    assert len(history) == 1
+    assert history[0].from_status == "ingesting"
+    assert history[0].to_status == "partial"
+
+
+def test_cancel_run_from_reviewing_sets_partial(owner_engine: Engine, client: TestClient) -> None:
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        project = session.get(Project, seed.project.id)
+        assert project is not None
+        project.status = "reviewing"
+        _add(
+            session,
+            ProjectRun,
+            org_id=seed.org.id,
+            project_id=seed.project.id,
+            run_no=1,
+            status="interrupted",
+        )
+
+    response = client.post(
+        f"/api/v1/projects/{seed.project.id}/runs/current:cancel",
+        headers=_creator_headers(seed),
+    )
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "partial"
+    with session_scope(seed.org.id) as session:
+        project = session.get(Project, seed.project.id)
+        history = list(
+            session.execute(
+                select(ProjectStatusChange).where(
+                    ProjectStatusChange.project_id == seed.project.id,
+                    ProjectStatusChange.from_status == "reviewing",
+                    ProjectStatusChange.to_status == "partial",
+                )
+            )
+            .scalars()
+            .all()
+        )
     assert project is not None
     assert project.status == "partial"
     assert len(history) == 1
@@ -732,6 +826,49 @@ def test_adding_an_analyst_as_reviewer_is_forbidden(owner_engine: Engine, client
     )
     assert response.status_code == 409
     assert response.json()["code"] == "SELF_REVIEW_FORBIDDEN"
+
+
+def test_adding_a_reviewer_as_analyst_is_forbidden(owner_engine: Engine, client: TestClient) -> None:
+    seed = _seed(owner_engine)
+    added = client.post(
+        f"/api/v1/projects/{seed.project.id}/members",
+        json={"user_id": str(seed.outsider.id), "member_role": "reviewer"},
+        headers=_creator_headers(seed),
+    )
+    assert added.status_code == 201
+
+    response = client.post(
+        f"/api/v1/projects/{seed.project.id}/members",
+        json={"user_id": str(seed.outsider.id), "member_role": "analyst"},
+        headers=_creator_headers(seed),
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "SELF_REVIEW_FORBIDDEN"
+
+
+def test_remove_member_from_another_project_is_not_found(owner_engine: Engine, client: TestClient) -> None:
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        foreign_member = _add(
+            session,
+            ProjectMember,
+            org_id=seed.org.id,
+            project_id=seed.other_project.id,
+            user_id=seed.outsider.id,
+            member_role="analyst",
+        )
+
+    response = client.delete(
+        f"/api/v1/projects/{seed.project.id}/members/{foreign_member.id}",
+        headers=_creator_headers(seed),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "MEMBER_NOT_FOUND"
+    with session_scope(seed.org.id) as session:
+        stored = session.get(ProjectMember, foreign_member.id)
+    assert stored is not None
+    assert stored.is_deleted == 0
 
 
 def test_create_project_in_foreign_group_is_forbidden(owner_engine: Engine, client: TestClient) -> None:
@@ -1014,3 +1151,73 @@ def test_complete_review_requires_listed_reviewer_and_forwards(
     assert allowed.status_code == 202
     assert allowed.json()["status"] == "done"
     assert route.call_count == 1
+
+
+@respx.mock
+def test_complete_review_as_creator_is_self_review_forbidden(
+    owner_engine: Engine, client: TestClient
+) -> None:
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        _add(
+            session,
+            ProjectMember,
+            org_id=seed.org.id,
+            project_id=seed.project.id,
+            user_id=seed.creator.id,
+            member_role="reviewer",
+        )
+    route = respx.post(f"{AGENT_URL}/internal/agent/projects/{seed.project.id}/review:complete").mock(
+        return_value=httpx.Response(
+            202,
+            json={"project_id": str(seed.project.id), "run_no": 1, "status": "done"},
+        )
+    )
+
+    response = client.post(
+        f"/api/v1/projects/{seed.project.id}/review:complete",
+        headers=_headers(seed, seed.creator, roles=["analyst", "reviewer"], groups=["g1"]),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "SELF_REVIEW_FORBIDDEN"
+    assert route.call_count == 0
+
+
+@respx.mock
+def test_complete_review_as_analyst_member_is_self_review_forbidden(
+    owner_engine: Engine, client: TestClient
+) -> None:
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        _add(
+            session,
+            ProjectMember,
+            org_id=seed.org.id,
+            project_id=seed.project.id,
+            user_id=seed.outsider.id,
+            member_role="analyst",
+        )
+        _add(
+            session,
+            ProjectMember,
+            org_id=seed.org.id,
+            project_id=seed.project.id,
+            user_id=seed.outsider.id,
+            member_role="reviewer",
+        )
+    route = respx.post(f"{AGENT_URL}/internal/agent/projects/{seed.project.id}/review:complete").mock(
+        return_value=httpx.Response(
+            202,
+            json={"project_id": str(seed.project.id), "run_no": 1, "status": "done"},
+        )
+    )
+
+    response = client.post(
+        f"/api/v1/projects/{seed.project.id}/review:complete",
+        headers=_headers(seed, seed.outsider, roles=["reviewer"], groups=[]),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "SELF_REVIEW_FORBIDDEN"
+    assert route.call_count == 0

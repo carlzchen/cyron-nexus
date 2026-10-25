@@ -9,16 +9,16 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from nexus_common.auth import Principal
-from nexus_common.context import trace_id_var
+from nexus_common.context import task_context, trace_id_var
 from nexus_common.db import session_scope
-from nexus_common.errors import ErrorCode, NexusError
+from nexus_common.errors import NexusError
 from nexus_common.models import (
     AuditLog,
     Document,
@@ -38,6 +38,7 @@ from nexus_common.models import (
     Review,
     User,
 )
+from nexus_common.projects import ALLOWED, transition
 from nexus_contracts.generated.api import (
     DegradeReason,
     Exchange,
@@ -94,18 +95,6 @@ TaskStatusName = Literal["queued", "running", "succeeded", "failed", "dead", "sk
 _RUNNABLE_STATUSES = frozenset({"created", "partial", "done", "failed"})
 _ACTIVE_RUN_STATUSES = ("running", "interrupted")
 _RETRYABLE_TASK_STATUSES = frozenset({"failed", "dead"})
-
-# contracts/openapi.yaml#/components/schemas/ErrorCode contains these codes, but the planner-owned
-# nexus_common.errors.ErrorCode literal has not been regenerated yet. Keep the contract code + status.
-_SELF_REVIEW_FORBIDDEN = "SELF_REVIEW_FORBIDDEN"
-_PROJECT_HAS_REVIEWS = "PROJECT_HAS_REVIEWS"
-_NO_ACTIVE_RUN = "NO_ACTIVE_RUN"
-_MEMBER_NOT_FOUND = "MEMBER_NOT_FOUND"
-
-
-def _contract_error(code: str, detail: str = "", *, status: int, **extra: Any) -> NexusError:
-    """Raise a contract error code that is missing from the (stale) nexus_common ErrorCode literal."""
-    return NexusError(cast(ErrorCode, code), detail, status=status, **extra)
 
 
 def _actor(principal: Principal) -> str:
@@ -313,12 +302,11 @@ def create_project(
     if accepted.project_id != project.id:
         raise NexusError("UPSTREAM_UNAVAILABLE", "agent accepted a different project")
 
+    # The gateway owns neither the run number nor the project status after handing the run to agent.
+    # Re-read the row so the response reflects whatever the owning service committed.
     with session_scope(current.org_id) as session:
         row = session.get(Project, project.id)
         assert row is not None  # just committed
-        row.current_run_no = accepted.run_no
-        row.status = accepted.status.root
-        row.updated_by = _actor(current)
         project = row
     return _project_model(project)
 
@@ -501,10 +489,9 @@ def delete_project(
             select(Review.id).where(Review.project_id == project.id).limit(1)
         ).scalar_one_or_none()
         if has_reviews is not None:
-            raise _contract_error(
-                _PROJECT_HAS_REVIEWS,
+            raise NexusError(
+                "PROJECT_HAS_REVIEWS",
                 "projects with review records cannot be deleted",
-                status=409,
             )
 
         row = session.get(Project, project.id)
@@ -561,10 +548,13 @@ def cancel_run(
             .with_for_update()
         ).scalar_one_or_none()
         if run is None:
-            raise _contract_error(
-                _NO_ACTIVE_RUN,
-                "there is no active run to cancel",
-                status=409,
+            raise NexusError("NO_ACTIVE_RUN", "there is no active run to cancel")
+
+        status_now = project.status
+        if status_now != "partial" and "partial" not in ALLOWED.get(status_now, set()):
+            raise NexusError(
+                "INVALID_PROJECT_STATE",
+                f"cannot cancel a run while the project is {status_now}",
             )
 
         run.status = "cancelled"
@@ -580,28 +570,46 @@ def cancel_run(
             )
             .values(status="cancelled", updated_by=actor)
         )
-
-        row = session.get(Project, project.id)
-        assert row is not None  # load_project() just read it
-        previous = row.status
-        if previous != "partial":
-            row.status = "partial"
-            row.status_reason = "run cancelled"
-            session.add(
-                ProjectStatusChange(
-                    org_id=current.org_id,
-                    project_id=project.id,
-                    from_status=previous,
-                    to_status="partial",
-                    reason="run cancelled",
-                    created_by=actor,
-                )
-            )
-        row.updated_by = actor
         _audit(session, current, "project.run.cancel", "project_run", run.id)
         run_no = run.run_no
 
-    return RunAccepted.model_validate({"project_id": project.id, "run_no": run_no, "status": "partial"})
+    if status_now != "partial":
+        with task_context(current.org_id, actor, project_id=project.id):
+            moved = transition(project.id, status_now, "partial", reason="run cancelled")
+        if not moved:
+            # Somebody else advanced the project first; only "already partial" is an acceptable outcome.
+            with session_scope(current.org_id) as session:
+                refreshed = session.get(Project, project.id)
+            if refreshed is None or refreshed.status != "partial":
+                raise NexusError(
+                    "INVALID_PROJECT_STATE",
+                    "project state changed while cancelling the run",
+                )
+
+    with session_scope(current.org_id) as session:
+        final = session.get(Project, project.id)
+        assert final is not None  # load_project() just read it
+        final_status = final.status
+
+    return RunAccepted.model_validate({"project_id": project.id, "run_no": run_no, "status": final_status})
+
+
+def _is_project_creator(project: Project, user_id: uuid.UUID) -> bool:
+    return project.created_by == f"user:{user_id}"
+
+
+def _has_member_role(session: Any, project_id: uuid.UUID, user_id: uuid.UUID, role: str) -> bool:
+    found = session.execute(
+        select(ProjectMember.id)
+        .where(
+            ProjectMember.project_id == project_id,
+            ProjectMember.user_id == user_id,
+            ProjectMember.member_role == role,
+            ProjectMember.is_deleted == 0,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    return found is not None
 
 
 @router.post(
@@ -616,6 +624,15 @@ def complete_review(
 ) -> RunAccepted:
     project = load_project(project_id, current)
     authorize(current, "review", project)
+    if current.user_id is not None:
+        with session_scope(current.org_id) as session:
+            creator_side = _is_project_creator(project, current.user_id)
+            analyst_side = _has_member_role(session, project.id, current.user_id, "analyst")
+        if creator_side or analyst_side:
+            raise NexusError(
+                "SELF_REVIEW_FORBIDDEN",
+                "a project creator or analyst cannot complete the review of the same project",
+            )
     with Internal(current) as internal:
         return internal.agent.complete_review(project.id)
 
@@ -684,23 +701,18 @@ def add_project_member(
             raise NexusError("USER_NOT_FOUND", "user not found in this organisation")
 
         if role == "reviewer":
-            is_creator = project.created_by == f"user:{body.user_id}"
-            is_analyst = session.execute(
-                select(ProjectMember.id)
-                .where(
-                    ProjectMember.project_id == project.id,
-                    ProjectMember.user_id == body.user_id,
-                    ProjectMember.member_role == "analyst",
-                    ProjectMember.is_deleted == 0,
-                )
-                .limit(1)
-            ).scalar_one_or_none()
-            if is_creator or is_analyst is not None:
-                raise _contract_error(
-                    _SELF_REVIEW_FORBIDDEN,
+            if _is_project_creator(project, body.user_id) or _has_member_role(
+                session, project.id, body.user_id, "analyst"
+            ):
+                raise NexusError(
+                    "SELF_REVIEW_FORBIDDEN",
                     "a project creator or analyst cannot be a reviewer of the same project",
-                    status=409,
                 )
+        elif _has_member_role(session, project.id, body.user_id, "reviewer"):
+            raise NexusError(
+                "SELF_REVIEW_FORBIDDEN",
+                "a project reviewer cannot be an analyst of the same project",
+            )
 
         existing = session.execute(
             select(ProjectMember.id)
@@ -760,7 +772,7 @@ def remove_project_member(
             )
         ).scalar_one_or_none()
         if member is None:
-            raise _contract_error(_MEMBER_NOT_FOUND, "member not found", status=404)
+            raise NexusError("MEMBER_NOT_FOUND", "member not found")
         if project.created_by == f"user:{member.user_id}":
             raise NexusError("FORBIDDEN", "the project creator cannot be removed")
 
