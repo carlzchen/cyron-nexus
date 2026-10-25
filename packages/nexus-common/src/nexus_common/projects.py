@@ -24,7 +24,7 @@ ALLOWED: dict[str, set[str]] = {
     "enriching": {"graphing", "partial", "failed"},
     "graphing": {"ruling", "partial", "failed"},
     "ruling": {"reviewing", "partial", "failed"},
-    "reviewing": {"ruling", "drafting", "done", "failed"},
+    "reviewing": {"ruling", "drafting", "done", "partial", "failed"},
     "drafting": {"done", "partial", "failed"},
     "done": {"ruling", "ingesting"},
     "partial": {"ingesting", "parsing", "extracting", "enriching", "graphing", "ruling", "failed"},
