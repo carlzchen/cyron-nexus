@@ -2,7 +2,7 @@
 .PHONY: test lint ci ci-unit test-py test-web lint-py lint-web web-deps contracts env bootstrap migrate dev-token up down logs model-server
 
 UV := uv run --all-packages --frozen
-PY_DIRS := packages services native
+PY_DIRS := packages services native tests
 
 web/node_modules/.package-lock.json: web/package-lock.json
 	cd web && npm ci --silent --no-audit --no-fund

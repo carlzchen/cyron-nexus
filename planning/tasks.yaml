@@ -1,0 +1,921 @@
+# M1 tasks. Each task: read planning/plan.md#<id 小写> first, then the refs.
+version: 1
+project: cyron-nexus
+base_branch: main
+
+tasks:
+  # ------------------------------------------------------------------ wave 1
+  - id: T01
+    title: nexus-common 数据库会话与 Repository
+    wave: 1
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/db/__init__.py
+      - packages/nexus-common/tests/integration/test_db_session.py
+      - packages/nexus-common/tests/unit/test_repository_unit.py
+    refs: [planning/plan.md, planning/architecture.md, planning/data-model.md, packages/nexus-common/README.md]
+    description: |
+      实现 nexus_common.db 中 session_scope 与 Repository（签名不变，见 stub docstring 与 plan.md T01 的决定）。
+      另加 reset_engine()（清空进程级 engine，供测试在 get_settings.cache_clear() 后使用）。
+    acceptance:
+      - id: AC1
+        given: "两个机构各有一个 project_group"
+        when: "session_scope(org_a) 内 Repository(ProjectGroup).list()"
+        then: "只返回 org_a 的行"
+      - id: AC2
+        given: "一行 is_deleted=1"
+        when: "get/list/count"
+        then: "都看不到该行"
+      - id: AC3
+        given: "context actor 为 user:abc"
+        when: "add(...)"
+        then: "created_by 与 updated_by 都是 user:abc"
+      - id: AC4
+        given: "已有同 uscc 的公开实体"
+        when: "平台会话 upsert([\"uscc\"], index_where=uscc IS NOT NULL AND is_deleted=0)"
+        then: "返回已有行且不新增"
+      - id: AC5
+        given: "session_scope 内抛异常"
+        when: "退出"
+        then: "事务回滚、数据未写入"
+    edge_cases:
+      - org_id=None 时 app.org_id 为空字符串，严格机构表返回 0 行
+      - 模型没有 is_deleted 列（如 audit_logs）时 list 不加该过滤
+      - soft_delete 不存在的 id 返回 False
+    tests:
+      - packages/nexus-common/tests/integration/test_db_session.py
+      - packages/nexus-common/tests/unit/test_repository_unit.py
+
+  - id: T02
+    title: nexus-common 鉴权（dev JWT、Principal 依赖、内部头）
+    wave: 1
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/auth.py
+      - packages/nexus-common/tests/unit/test_auth.py
+    refs: [planning/plan.md, planning/architecture.md, contracts/openapi.yaml, contracts/internal.yaml]
+    description: |
+      实现 auth.py 中全部 stub（plan.md T02）。principal() 通过可注入的 PrincipalResolver 解析 users/org/groups，
+      提供 set_principal_resolver(r) 供测试和 gateway 注入。OIDC 模式抛 NOT_IMPLEMENTED。
+    acceptance:
+      - id: AC1
+        given: "make_dev_token 生成的 token"
+        when: "verify_token"
+        then: "返回 claims，含 sub、org_code、realm_access.roles、groups"
+      - id: AC2
+        given: "过期 token"
+        when: "调用受 principal() 保护的路由"
+        then: "401 TOKEN_EXPIRED"
+      - id: AC3
+        given: "签名密钥不同的 token"
+        when: "同上"
+        then: "401 UNAUTHORIZED"
+      - id: AC4
+        given: "encode_principal_header(p)"
+        when: "decode_principal_header"
+        then: "得到相等的 Principal"
+      - id: AC5
+        given: "内部路由"
+        when: "缺少或错误的 X-Nexus-Service-Token"
+        then: "401 UNAUTHORIZED"
+    edge_cases:
+      - 缺 Authorization 头、Bearer 后为空、非 Bearer 方案 → 401 UNAUTHORIZED
+      - aud 不是 nexus → 401
+      - roles 中出现未知角色 → 忽略该角色
+      - X-Nexus-Principal 不是合法 base64/JSON → 401
+    tests: [packages/nexus-common/tests/unit/test_auth.py]
+
+  - id: T03
+    title: nexus-common 熔断、重试、限流、锁、降级、HTTP 客户端
+    wave: 1
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/resilience/
+      - packages/nexus-common/src/nexus_common/locks.py
+      - packages/nexus-common/src/nexus_common/degrade.py
+      - packages/nexus-common/src/nexus_common/http.py
+      - packages/nexus-common/tests/unit/test_resilience.py
+      - packages/nexus-common/tests/integration/test_resilience_redis.py
+    refs: [planning/plan.md, planning/architecture.md]
+    description: |
+      实现 resilience/、locks.py、degrade.py 的 stub，以及 http.py 中的 client()（plan.md T03）。
+      不得修改 http.py 中 create_service_app、install_error_handlers 等已有函数。
+    acceptance:
+      - id: AC1
+        given: "breaker(\"deepseek\") 连续失败 fail_max 次"
+        when: "再调用 call_with_breaker"
+        then: "抛 NexusError UPSTREAM_UNAVAILABLE，且另一个进程内新建的 breaker(\"deepseek\") 也是 open"
+      - id: AC2
+        given: "rate_limit(key, 1/s, burst=2)"
+        when: "同一秒内调用 3 次"
+        then: "前两次 True，第三次 False，retry_after_s ≥ 1"
+      - id: AC3
+        given: "redis_lock(\"x\") 已被持有"
+        when: "另一个 blocking=False 获取"
+        then: "yield False"
+      - id: AC4
+        given: "degrade.note(1,a) 与 note(3,b)"
+        when: "noted_level()"
+        then: "返回 3"
+      - id: AC5
+        given: "client(\"sse\") 请求返回 503"
+        when: "发出请求"
+        then: "抛 TransientError"
+    edge_cases:
+      - 未知的 breaker 名称 → ValueError
+      - 锁持有者异常退出后锁按 TTL 释放；释放他人持有的锁不生效
+      - degrade 上下文在 task_context 之间隔离
+    tests:
+      - packages/nexus-common/tests/unit/test_resilience.py
+      - packages/nexus-common/tests/integration/test_resilience_redis.py
+
+  - id: T04
+    title: nexus-common 对象存储与加密
+    wave: 1
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/storage.py
+      - packages/nexus-common/src/nexus_common/crypto.py
+      - packages/nexus-common/tests/unit/test_crypto.py
+      - packages/nexus-common/tests/integration/test_storage_minio.py
+    refs: [planning/plan.md, planning/architecture.md, planning/data-model.md]
+    description: 实现 storage.py、crypto.py 的 stub（plan.md T04）。MinIO 集成测试用 testcontainers.minio（随机端口），设置 NEXUS_MINIO_*。
+    acceptance:
+      - id: AC1
+        given: "任意字符串"
+        when: "decrypt(encrypt(s))"
+        then: "等于 s；两次 encrypt 结果不同"
+      - id: AC2
+        given: "两个只差空白的值 '6222 0000' 与 '62220000"
+        when: "hmac_hash"
+        then: "相同"
+      - id: AC3
+        given: "put_object 带错误的 sha256"
+        when: "上传"
+        then: "ValueError 且对象不存在"
+      - id: AC4
+        given: "private-<org> 桶"
+        when: "presigned_get(ttl=10 分钟)"
+        then: "URL 的有效期 ≤ 60 秒"
+    edge_cases:
+      - data_key 为空或不是 32 字节 → 抛明确错误（不降级为弱密钥）
+      - 桶已存在（并发创建）视为成功
+      - page_image_location 对公开/私有文档返回正确桶
+    tests:
+      - packages/nexus-common/tests/unit/test_crypto.py
+      - packages/nexus-common/tests/integration/test_storage_minio.py
+
+  - id: T05
+    title: nexus-common LLM 路由与 FakeLLM
+    wave: 1
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/llm/__init__.py
+      - packages/nexus-common/src/nexus_common/llm/testing.py
+      - packages/nexus-common/tests/unit/test_llm.py
+    refs: [planning/plan.md, planning/architecture.md, packages/nexus-common/src/nexus_common/llm/routes.yaml]
+    description: 实现 complete_json、count_tokens、chunk_budget、FakeLLM（plan.md T05）。提供 set_document_org_lookup(fn) 注入点。
+    acceptance:
+      - id: AC1
+        given: "FakeLLM 预设 extract 响应"
+        when: "complete_json(extract)"
+        then: "返回该 JSON 且 fake.calls 记录 1 次"
+      - id: AC2
+        given: "模型第一次输出不符合 schema、第二次符合"
+        when: "complete_json"
+        then: "返回第二次结果，共调用 2 次"
+      - id: AC3
+        given: "两次都不符合"
+        when: "complete_json"
+        then: "NexusError LLM_OUTPUT_INVALID"
+      - id: AC4
+        given: "来源文档有一个是私有且机构未开启云端"
+        when: "complete_json"
+        then: "只调用本地路由；本地失败 → LOCAL_MODEL_UNAVAILABLE，且没有任何 deepseek 调用"
+      - id: AC5
+        given: "主模型熔断"
+        when: "complete_json(extract)"
+        then: "使用 fallback，degrade.noted_level() == 3"
+      - id: AC6
+        given: "发行人ABCD"
+        when: "count_tokens"
+        then: "等于 4（3 个汉字 + 1）"
+    edge_cases:
+      - source_document_ids 为空 → 按 private 处理
+      - purpose=draft 无 fallback 且主模型不可用 → UPSTREAM_UNAVAILABLE，noted_level 4
+      - private 调用上报 Langfuse 时不含消息正文
+    tests: [packages/nexus-common/tests/unit/test_llm.py]
+
+  - id: T07
+    title: 本机 model_server（bge-m3 / reranker）
+    wave: 1
+    owned_paths: [native/model_server/src/nexus_model_server/, native/model_server/tests/]
+    refs: [planning/plan.md, contracts/internal.yaml]
+    description: 实现 /embed、/rerank 与 backend（plan.md T07），契约 contracts/internal.yaml#/paths/~1embed、~1rerank。
+    acceptance:
+      - id: AC1
+        given: "NEXUS_MODEL_FAKE=true"
+        when: "POST /embed 3 条文本"
+        then: "200，3 个 1024 维、L2 范数为 1 的向量"
+      - id: AC2
+        given: "同上"
+        when: "POST /rerank"
+        then: "scores 与 passages 等长"
+      - id: AC3
+        given: "缺服务令牌"
+        when: "调用"
+        then: "401"
+      - id: AC4
+        given: "模型未加载完成"
+        when: "GET /readyz"
+        then: "503"
+    edge_cases:
+      - texts 超过 64 条 → 422
+      - 同一文本两次 embed 结果相同（fake 确定性）
+    tests: [native/model_server/tests/unit/test_api.py]
+
+  - id: T08
+    title: 前端外壳（布局、登录、公共组件、MSW）
+    wave: 1
+    owned_paths:
+      - web/src/App.tsx
+      - web/src/components/
+      - web/src/pages/login/
+      - web/src/api/hooks/
+      - web/src/test/
+    refs: [planning/plan.md, planning/architecture.md, contracts/ts/api.d.ts, web/src/api/client.ts]
+    description: 按 plan.md T08 实现并导出共享组件与 MSW 注册方式。保留 src/test/routes.test.tsx 的断言（data-testid）。
+    acceptance:
+      - id: AC1
+        given: "未登录"
+        when: "访问 /projects"
+        then: "跳转 /login"
+      - id: AC2
+        given: "在 /login 粘贴 token 并提交"
+        when: "提交"
+        then: "localStorage 有 token 并进入 /projects"
+      - id: AC3
+        given: "problem+json 错误"
+        when: "渲染 ProblemAlert"
+        then: "显示 code、detail、trace_id"
+      - id: AC4
+        given: "level=3 与 reasons"
+        when: "渲染 DegradeBadge"
+        then: "显示 L3 与原因列表"
+    edge_cases:
+      - token 失效（401）→ 清除并回到 /login
+      - useMe 加载中显示骨架屏
+    tests: [web/src/test/shell.test.tsx]
+
+  - id: T09
+    title: 采集适配器（上交所、深交所）
+    wave: 1
+    owned_paths:
+      - services/ingest/src/nexus_ingest/adapters/
+      - services/ingest/tests/unit/test_adapters_sse.py
+      - services/ingest/tests/unit/test_adapters_szse.py
+      - services/ingest/tests/fixtures/
+    refs: [planning/plan.md, planning/spec.md, contracts/openapi.yaml]
+    description: 实现 Collector 协议、SSE/SZSE 适配器与 get_collector（plan.md T09）。所有 HTTP 用 respx 模拟。
+    acceptance:
+      - id: AC1
+        given: "SSE 项目列表样本"
+        when: "search(\"高凯\")"
+        then: "返回 IssuerCandidatePage，board 正确映射"
+      - id: AC2
+        given: "SSE 文件列表样本含 I0011/I0012 与问询回复"
+        when: "list_files"
+        then: "doc_type 与 inquiry_round 正确"
+      - id: AC3
+        given: "SZSE 详情样本含 enquiryResponseAttachment"
+        when: "list_files"
+        then: "问询回复按轮次排序"
+      - id: AC4
+        given: "每个请求"
+        when: "发出"
+        then: "带 Referer（SZSE 另带 X-Requested-With）"
+      - id: AC5
+        given: "get_collector(\"hkex\")"
+        when: "调用"
+        then: "NexusError NOT_IMPLEMENTED"
+    edge_cases:
+      - 接口返回结构缺字段 → NexusError UPSTREAM_UNAVAILABLE（detail 指明字段）
+      - 分页越界返回空 items
+      - 同一文件出现两次（不同版本日期）保留两个
+    tests:
+      - services/ingest/tests/unit/test_adapters_sse.py
+      - services/ingest/tests/unit/test_adapters_szse.py
+
+  - id: T10
+    title: 解析核心（降级链、章节树、检索切片）
+    wave: 1
+    owned_paths: [services/parse_worker/src/nexus_parse_worker/service/, services/parse_worker/tests/unit/]
+    refs: [planning/plan.md, planning/spec.md, services/parse_worker/README.md]
+    description: 实现 plan.md T10 列出的纯函数。测试 PDF 在测试里用 PyMuPDF 生成（含书签、表格、无文本层页）。
+    acceptance:
+      - id: AC1
+        given: "MinerU 不可用（respx 返回 503）"
+        when: "parse_pdf"
+        then: "每页 parser 为 docling 或 pymupdf"
+      - id: AC2
+        given: "有书签的 PDF"
+        when: "build_sections"
+        then: "层级与 path 与书签一致，\"释义\" kind=definitions"
+      - id: AC3
+        given: "无书签但有\"第五节 发行人基本情况\"标题"
+        when: "build_sections"
+        then: "识别出该章"
+      - id: AC4
+        given: "页脚印刷页码比 PDF 页码小 4"
+        when: "printed_page_offset"
+        then: "返回 -4"
+      - id: AC5
+        given: "一张 40 行表格"
+        when: "make_retrieval_chunks"
+        then: "表格不被截断；超预算时按行切并每块重复表头"
+    edge_cases:
+      - 无文本层页 → status needs_manual，不产生切片
+      - 空 PDF（0 页）→ 返回空结果不报错
+      - 标题含全角数字和中文数字（第十二节）
+    tests: [services/parse_worker/tests/unit/test_parsers.py, services/parse_worker/tests/unit/test_sections.py, services/parse_worker/tests/unit/test_chunking.py]
+
+  - id: T11
+    title: 抽取核心（切片规划、合并、引用校验、实体消解）
+    wave: 1
+    owned_paths: [services/extract_worker/src/nexus_extract_worker/service/, services/extract_worker/tests/unit/]
+    refs: [planning/plan.md, planning/spec.md, contracts/types/facts.schema.json, contracts/types/llm/extraction.schema.json]
+    description: 实现 plan.md T11 列出的纯函数。
+    acceptance:
+      - id: AC1
+        given: "引用含换行和全角括号差异"
+        when: "verify_quote"
+        then: "verified"
+      - id: AC2
+        given: "引用跨两页"
+        when: "verify_quote(page_start=n, page_end=n+1)"
+        then: "verified"
+      - id: AC3
+        given: "改写过的句子"
+        when: "verify_quote(ocr=False)"
+        then: "unverified"
+      - id: AC4
+        given: "OCR 页上相似度 0.93 的引用"
+        when: "verify_quote(ocr=True)"
+        then: "verified_fuzzy, similarity 0.93"
+      - id: AC5
+        given: "两个切片对同一股东给出不同持股比例"
+        when: "merge_facts"
+        then: "两条都保留且 conflict=true"
+      - id: AC6
+        given: "1,234.56' + '万元"
+        when: "normalize_amount"
+        then: "Decimal('12345600')"
+      - id: AC7
+        given: "两个发行人各有董事\"张伟"
+        when: "resolve_entities"
+        then: "两个人员实体 + 一条 possibly_same_person 候选"
+      - id: AC8
+        given: "简称\"天岳先进\"在释义表映射到全称"
+        when: "resolve_entities"
+        then: "别名关联到全称实体"
+    edge_cases:
+      - 比例"不足1%" → None 并保留原文
+      - 超预算章节被切分，表格不截断
+      - 同 uscc 的公司跨文档合并为一个实体
+    tests: [services/extract_worker/tests/unit/test_quotes.py, services/extract_worker/tests/unit/test_merge.py, services/extract_worker/tests/unit/test_resolution.py, services/extract_worker/tests/unit/test_planning.py]
+
+  - id: T12
+    title: 规则引擎核心（加载、实体集合、executor、覆盖率）
+    wave: 1
+    owned_paths: [services/rules/src/nexus_rules/service/, services/rules/tests/unit/]
+    refs: [planning/plan.md, services/rules/README.md, contracts/rulesets/cn_ipo.yaml, contracts/types/ruleset.schema.json]
+    description: 实现 plan.md T12。用内存版 FakeGraph/FakeFacts 测试每条 cn_ipo 规则（命中、不命中、数据不足各一例）。
+    acceptance:
+      - id: AC1
+        given: "客户经董事 2 跳连到发行人股东且未披露"
+        when: "run CN-01"
+        then: "1 个 hit，path 2 步"
+      - id: AC2
+        given: "同一对已被 CN-01 命中"
+        when: "run CN-02"
+        then: "CN-02 不再报"
+      - id: AC3
+        given: "某实体既是客户又是供应商"
+        when: "run CN-04"
+        then: "hit"
+      - id: AC4
+        given: "没有 concert_party 事实"
+        when: "run CN-09"
+        then: "不产生 data_insufficient"
+      - id: AC5
+        given: "所有交易对手一侧都没有股权/任职边"
+        when: "run CN-01"
+        then: "1 条 data_insufficient（missing_requirements 含 counterparty_side_data），coverage.targets_with_data=0"
+      - id: AC6
+        given: "持股 3% 的股东"
+        when: "计算 issuer_side"
+        then: "不包含该股东"
+    edge_cases:
+      - SAME_PERSON 边参与 include_weak=false 的路径
+      - 环形持股不导致死循环
+      - Decimal 比较 "0.10" 与 "0.1" 相等
+    tests: [services/rules/tests/unit/test_engine.py, services/rules/tests/unit/test_sets.py]
+
+  # ------------------------------------------------------------------ wave 2
+  - id: T06
+    title: nexus-common 任务幂等、run_step、项目状态机
+    wave: 2
+    depends_on: [T01]
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/tasks.py
+      - packages/nexus-common/src/nexus_common/projects.py
+      - packages/nexus-common/tests/integration/test_tasks_projects.py
+      - packages/nexus-common/tests/unit/test_task_key.py
+    refs: [planning/plan.md, contracts/tasks.yaml, planning/data-model.md]
+    description: 实现 tasks.py、projects.py（plan.md T06）。run_step 的测试用 Celery eager 或 monkeypatch，不需要 broker。
+    acceptance:
+      - id: AC1
+        given: "同 task_key 已 succeeded"
+        when: "begin"
+        then: "返回保存的 result"
+      - id: AC2
+        given: "项目 created"
+        when: "transition(created→ingesting)"
+        then: "True 且写一条 status history"
+      - id: AC3
+        given: "项目已是 ingesting"
+        when: "再次 transition(created→ingesting)"
+        then: "False"
+      - id: AC4
+        given: "created→done"
+        when: "transition"
+        then: "ValueError"
+      - id: AC5
+        given: "fail(dead=True)"
+        when: "查询"
+        then: "status=dead"
+    edge_cases:
+      - task_key 模板缺变量 → KeyError
+      - raise_degraded_level 只增不减
+    tests: [packages/nexus-common/tests/integration/test_tasks_projects.py, packages/nexus-common/tests/unit/test_task_key.py]
+
+  - id: T13
+    title: gateway 核心（ABAC、子资源加载、内部客户端、/me、/org/users）
+    wave: 2
+    depends_on: [T01, T02]
+    owned_paths:
+      - services/gateway/src/nexus_gateway/authz.py
+      - services/gateway/src/nexus_gateway/clients.py
+      - services/gateway/src/nexus_gateway/deps.py
+      - services/gateway/src/nexus_gateway/routers/me.py
+      - services/gateway/tests/unit/test_authz.py
+      - services/gateway/tests/integration/test_me_users.py
+      - services/gateway/tests/integration/test_load_in_project.py
+    refs: [planning/plan.md, contracts/openapi.yaml, contracts/internal.yaml, planning/architecture.md]
+    description: 按 plan.md T13 实现。clients.Internal 每个方法的入参出参用 nexus_contracts.generated 类型。
+    acceptance:
+      - id: AC1
+        given: "机构 B 的项目"
+        when: "机构 A 用户 load_project"
+        then: "404 PROJECT_NOT_FOUND"
+      - id: AC2
+        given: "同机构其他项目组"
+        when: "analyst load_project"
+        then: "404"
+      - id: AC3
+        given: "名单内 reviewer 不在该项目组"
+        when: "load_project(read)"
+        then: "成功"
+      - id: AC4
+        given: "属于另一项目的 document_id"
+        when: "load_in_project(document)"
+        then: "404 DOCUMENT_NOT_FOUND"
+      - id: AC5
+        given: "有效 token"
+        when: "GET /me"
+        then: "符合 Me schema，groups 来自 token"
+      - id: AC6
+        given: "role=reviewer"
+        when: "GET /org/users"
+        then: "只列本机构有 reviewer 角色的用户"
+    edge_cases:
+      - 软删除的项目 → 404
+      - X-Request-ID 非 32 位 hex → 重新生成
+      - 超过机构限流 → 429 RATE_LIMITED + Retry-After
+    tests: [services/gateway/tests/unit/test_authz.py, services/gateway/tests/integration/test_me_users.py, services/gateway/tests/integration/test_load_in_project.py]
+
+  - id: T14
+    title: ingest 服务（采集任务与内部接口）
+    wave: 2
+    depends_on: [T01, T03, T04, T09]
+    owned_paths: [services/ingest/src/nexus_ingest/tasks.py, services/ingest/src/nexus_ingest/routers/, services/ingest/src/nexus_ingest/service/, services/ingest/src/nexus_ingest/repo/, services/ingest/tests/integration/]
+    refs: [planning/plan.md, contracts/tasks.yaml, contracts/internal.yaml, planning/data-model.md]
+    description: 实现 ingest.collect_project 与 /internal/ingest/* （plan.md T14）。采集器用 respx 模拟，MinIO 与 PG 用共享 fixture。
+    acceptance:
+      - id: AC1
+        given: "4 个文件其中 1 个下载超时"
+        when: "collect_project"
+        then: "3 个入库，missing 1 条 reason=timeout"
+      - id: AC2
+        given: "第 2 次运行且交易所新增一份二轮回复"
+        when: "collect_project(run_no=2)"
+        then: "只下载新增文件"
+      - id: AC3
+        given: "另一机构已采集同一招股书"
+        when: "本机构采集"
+        then: "复用同一 documents 行"
+      - id: AC4
+        given: "GET /internal/ingest/issuers/sse/{ref}"
+        when: "交易所无此项目"
+        then: "404 ISSUER_NOT_FOUND"
+    edge_cases:
+      - 全部文件失败 → 抛 TransientError
+      - external_ref 含非法字符 → 422
+    tests: [services/ingest/tests/integration/test_collect.py, services/ingest/tests/integration/test_issuer_api.py]
+
+  - id: T15
+    title: parse 服务（任务、落库、切片向量）
+    wave: 2
+    depends_on: [T01, T04, T10]
+    owned_paths: [services/parse_worker/src/nexus_parse_worker/tasks.py, services/parse_worker/src/nexus_parse_worker/repo/, services/parse_worker/tests/integration/]
+    refs: [planning/plan.md, contracts/tasks.yaml, planning/data-model.md]
+    description: 实现 parse.parse_document（plan.md T15）。
+    acceptance:
+      - id: AC1
+        given: "一份公开 PDF"
+        when: "parse_document"
+        then: "pages、sections、doc_tables、chunks 写入且 org_id 为空"
+      - id: AC2
+        given: "已 parsed"
+        when: "再次 parse_document"
+        then: "不重复写入，返回统计"
+      - id: AC3
+        given: "model_server 不可用"
+        when: "parse_document"
+        then: "chunks.embedding 为空，degraded_level=1"
+    edge_cases:
+      - 有一页 needs_manual → parse_status=partial
+    tests: [services/parse_worker/tests/integration/test_parse_task.py]
+
+  - id: T16
+    title: extract 服务（抽取任务、prompt、实体消解落库）
+    wave: 2
+    depends_on: [T01, T05, T11]
+    owned_paths: [services/extract_worker/src/nexus_extract_worker/tasks.py, services/extract_worker/src/nexus_extract_worker/repo/, services/extract_worker/src/nexus_extract_worker/prompts/, services/extract_worker/tests/integration/]
+    refs: [planning/plan.md, contracts/tasks.yaml, contracts/types/facts.schema.json, planning/data-model.md]
+    description: 实现 extract.extract_document 与 extract.resolve_project（plan.md T16），全部用 FakeLLM。
+    acceptance:
+      - id: AC1
+        given: "FakeLLM 返回 3 条事实其中 1 条引用对不上"
+        when: "extract_document"
+        then: "2 verified + 1 unverified 写入"
+      - id: AC2
+        given: "同文档同 kind 同 prompt_version 已成功"
+        when: "再次抽取"
+        then: "跳过该 kind"
+      - id: AC3
+        given: "抽取完成"
+        when: "resolve_project"
+        then: "facts 回填 subject/object，projects.issuer_entity_id 已设置"
+      - id: AC4
+        given: "payload 不符合 facts.schema.json"
+        when: "extract_document"
+        then: "该事实被丢弃并记录日志，不写库"
+    edge_cases:
+      - 文档没有相关章节 → 该 kind 0 条事实，不报错
+    tests: [services/extract_worker/tests/integration/test_extract_task.py, services/extract_worker/tests/integration/test_resolve_task.py]
+
+  - id: T17
+    title: registry 服务（M1 数据链：cache、document、fixture）
+    wave: 2
+    depends_on: [T01]
+    owned_paths: [services/registry/src/nexus_registry/tasks.py, services/registry/src/nexus_registry/routers/, services/registry/src/nexus_registry/service/, services/registry/src/nexus_registry/providers/, services/registry/tests/]
+    refs: [planning/plan.md, contracts/internal.yaml, contracts/types/registry.schema.json, planning/spec.md]
+    description: 实现 /internal/registry/lookup 与 registry.enrich_project（plan.md T17）。
+    acceptance:
+      - id: AC1
+        given: "30 天内有缓存"
+        when: "lookup"
+        then: "from_cache=true 且不调用其他层"
+      - id: AC2
+        given: "qcc_mcp"
+        when: "lookup"
+        then: "skipped reason=not_implemented"
+      - id: AC3
+        given: "私有实体"
+        when: "lookup"
+        then: "外部层 skipped reason=private_entity"
+      - id: AC4
+        given: "项目"
+        when: "enrich_project"
+        then: "只查询候选实体（前五大客户供应商、持股≥5% 股东）"
+    edge_cases:
+      - fixture 层在 NEXUS_ENV=prod 时禁用
+    tests: [services/registry/tests/integration/test_lookup.py, services/registry/tests/integration/test_enrich.py]
+
+  - id: T18
+    title: graph 服务（建图、子图、路径、邻居、边证据、PG 降级）
+    wave: 2
+    depends_on: [T01, T03]
+    owned_paths: [services/graph/src/nexus_graph/, services/graph/tests/]
+    refs: [planning/plan.md, contracts/internal.yaml, contracts/tasks.yaml, planning/data-model.md, db/neo4j/0001_constraints.cypher]
+    description: 实现 graph.build_project 与 /internal/graph/*（plan.md T18）。不得修改 app.py 的路由注册。
+    acceptance:
+      - id: AC1
+        given: "事实集"
+        when: "build_project 两次"
+        then: "节点与边数量不变（幂等）"
+      - id: AC2
+        given: "2 跳路径"
+        when: "POST /internal/graph/paths"
+        then: "返回路径且保留边方向"
+      - id: AC3
+        given: "Neo4j 熔断"
+        when: "paths(max_hops=3)"
+        then: "backend=pg_snapshot，truncated=true"
+      - id: AC4
+        given: "不属于该项目子图的 entity_id"
+        when: "paths"
+        then: "404 ENTITY_NOT_FOUND"
+      - id: AC5
+        given: "机构 A 的私有边"
+        when: "机构 B 查询"
+        then: "看不到"
+    edge_cases:
+      - 环形持股不死循环；limit 截断 truncated=true
+      - 节点超过 500 时子图 truncated=true
+    tests: [services/graph/tests/integration/test_build.py, services/graph/tests/integration/test_queries.py, services/graph/tests/integration/test_fallback.py]
+
+  - id: T19
+    title: rules 服务（接口、端口实现、红旗与覆盖率落库）
+    wave: 2
+    depends_on: [T01, T12]
+    owned_paths: [services/rules/src/nexus_rules/routers/, services/rules/src/nexus_rules/adapters/, services/rules/src/nexus_rules/repo/, services/rules/tests/integration/]
+    refs: [planning/plan.md, contracts/internal.yaml, planning/data-model.md, services/rules/README.md]
+    description: 实现 /internal/rules/rulesets、/internal/rules/runs（plan.md T19）；graph 调用用 respx 模拟。
+    acceptance:
+      - id: AC1
+        given: "规则命中"
+        when: "POST /internal/rules/runs"
+        then: "flags upsert，counts.created 正确，rule_runs.coverage 写入"
+      - id: AC2
+        given: "再次运行且某 open 红旗不再命中"
+        when: "run"
+        then: "该红旗被软删除，counts.retired=1"
+      - id: AC3
+        given: "已复核红旗不再命中"
+        when: "run"
+        then: "保留且 still_hit=false"
+      - id: AC4
+        given: "GET /internal/rules/rulesets"
+        when: "调用"
+        then: "返回 cn_ipo 1.0.0 及 8 条规则摘要"
+    edge_cases:
+      - graph 不可用 → status=failed 并返回 errors
+    tests: [services/rules/tests/integration/test_runs_api.py]
+
+  - id: T24
+    title: 前端 项目列表、新建、概览
+    wave: 2
+    depends_on: [T08]
+    owned_paths: [web/src/pages/projects/, web/src/pages/project-overview/]
+    refs: [planning/plan.md, contracts/ts/api.d.ts, planning/architecture.md]
+    description: plan.md T24。用 T08 的组件与 MSW。
+    acceptance:
+      - id: AC1
+        given: "列表接口返回 2 个项目"
+        when: "打开 /projects"
+        then: "显示 2 行及状态标签"
+      - id: AC2
+        given: "新建表单"
+        when: "搜索并选择发行人、项目组后提交"
+        then: "调用 createProject 并跳转概览"
+      - id: AC3
+        given: "completeness=incomplete"
+        when: "打开概览"
+        then: "显示 issues（缺失文件、失败任务）及重试/跳过按钮"
+      - id: AC4
+        given: "409 PROJECT_EXISTS 无 existing_project_id"
+        when: "提交"
+        then: "显示\"本机构已有该发行人的项目"
+    edge_cases:
+      - 运行中禁用"发起运行"，显示"取消运行"
+      - 复核完成按钮仅 reviewer 可见；409 OPEN_FLAGS_REMAIN 显示数量
+    tests: [web/src/pages/projects/projects.test.tsx, web/src/pages/project-overview/overview.test.tsx]
+
+  - id: T25
+    title: 前端 文档、页面查看器、事实表
+    wave: 2
+    depends_on: [T08]
+    owned_paths: [web/src/pages/documents/, web/src/pages/facts/]
+    refs: [planning/plan.md, contracts/ts/api.d.ts]
+    description: plan.md T25。
+    acceptance:
+      - id: AC1
+        given: "文档列表"
+        when: "点开一页"
+        then: "显示文本与图像，引用文字高亮"
+      - id: AC2
+        given: "事实表"
+        when: "按 verify_status=unverified 过滤"
+        then: "只显示未验证事实并有标识"
+    edge_cases:
+      - 页面 status=needs_manual 显示提示
+      - image_url 为空时只显示文本
+    tests: [web/src/pages/documents/documents.test.tsx, web/src/pages/facts/facts.test.tsx]
+
+  - id: T26
+    title: 前端 关系图
+    wave: 2
+    depends_on: [T08]
+    owned_paths: [web/src/pages/graph/]
+    refs: [planning/plan.md, contracts/ts/api.d.ts]
+    description: plan.md T26（Cytoscape；jsdom 中只测数据到 elements 的转换函数和点击边后的证据面板）。
+    acceptance:
+      - id: AC1
+        given: "子图数据"
+        when: "toElements()"
+        then: "弱关系边带 class weak，发行人节点带 class issuer"
+      - id: AC2
+        given: "点击边"
+        when: "加载证据"
+        then: "证据面板显示事实引用与页码"
+    edge_cases:
+      - truncated=true 显示截断提示；backend=pg_snapshot 显示降级标识
+    tests: [web/src/pages/graph/graph.test.tsx]
+
+  - id: T27
+    title: 前端 红旗与候选复核
+    wave: 2
+    depends_on: [T08]
+    owned_paths: [web/src/pages/flags/, web/src/pages/candidates/]
+    refs: [planning/plan.md, contracts/ts/api.d.ts, services/rules/README.md]
+    description: plan.md T27。
+    acceptance:
+      - id: AC1
+        given: "有 hit 与 data_insufficient"
+        when: "打开红旗页"
+        then: "分两组显示，data_insufficient 不参与严重度排序"
+      - id: AC2
+        given: "0 条红旗"
+        when: "打开"
+        then: "显示每条规则覆盖率（targets_with_data/targets）"
+      - id: AC3
+        given: "驳回"
+        when: "提交表单"
+        then: "必须选择 dismiss_category"
+      - id: AC4
+        given: "红旗详情"
+        when: "打开"
+        then: "路径显示为\"甲 —持股 35%→ 乙 —董事→ 丙"
+    edge_cases:
+      - 409 RULES_RERUNNING 显示"规则重跑中，请稍后"
+      - 批量 acknowledge 数据不足红旗
+    tests: [web/src/pages/flags/flags.test.tsx, web/src/pages/candidates/candidates.test.tsx]
+
+  # ------------------------------------------------------------------ wave 3
+  - id: T20
+    title: agent（LangGraph 编排、运行、恢复、取消、重跑规则）
+    wave: 3
+    depends_on: [T06]
+    owned_paths: [services/agent/src/nexus_agent/, services/agent/tests/]
+    refs: [planning/plan.md, planning/architecture.md, contracts/internal.yaml, contracts/tasks.yaml]
+    description: plan.md T20。不得修改 app.py 的路由注册。
+    acceptance:
+      - id: AC1
+        given: "所有步骤成功（假 run_step）"
+        when: "run_project"
+        then: "项目到达 reviewing，project_runs.status=interrupted"
+      - id: AC2
+        given: "一个文档 parse 任务 dead"
+        when: "run_project"
+        then: "其余继续，completeness=incomplete，到达 reviewing"
+      - id: AC3
+        given: "ingest 整步失败"
+        when: "run_project"
+        then: "项目 partial"
+      - id: AC4
+        given: "两个并发 startRun"
+        when: "调用"
+        then: "一个 202，一个 409 PIPELINE_RUNNING"
+      - id: AC5
+        given: "仍有 open hit 红旗"
+        when: "review:complete"
+        then: "409 OPEN_FLAGS_REMAIN"
+      - id: AC6
+        given: "运行中取消"
+        when: "下一个节点开始"
+        then: "运行结束，status=cancelled，项目 partial"
+    edge_cases:
+      - worker 重启后从 checkpoint 继续，已成功步骤不重跑
+      - 有 pending 候选 → PENDING_CANDIDATES_REMAIN
+    tests: [services/agent/tests/integration/test_graph_flow.py, services/agent/tests/integration/test_runs_api.py]
+
+  - id: T21
+    title: gateway 项目类路由
+    wave: 3
+    depends_on: [T13]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/projects.py, services/gateway/src/nexus_gateway/routers/issuers.py, services/gateway/tests/integration/test_projects_api.py]
+    refs: [planning/plan.md, contracts/openapi.yaml]
+    description: plan.md T21：openapi 中 tags=projects 与 issuers 的全部路径。内部服务用 respx 模拟。
+    acceptance:
+      - id: AC1
+        given: "analyst"
+        when: "POST /projects"
+        then: "201，自动发起运行，创建者为 analyst 成员"
+      - id: AC2
+        given: "restricted"
+        when: "POST /projects"
+        then: "501 NOT_IMPLEMENTED"
+      - id: AC3
+        given: "已存在且调用者无权访问"
+        when: "POST /projects"
+        then: "409 无 existing_project_id"
+      - id: AC4
+        given: "添加自己为 reviewer"
+        when: "POST members"
+        then: "409 SELF_REVIEW_FORBIDDEN"
+      - id: AC5
+        given: "有复核记录"
+        when: "DELETE /projects/{id}"
+        then: "409 PROJECT_HAS_REVIEWS"
+    edge_cases:
+      - 另一项目的 task_id 重试 → 404 TASK_NOT_FOUND
+      - skip 未填 reason → 422
+    tests: [services/gateway/tests/integration/test_projects_api.py]
+
+  - id: T22
+    title: gateway 文档、事实、图谱路由
+    wave: 3
+    depends_on: [T13]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/documents.py, services/gateway/src/nexus_gateway/routers/facts.py, services/gateway/src/nexus_gateway/routers/graph.py, services/gateway/tests/integration/test_read_api.py]
+    refs: [planning/plan.md, contracts/openapi.yaml]
+    description: plan.md T22。
+    acceptance:
+      - id: AC1
+        given: "私有文档"
+        when: "GET file"
+        then: "URL 有效期 ≤60s 且写 audit_logs"
+      - id: AC2
+        given: "listFacts?entity_id="
+        when: "实体只出现在其他项目"
+        then: "返回空列表"
+      - id: AC3
+        given: "page 参数"
+        when: "GET file?page=5"
+        then: "URL 以 #page=5 结尾"
+      - id: AC4
+        given: "GET /entities/{id}/issuers"
+        when: "M1"
+        then: "501"
+    edge_cases:
+      - 不存在的页码 → 404 PAGE_NOT_FOUND
+    tests: [services/gateway/tests/integration/test_read_api.py]
+
+  - id: T23
+    title: gateway 红旗、复核、候选路由
+    wave: 3
+    depends_on: [T13]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/flags.py, services/gateway/src/nexus_gateway/routers/candidates.py, services/gateway/tests/integration/test_review_api.py]
+    refs: [planning/plan.md, contracts/openapi.yaml, planning/data-model.md]
+    description: plan.md T23。
+    acceptance:
+      - id: AC1
+        given: "analyst"
+        when: "对红旗 confirm"
+        then: "403 FORBIDDEN；comment 成功"
+      - id: AC2
+        given: "dismiss 无 dismiss_category"
+        when: "提交"
+        then: "422"
+      - id: AC3
+        given: "data_insufficient 红旗"
+        when: "acknowledge"
+        then: "review_status=confirmed"
+      - id: AC4
+        given: "确认候选"
+        when: "提交"
+        then: "返回 flags_created/flags_retired（agent rerun-rules 被调用）"
+      - id: AC5
+        given: "无规则运行"
+        when: "GET rule-runs/latest"
+        then: "404 RULE_RUN_NOT_FOUND"
+    edge_cases:
+      - 并发两次复核同一红旗 → 两条记录都写入，状态以后到者为准
+    tests: [services/gateway/tests/integration/test_review_api.py]
+
+  # ------------------------------------------------------------------ wave 4
+  - id: T28
+    title: 演示数据与端到端冒烟
+    wave: 4
+    depends_on: [T14, T15, T16, T17, T18, T19, T20, T21, T22, T23]
+    owned_paths: [scripts/demo/, tests/e2e/]
+    refs: [planning/plan.md, docs/dev-setup.md]
+    description: plan.md T28。删除 tests/e2e/test_e2e_placeholder.py，换成真实 e2e。
+    acceptance:
+      - id: AC1
+        given: "合成招股书 + 问询回复"
+        when: "跑完整流程（FakeLLM）"
+        then: "项目到 reviewing，CN-01、CN-04、CN-09 各有命中，coverage 非空"
+      - id: AC2
+        given: "scripts/demo/seed.py"
+        when: "运行"
+        then: "创建演示机构、项目组、用户，并打印 dev token 命令"
+    edge_cases:
+      - 重复运行 seed 幂等
+    tests: [tests/e2e/test_m1_flow.py]
