@@ -1,0 +1,15 @@
+[project]
+name = "nexus-agent"
+version = "0.1.0"
+description = "LangGraph orchestration"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "nexus-common",
+  "langgraph>=0.2.50",
+  "langgraph-checkpoint-postgres>=2.0",
+  "langchain-core>=0.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.13"]
+build-backend = "uv_build"

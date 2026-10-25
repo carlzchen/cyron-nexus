@@ -1,0 +1,141 @@
+# Profiles: core (infra + services + web), ops (Langfuse). auth (Keycloak, OPA) arrives in M2; Nacos/Prometheus/Grafana in M3.
+name: nexus
+
+x-svc: &svc
+  build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile }
+  env_file: [env/common.env]
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+    rabbitmq: { condition: service_healthy }
+    minio: { condition: service_started }
+    neo4j: { condition: service_started }
+  restart: unless-stopped
+  profiles: [core, full]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: nexus_owner, POSTGRES_PASSWORD: nexus_owner, POSTGRES_DB: nexus }
+    ports: ["5432:5432"]
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U nexus_owner -d nexus"], interval: 5s, retries: 20 }
+    profiles: [core, ops, full]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    profiles: [core, ops, full]
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment: { RABBITMQ_DEFAULT_USER: nexus, RABBITMQ_DEFAULT_PASS: nexus }
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, retries: 20 }
+    profiles: [core, full]
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment: { MINIO_ROOT_USER: nexus, MINIO_ROOT_PASSWORD: nexus-minio }
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio:/data]
+    profiles: [core, ops, full]
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: neo4j/nexus-neo4j
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512M
+    ports: ["7474:7474", "7687:7687"]
+    volumes: [neo4j:/data]
+    profiles: [core, full]
+
+  gateway:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-gateway } }
+    command: uvicorn nexus_gateway.app:app --host 0.0.0.0 --port 8000
+    environment: { NEXUS_SERVICE_NAME: gateway }
+    ports: ["8000:8000"]
+  ingest:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-ingest } }
+    command: uvicorn nexus_ingest.app:app --host 0.0.0.0 --port 8001
+    environment: { NEXUS_SERVICE_NAME: ingest }
+  ingest-worker:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-ingest } }
+    command: celery -A nexus_ingest.tasks worker -Q ingest -c 2 -n ingest@%h
+    environment: { NEXUS_SERVICE_NAME: ingest-worker }
+  parse-worker:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-parse-worker } }
+    command: celery -A nexus_parse_worker.tasks worker -Q parse -c 2 -n parse@%h
+    environment: { NEXUS_SERVICE_NAME: parse-worker }
+  extract-worker:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-extract-worker } }
+    command: celery -A nexus_extract_worker.tasks worker -Q extract,resolve -c 2 -n extract@%h
+    environment: { NEXUS_SERVICE_NAME: extract-worker }
+  registry:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-registry } }
+    command: uvicorn nexus_registry.app:app --host 0.0.0.0 --port 8002
+    environment: { NEXUS_SERVICE_NAME: registry }
+  registry-worker:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-registry } }
+    command: celery -A nexus_registry.tasks worker -Q registry -c 2 -n registry@%h
+    environment: { NEXUS_SERVICE_NAME: registry-worker }
+  graph:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-graph } }
+    command: uvicorn nexus_graph.app:app --host 0.0.0.0 --port 8003
+    environment: { NEXUS_SERVICE_NAME: graph }
+  graph-worker:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-graph } }
+    command: celery -A nexus_graph.tasks worker -Q graph -c 1 -n graph@%h
+    environment: { NEXUS_SERVICE_NAME: graph-worker }
+  rules:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-rules } }
+    command: uvicorn nexus_rules.app:app --host 0.0.0.0 --port 8004
+    environment: { NEXUS_SERVICE_NAME: rules }
+  agent:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-agent } }
+    command: uvicorn nexus_agent.app:app --host 0.0.0.0 --port 8005
+    environment: { NEXUS_SERVICE_NAME: agent }
+  agent-worker:
+    <<: *svc
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-agent } }
+    command: celery -A nexus_agent.tasks worker -Q agent -c 2 -n agent@%h
+    environment: { NEXUS_SERVICE_NAME: agent-worker }
+
+  web:
+    image: node:22-alpine
+    working_dir: /app/web
+    command: sh -c "npm ci --silent && npx vite --host 0.0.0.0 --port 5173"
+    environment: { NEXUS_GATEWAY_URL: "http://gateway:8000" }
+    volumes: ["../../web:/app/web", "../../contracts:/app/contracts:ro", "/app/web/node_modules"]
+    ports: ["5173:5173"]
+    profiles: [core, full]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment: { CLICKHOUSE_DB: default, CLICKHOUSE_USER: clickhouse, CLICKHOUSE_PASSWORD: clickhouse }
+    volumes: [clickhouse:/var/lib/clickhouse]
+    ulimits: { nofile: { soft: 262144, hard: 262144 } }
+    profiles: [ops, full]
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3
+    env_file: [env/langfuse.env]
+    depends_on: [postgres, clickhouse, redis, minio]
+    profiles: [ops, full]
+  langfuse-web:
+    image: langfuse/langfuse:3
+    env_file: [env/langfuse.env]
+    depends_on: [postgres, clickhouse, redis, minio]
+    ports: ["3000:3000"]
+    profiles: [ops, full]
+
+volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {} }

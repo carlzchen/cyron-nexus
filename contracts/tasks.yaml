@@ -1,0 +1,206 @@
+# Celery 任务契约（M1）。任务名、队列、参数、返回值以本文件为准；worker 不得增删参数或改名。
+#
+# 通用约定
+# - 所有任务都是 kwargs 调用，参数都是 JSON 可序列化值；uuid 用字符串。
+# - 公共参数（每个任务都有）：org_id, actor, project_id, trace_id。
+# - 任务开头调用 nexus_common.tasks.begin(task_key=..., step=..., ...)：
+#     若 pipeline_tasks 中同 task_key 已 succeeded → 直接返回上次保存的结果（幂等）。
+# - 结束调用 nexus_common.tasks.finish(result)；结果同时作为 Celery 返回值。
+# - 重试：只对 retry_on 中的异常类型自动重试（指数退避 base 10s，上限 300s）；超过 max_retries → 状态 dead，消息进 <queue>.dead。
+# - 超时：soft_time_limit = timeout_s，time_limit = timeout_s + 60。
+# - version：任务实现发生不兼容变更时由规划者递增，进入 task_key，从而让旧结果失效。
+
+version: 1
+
+common_args:
+  org_id:    { type: string, format: uuid }
+  actor:     { type: string, pattern: "^(user|svc):.+$" }
+  project_id: { type: string, format: uuid }
+  trace_id:  { type: string }
+
+retry_on_default: [nexus_common.errors.TransientError]
+
+tasks:
+  ingest.collect_project:
+    service: ingest
+    queue: ingest
+    step: ingest
+    version: 1
+    task_key: "{project_id}:ingest:{external_ref}:v{version}"
+    args: {}
+    returns:
+      type: object
+      required: [document_ids, missing]
+      properties:
+        document_ids: { type: array, items: { type: string, format: uuid } }
+        missing:
+          type: array
+          items:
+            type: object
+            required: [title, reason]
+            properties:
+              title: { type: string }
+              url: { type: [string, "null"] }
+              reason: { type: string, enum: [http_error, timeout, circuit_open, unsupported_type, too_large] }
+    timeout_s: 1800
+    max_retries: 3
+    behavior: |
+      1. 读取 projects（exchange、external_ref）。
+      2. 用对应交易所采集器列出文件：招股书各版本、问询函、问询回复（含轮次）。
+      3. 逐个下载（每所并发 ≤ 4，经熔断器 sse/szse），计算 SHA-256；公开文档已存在则复用；写 MinIO + documents + project_documents。
+      4. 单个文件失败不让任务失败：记入 missing；全部失败才抛 TransientError。
+      5. missing 非空时调用 nexus_common.projects.mark_partial_reason(project_id, ...)，由 agent 决定状态。
+
+  parse.parse_document:
+    service: parse_worker
+    queue: parse
+    step: parse
+    version: 1
+    task_key: "{project_id}:parse:{document_id}:v{version}"
+    args:
+      document_id: { type: string, format: uuid }
+    returns:
+      type: object
+      required: [document_id, parse_status, pages, pages_needing_attention, sections, tables, chunks, embedded, degraded_level]
+      properties:
+        document_id: { type: string, format: uuid }
+        parse_status: { type: string, enum: [parsed, partial, failed] }
+        pages: { type: integer }
+        pages_needing_attention: { type: integer }
+        sections: { type: integer }
+        tables: { type: integer }
+        chunks: { type: integer }
+        embedded: { type: integer, description: 成功写入 embedding 的切片数（model_server 不可用时为 0） }
+        degraded_level: { type: integer }
+    timeout_s: 1800
+    max_retries: 2
+    behavior: |
+      公开文档已被其他项目解析过（documents.parse_status = parsed）时直接返回统计，不重复解析。
+      解析降级链与章节树、切片规则见 spec 11.3、11.4 和 services/parse_worker/README.md。
+
+  extract.extract_document:
+    service: extract_worker
+    queue: extract
+    step: extract
+    version: 1
+    task_key: "{project_id}:extract:{document_id}:v{version}"
+    args:
+      document_id: { type: string, format: uuid }
+    returns:
+      type: object
+      required: [document_id, facts_total, facts_verified, facts_fuzzy, facts_unverified, conflicts, runs, degraded_level]
+      properties:
+        document_id: { type: string, format: uuid }
+        facts_total: { type: integer }
+        facts_verified: { type: integer }
+        facts_fuzzy: { type: integer }
+        facts_unverified: { type: integer }
+        conflicts: { type: integer }
+        runs: { type: integer, description: 本次新建的 extraction_runs 数 }
+        degraded_level: { type: integer }
+    timeout_s: 3600
+    max_retries: 2
+    behavior: |
+      公开文档的事实同样共享：同一 document 已有 succeeded 的 extraction_runs（同 fact_kind、同 prompt_version）则跳过该 kind。
+      LLM 调用一律 nexus_common.llm.complete_json(purpose="extract", data_class 由 documents.org_id 决定)。
+
+  extract.resolve_project:
+    service: extract_worker
+    queue: resolve
+    step: resolve
+    version: 1
+    task_key: "{project_id}:resolve:{facts_digest}:v{version}"
+    args: {}
+    returns:
+      type: object
+      required: [entities_created, entities_matched, aliases_created, candidates_created, facts_linked]
+      properties:
+        entities_created: { type: integer }
+        entities_matched: { type: integer }
+        aliases_created: { type: integer }
+        candidates_created: { type: integer }
+        facts_linked: { type: integer }
+    timeout_s: 1200
+    max_retries: 2
+    behavior: |
+      facts_digest = 本项目所有文档的 facts id 排序后 sha256 前 16 位（由调用方 agent 计算并放进 task_key；任务内重新计算校验）。
+      规则见 spec 12 和 data-model.md#entities。完成后回填 projects.issuer_entity_id。
+
+  registry.enrich_project:
+    service: registry
+    queue: registry
+    step: enrich
+    version: 1
+    task_key: "{project_id}:enrich:{entities_digest}:v{version}"
+    args: {}
+    returns:
+      type: object
+      required: [candidates, looked_up, facts_written, skipped, degraded_level]
+      properties:
+        candidates: { type: integer, description: 候选实体数（US-05 AC1） }
+        looked_up: { type: integer }
+        facts_written: { type: integer }
+        skipped: { type: object, additionalProperties: { type: integer }, description: "provider → 跳过次数" }
+        degraded_level: { type: integer }
+    timeout_s: 1800
+    max_retries: 2
+
+  graph.build_project:
+    service: graph
+    queue: graph
+    step: graph
+    version: 1
+    task_key: "{project_id}:graph:{inputs_digest}:v{version}"
+    args: {}
+    returns:
+      type: object
+      required: [nodes_upserted, edges_upserted, edges_retired, neo4j_written, pg_written, degraded_level]
+      properties:
+        nodes_upserted: { type: integer }
+        edges_upserted: { type: integer }
+        edges_retired: { type: integer, description: 来源事实已删除/失效而软删除的边 }
+        neo4j_written: { type: boolean, description: Neo4j 熔断时为 false（只写 PG 快照，L3） }
+        pg_written: { type: boolean }
+        degraded_level: { type: integer }
+    timeout_s: 1200
+    max_retries: 3
+    behavior: |
+      先写 PG graph_edges（upsert by edge_key），再 MERGE 到 Neo4j。Neo4j 失败：记 L3、返回 neo4j_written=false，不抛错；
+      下次运行时会补写（MERGE 幂等）。
+
+  agent.run_project:
+    service: agent
+    queue: agent
+    step: rules
+    version: 1
+    task_key: "{project_id}:run:{run_no}:v{version}"
+    args:
+      run_no: { type: integer, minimum: 1 }
+    returns:
+      type: object
+      required: [final_status, interrupted]
+      properties:
+        final_status: { type: string }
+        interrupted: { type: boolean, description: 停在复核节点时为 true }
+    timeout_s: 14400
+    max_retries: 0
+    behavior: architecture.md 第 5 节。节点等待步骤任务用 nexus_common.tasks.run_step / run_steps。
+
+  agent.resume_project:
+    service: agent
+    queue: agent
+    step: rules
+    version: 1
+    task_key: "{project_id}:resume:{run_no}:{resume_seq}:v{version}"
+    args:
+      run_no: { type: integer, minimum: 1 }
+      resume_seq: { type: integer, minimum: 1 }
+      resume: { type: object, required: [action], properties: { action: { type: string, enum: [review_complete] } } }
+    returns:
+      type: object
+      required: [final_status, interrupted]
+      properties:
+        final_status: { type: string }
+        interrupted: { type: boolean }
+    timeout_s: 3600
+    max_retries: 0

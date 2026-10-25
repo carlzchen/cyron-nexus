@@ -1,0 +1,5 @@
+"""POST /embed. Contract: contracts/internal.yaml."""
+
+from fastapi import APIRouter
+
+router = APIRouter(tags=["model"])

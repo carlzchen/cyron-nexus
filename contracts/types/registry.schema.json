@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus.local/schemas/registry.schema.json",
+  "title": "Registry fact payloads",
+  "description": "registry_facts.payload，按 fact_kind 选择 $defs/<kind>。不包含个人证件号码。",
+  "$defs": {
+    "decimal": {
+      "type": "string",
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "currency",
+        "unit_text"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/decimal",
+          "description": "已换算为元（或港元/美元）的十进制字符串"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "unit_text": {
+          "type": "string",
+          "description": "原文单位，如 万元、亿元、千港元"
+        },
+        "raw_text": {
+          "type": "string",
+          "description": "原文金额文本"
+        }
+      }
+    },
+    "ratio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/decimal",
+          "description": "0–1"
+        },
+        "raw_text": {
+          "type": "string",
+          "description": "原文，如 12.35%、不足1%"
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "uscc": {
+      "type": "string",
+      "pattern": "^[0-9A-HJ-NPQRTUWXY]{2}[0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}$"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "basic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "uscc": {
+          "$ref": "#/$defs/uscc"
+        },
+        "established_on": {
+          "$ref": "#/$defs/date"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "deregistered",
+            "revoked",
+            "moved_out",
+            "other"
+          ]
+        },
+        "status_text": {
+          "type": "string"
+        },
+        "registered_capital": {
+          "$ref": "#/$defs/money"
+        },
+        "legal_rep": {
+          "$ref": "#/$defs/name"
+        },
+        "registered_address": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "business_scope": {
+          "type": "string"
+        },
+        "deregistered_on": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "shareholder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "holders"
+      ],
+      "properties": {
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "holder_name",
+              "holder_type"
+            ],
+            "properties": {
+              "holder_name": {
+                "$ref": "#/$defs/name"
+              },
+              "holder_type": {
+                "enum": [
+                  "natural_person",
+                  "company",
+                  "partnership",
+                  "other"
+                ]
+              },
+              "ratio": {
+                "$ref": "#/$defs/ratio"
+              },
+              "subscribed_capital": {
+                "$ref": "#/$defs/money"
+              },
+              "holder_uscc": {
+                "$ref": "#/$defs/uscc"
+              }
+            }
+          }
+        }
+      }
+    },
+    "officer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "officers"
+      ],
+      "properties": {
+        "officers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "person_name",
+              "position_text"
+            ],
+            "properties": {
+              "person_name": {
+                "$ref": "#/$defs/name"
+              },
+              "position_text": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "investment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "investees"
+      ],
+      "properties": {
+        "investees": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "investee_name"
+            ],
+            "properties": {
+              "investee_name": {
+                "$ref": "#/$defs/name"
+              },
+              "ratio": {
+                "$ref": "#/$defs/ratio"
+              },
+              "investee_uscc": {
+                "$ref": "#/$defs/uscc"
+              }
+            }
+          }
+        }
+      }
+    },
+    "ubo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owners"
+      ],
+      "properties": {
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "person_name"
+            ],
+            "properties": {
+              "person_name": {
+                "$ref": "#/$defs/name"
+              },
+              "ratio": {
+                "$ref": "#/$defs/ratio"
+              },
+              "control_type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "parent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parent_name",
+        "relation"
+      ],
+      "properties": {
+        "parent_name": {
+          "$ref": "#/$defs/name"
+        },
+        "relation": {
+          "enum": [
+            "direct",
+            "ultimate"
+          ]
+        },
+        "parent_lei": {
+          "type": "string"
+        }
+      }
+    },
+    "change_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records"
+      ],
+      "properties": {
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "changed_on",
+              "item"
+            ],
+            "properties": {
+              "changed_on": {
+                "$ref": "#/$defs/date"
+              },
+              "item": {
+                "type": "string"
+              },
+              "before": {
+                "type": "string"
+              },
+              "after": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

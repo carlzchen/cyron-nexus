@@ -1,0 +1,10 @@
+[project]
+name = "nexus-contracts"
+version = "1.0.0"
+description = "Pydantic models generated from contracts/*.yaml (make contracts). Do not edit generated/ by hand."
+requires-python = ">=3.12,<3.13"
+dependencies = ["pydantic>=2.9"]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.13"]
+build-backend = "uv_build"

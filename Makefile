@@ -1,12 +1,66 @@
-# 三个入口由 Claude 在“阶段 3：架构和契约”里改成真实命令。
-# 在那之前它们会失败，防止 CI 在没有测试的情况下假装通过。
+# Planner-owned. Worker gate = `make ci` (pipeline/pipe.py). Needs Docker for integration tests (testcontainers).
+.PHONY: test lint ci ci-unit test-py test-web lint-py lint-web web-deps contracts migrate dev-token up down logs model-server
 
-.PHONY: test lint ci
+UV := uv run --all-packages --frozen
+PY_DIRS := packages services native
 
-test:
-	@echo "::error::make test 尚未配置——请在阶段 3 由规划者填写真实测试命令" && exit 1
+web/node_modules/.package-lock.json: web/package-lock.json
+	cd web && npm ci --silent --no-audit --no-fund
 
-lint:
-	@echo "::error::make lint 尚未配置——请在阶段 3 由规划者填写真实 lint 命令" && exit 1
+web-deps: web/node_modules/.package-lock.json
+
+lint-py:
+	$(UV) ruff check $(PY_DIRS) conftest.py
+	$(UV) ruff format --check $(PY_DIRS) conftest.py
+	$(UV) mypy $(PY_DIRS)
+
+lint-web: web-deps
+	cd web && npx eslint src && npx tsc -b --noEmit
+
+lint: lint-py lint-web
+
+test-py:
+	$(UV) pytest $(PY_DIRS)
+
+test-web: web-deps
+	cd web && npx vitest run
+
+test: test-py test-web
 
 ci: lint test
+
+ci-unit: lint
+	$(UV) pytest $(PY_DIRS) -m "not integration"
+	cd web && npx vitest run
+
+# Regenerate contract types (planner only; outputs are committed).
+contracts:
+	$(UV) datamodel-codegen --input contracts/openapi.yaml --input-file-type openapi \
+	  --output contracts/python/src/nexus_contracts/generated/api.py $(DMCG_OPTS)
+	$(UV) datamodel-codegen --input contracts/internal.yaml --input-file-type openapi \
+	  --output contracts/python/src/nexus_contracts/generated/internal.py $(DMCG_OPTS)
+	npx --yes openapi-typescript@7 contracts/openapi.yaml -o contracts/ts/api.d.ts
+
+DMCG_OPTS := --output-model-type pydantic_v2.BaseModel --target-python-version 3.12 --use-standard-collections \
+  --use-union-operator --field-constraints --use-double-quotes --disable-timestamp --enum-field-as-literal all \
+  --use-schema-description
+
+migrate:
+	$(UV) python -m nexus_common.db.migrate --app-password "$${NEXUS_APP_DB_PASSWORD:-nexus_app}"
+
+# Usage: make dev-token ORG=broker-a ROLES=analyst,reviewer GROUPS=g1 SUB=alice
+dev-token:
+	@$(UV) python -c "from nexus_common.auth import make_dev_token as m; print(m(sub='$(or $(SUB),dev-user)', org_code='$(or $(ORG),dev-org)', roles='$(or $(ROLES),analyst,reviewer)'.split(','), groups='$(or $(GROUPS),g1)'.split(',')))"
+
+PROFILE ?= core
+up:
+	docker compose -f deploy/compose/docker-compose.yml --profile $(PROFILE) up -d --build
+
+down:
+	docker compose -f deploy/compose/docker-compose.yml --profile '*' down
+
+logs:
+	docker compose -f deploy/compose/docker-compose.yml logs -f --tail=100
+
+model-server:
+	cd native/model_server && uv run --extra models uvicorn nexus_model_server.app:app --port 8100

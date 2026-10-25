@@ -1,0 +1,13 @@
+[project]
+name = "nexus-extract-worker"
+version = "0.1.0"
+description = "Fact extraction, quote verification, entity resolution"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "nexus-common",
+  "rapidfuzz>=3.10",
+]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.13"]
+build-backend = "uv_build"

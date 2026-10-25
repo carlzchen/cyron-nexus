@@ -34,19 +34,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ===== 阶段 3 由规划者按技术栈修改 =====
-      # 在这里装语言运行时和依赖，例如：
-      #   - uses: actions/setup-python@v5
-      #     with: { python-version: "3.12" }
-      #   - uses: astral-sh/setup-uv@v6
-      #   - run: uv sync --frozen
-      # 或：
-      #   - uses: actions/setup-node@v4
-      #     with: { node-version: "22", cache: npm }
-      #   - run: npm ci
-      # 需要数据库的话加 services（postgres 等），并保证测试能在
-      # 多个 worktree 里同时运行（不要写死端口和库名）。
-      # =========================================
+      # ===== 阶段 3：Python（uv workspace）+ Node（web）；集成测试用 testcontainers（runner 自带 Docker）=====
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "0.12.5", enable-cache: true }
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: web/package-lock.json }
+      # ====================================================================================
 
       - name: make ci
         run: make ci

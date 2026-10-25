@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus.local/schemas/llm/extraction.schema.json",
+  "title": "LLM extraction output",
+  "description": "每次抽取调用的模型输出。payload 再按 facts.schema.json#/$defs/<kind> 校验。quote 必须是原文连续片段（不改写、不拼接非相邻句子）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "facts"
+  ],
+  "properties": {
+    "facts": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "payload",
+          "quote",
+          "page_start",
+          "page_end"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "shareholder",
+              "officer",
+              "subsidiary",
+              "disclosed_related_party",
+              "top_customer",
+              "related_transaction",
+              "concert_party",
+              "voting_proxy",
+              "trust_or_platform",
+              "cornerstone_investor",
+              "inquiry_verification",
+              "alias",
+              "contract_term",
+              "visit_record",
+              "top_supplier"
+            ]
+          },
+          "payload": {
+            "type": "object"
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "page_start": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_end": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    }
+  }
+}

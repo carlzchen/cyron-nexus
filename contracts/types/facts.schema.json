@@ -1,0 +1,665 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus.local/schemas/facts.schema.json",
+  "title": "Fact payloads by kind",
+  "description": "facts.payload 的结构，按 facts.kind 选择 $defs/<kind>。金额、比例一律十进制字符串。",
+  "$defs": {
+    "decimal": {
+      "type": "string",
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "currency",
+        "unit_text"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/decimal",
+          "description": "已换算为元（或港元/美元）的十进制字符串"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "unit_text": {
+          "type": "string",
+          "description": "原文单位，如 万元、亿元、千港元"
+        },
+        "raw_text": {
+          "type": "string",
+          "description": "原文金额文本"
+        }
+      }
+    },
+    "ratio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/decimal",
+          "description": "0–1"
+        },
+        "raw_text": {
+          "type": "string",
+          "description": "原文，如 12.35%、不足1%"
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "uscc": {
+      "type": "string",
+      "pattern": "^[0-9A-HJ-NPQRTUWXY]{2}[0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}$"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "shareholder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "holder_name",
+        "holder_type",
+        "company_name",
+        "is_direct"
+      ],
+      "properties": {
+        "holder_name": {
+          "$ref": "#/$defs/name"
+        },
+        "holder_type": {
+          "enum": [
+            "natural_person",
+            "company",
+            "partnership",
+            "trust",
+            "fund",
+            "state",
+            "other"
+          ]
+        },
+        "company_name": {
+          "$ref": "#/$defs/name",
+          "description": "被持股公司（发行人或其子公司、股东）"
+        },
+        "shares": {
+          "$ref": "#/$defs/decimal"
+        },
+        "ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "is_direct": {
+          "type": "boolean"
+        },
+        "as_of": {
+          "$ref": "#/$defs/date"
+        },
+        "holder_uscc": {
+          "$ref": "#/$defs/uscc"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "officer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "person_name",
+        "company_name",
+        "positions",
+        "position_text"
+      ],
+      "properties": {
+        "person_name": {
+          "$ref": "#/$defs/name"
+        },
+        "company_name": {
+          "$ref": "#/$defs/name"
+        },
+        "positions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "chairman",
+              "director",
+              "independent_director",
+              "supervisor",
+              "ceo",
+              "cfo",
+              "secretary",
+              "core_technical",
+              "other_officer"
+            ]
+          }
+        },
+        "position_text": {
+          "type": "string"
+        },
+        "term_start": {
+          "$ref": "#/$defs/date"
+        },
+        "term_end": {
+          "$ref": "#/$defs/date"
+        },
+        "birth_year": {
+          "type": "integer",
+          "minimum": 1920,
+          "maximum": 2010
+        },
+        "nationality": {
+          "type": "string"
+        },
+        "resume_snippet": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "concurrent_posts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "org_name",
+              "position_text"
+            ],
+            "properties": {
+              "org_name": {
+                "$ref": "#/$defs/name"
+              },
+              "position_text": {
+                "type": "string"
+              },
+              "relation_to_issuer_text": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "subsidiary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parent_name",
+        "subsidiary_name",
+        "relation"
+      ],
+      "properties": {
+        "parent_name": {
+          "$ref": "#/$defs/name"
+        },
+        "subsidiary_name": {
+          "$ref": "#/$defs/name"
+        },
+        "ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "relation": {
+          "enum": [
+            "wholly_owned",
+            "controlled",
+            "associate",
+            "joint_venture",
+            "branch"
+          ]
+        },
+        "subsidiary_uscc": {
+          "$ref": "#/$defs/uscc"
+        }
+      }
+    },
+    "disclosed_related_party": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "party_name",
+        "party_type",
+        "relation_category",
+        "relation_text"
+      ],
+      "properties": {
+        "party_name": {
+          "$ref": "#/$defs/name"
+        },
+        "party_type": {
+          "enum": [
+            "company",
+            "person",
+            "partnership",
+            "trust",
+            "other"
+          ]
+        },
+        "relation_category": {
+          "enum": [
+            "controlling_shareholder",
+            "actual_controller",
+            "shareholder_5pct",
+            "director_supervisor_officer",
+            "family_member",
+            "controlled_by_related",
+            "former_related",
+            "other"
+          ]
+        },
+        "relation_text": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "party_uscc": {
+          "$ref": "#/$defs/uscc"
+        }
+      }
+    },
+    "top_customer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counterparty_name",
+        "year",
+        "amount",
+        "is_natural_person"
+      ],
+      "properties": {
+        "counterparty_name": {
+          "$ref": "#/$defs/name"
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 2100
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "share": {
+          "$ref": "#/$defs/ratio"
+        },
+        "is_natural_person": {
+          "type": "boolean"
+        },
+        "merged_group": {
+          "type": "boolean",
+          "description": "同一控制下合并披露"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "counterparty_uscc": {
+          "$ref": "#/$defs/uscc"
+        }
+      }
+    },
+    "related_transaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counterparty_name",
+        "transaction_type",
+        "year"
+      ],
+      "properties": {
+        "counterparty_name": {
+          "$ref": "#/$defs/name"
+        },
+        "transaction_type": {
+          "enum": [
+            "sale",
+            "purchase",
+            "lease",
+            "guarantee",
+            "loan",
+            "fund_transfer",
+            "asset_transfer",
+            "compensation",
+            "other"
+          ]
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 2100
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "pricing_basis": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "recurring": {
+          "type": "boolean"
+        }
+      }
+    },
+    "concert_party": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parties",
+        "basis_text"
+      ],
+      "properties": {
+        "parties": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "basis_text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "effective_from": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "voting_proxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "principal_name",
+        "proxy_name",
+        "basis_text"
+      ],
+      "properties": {
+        "principal_name": {
+          "$ref": "#/$defs/name"
+        },
+        "proxy_name": {
+          "$ref": "#/$defs/name"
+        },
+        "share_ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "basis_text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "period_text": {
+          "type": "string"
+        }
+      }
+    },
+    "trust_or_platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vehicle_name",
+        "vehicle_type",
+        "holding_company_name"
+      ],
+      "properties": {
+        "vehicle_name": {
+          "$ref": "#/$defs/name"
+        },
+        "vehicle_type": {
+          "enum": [
+            "trust",
+            "employee_platform",
+            "limited_partnership",
+            "asset_mgmt_product",
+            "other"
+          ]
+        },
+        "settlor_names": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "beneficiary_names": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "gp_name": {
+          "$ref": "#/$defs/name"
+        },
+        "holding_company_name": {
+          "$ref": "#/$defs/name"
+        },
+        "ratio": {
+          "$ref": "#/$defs/ratio"
+        }
+      }
+    },
+    "cornerstone_investor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "investor_name"
+      ],
+      "properties": {
+        "investor_name": {
+          "$ref": "#/$defs/name"
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "shares": {
+          "$ref": "#/$defs/decimal"
+        },
+        "ultimate_owner_text": {
+          "type": "string"
+        },
+        "independence_statement": {
+          "type": "string"
+        }
+      }
+    },
+    "inquiry_verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "round",
+        "question_no",
+        "subject_name",
+        "topic",
+        "conclusion",
+        "conclusion_text",
+        "verifier"
+      ],
+      "properties": {
+        "round": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "question_no": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "subject_name": {
+          "$ref": "#/$defs/name"
+        },
+        "topic": {
+          "enum": [
+            "related_party",
+            "customer",
+            "supplier",
+            "shareholder",
+            "fund_flow",
+            "other"
+          ]
+        },
+        "conclusion": {
+          "enum": [
+            "confirmed_related",
+            "not_related",
+            "other_interest_arrangement",
+            "unclear"
+          ]
+        },
+        "conclusion_text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "verifier": {
+          "enum": [
+            "sponsor",
+            "lawyer",
+            "accountant",
+            "issuer"
+          ]
+        }
+      }
+    },
+    "alias": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "short_name",
+        "full_name"
+      ],
+      "properties": {
+        "short_name": {
+          "$ref": "#/$defs/name"
+        },
+        "full_name": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "contract_term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counterparty_name"
+      ],
+      "properties": {
+        "counterparty_name": {
+          "$ref": "#/$defs/name"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "unit_price": {
+          "$ref": "#/$defs/money"
+        },
+        "settlement": {
+          "type": "string"
+        },
+        "credit_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "signed_on": {
+          "$ref": "#/$defs/date"
+        },
+        "signatory": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "visit_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "visited_on",
+        "interviewee_name"
+      ],
+      "properties": {
+        "visited_on": {
+          "$ref": "#/$defs/date"
+        },
+        "address": {
+          "type": "string"
+        },
+        "interviewee_name": {
+          "$ref": "#/$defs/name"
+        },
+        "interviewee_title": {
+          "type": "string"
+        },
+        "org_name": {
+          "$ref": "#/$defs/name"
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
+      }
+    },
+    "top_supplier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counterparty_name",
+        "year",
+        "amount",
+        "is_natural_person"
+      ],
+      "properties": {
+        "counterparty_name": {
+          "$ref": "#/$defs/name"
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 2100
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "share": {
+          "$ref": "#/$defs/ratio"
+        },
+        "is_natural_person": {
+          "type": "boolean"
+        },
+        "merged_group": {
+          "type": "boolean",
+          "description": "同一控制下合并披露"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "counterparty_uscc": {
+          "$ref": "#/$defs/uscc"
+        }
+      }
+    }
+  }
+}

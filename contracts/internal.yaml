@@ -1,0 +1,444 @@
+openapi: 3.1.0
+info:
+  title: Cyron Nexus Internal Service APIs
+  version: 1.0.0-m1
+  description: |
+    服务间 HTTP 接口（M1）。每个路径前缀对应一个服务：
+    `/internal/ingest/*` → ingest，`/internal/registry/*` → registry，`/internal/graph/*` → graph，
+    `/internal/rules/*` → rules，`/internal/agent/*` → agent，`/embed`、`/rerank` → model_server（本机，无服务令牌）。
+    - 鉴权：`X-Nexus-Service-Token` 必填（model_server 除外）；`X-Nexus-Principal` 为调用方用户的 Principal JSON（base64url），
+      系统任务调用时为 `{"actor":"svc:<name>","org_id":"<uuid>"}`。缺失或无效 → 401 UNAUTHORIZED。
+    - 内部服务**不再做 ABAC**（gateway 已做），但必须用 Principal 的 org_id 建立 DB 会话（RLS）。
+    - 错误格式与错误码同 `openapi.yaml#/components/schemas/Problem`。
+servers:
+  - url: /
+security:
+  - serviceToken: []
+
+paths:
+  /internal/ingest/issuers/search:
+    get:
+      operationId: ingestSearchIssuers
+      parameters:
+        - { name: exchange, in: query, required: true, schema: { $ref: "openapi.yaml#/components/schemas/Exchange" } }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: OK（M1 只支持 sse、szse；bse、hkex 返回 501 NOT_IMPLEMENTED）
+          content:
+            application/json:
+              schema: { $ref: "openapi.yaml#/components/schemas/IssuerCandidatePage" }
+        "501": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+
+  /internal/ingest/issuers/{exchange}/{external_ref}:
+    get:
+      operationId: ingestGetIssuer
+      parameters:
+        - { name: exchange, in: path, required: true, schema: { $ref: "openapi.yaml#/components/schemas/Exchange" } }
+        - { name: external_ref, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "openapi.yaml#/components/schemas/IssuerCandidate" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "501": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+
+  /internal/registry/lookup:
+    post:
+      operationId: registryLookup
+      summary: 对一个实体按工商数据链取数（spec 10.2）；结果同时写入 registry_facts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistryLookupRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistryLookupResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/graph/projects/{project_id}/subgraph:
+    get:
+      operationId: graphProjectSubgraph
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: depth, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 5, default: 3 } }
+        - { name: include_weak, in: query, required: false, schema: { type: boolean, default: true } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "openapi.yaml#/components/schemas/Subgraph" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /internal/graph/paths:
+    post:
+      operationId: graphFindPaths
+      summary: 在 sources 与 targets 之间找最短的若干条路径（无向遍历，结果中保留边的真实方向）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PathQuery" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PathQueryResult" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/graph/neighbors:
+    post:
+      operationId: graphNeighbors
+      summary: 取若干实体的一跳邻居（规则 CN-04、CN-08 等用）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NeighborQuery" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NeighborResult" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/graph/edges/{edge_key}:
+    get:
+      operationId: graphGetEdge
+      parameters:
+        - { name: edge_key, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EdgeWithFacts" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /internal/rules/rulesets:
+    get:
+      operationId: rulesListRulesets
+      responses:
+        "200":
+          description: 当前激活的规则集
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RulesetSummary" }
+
+  /internal/rules/runs:
+    post:
+      operationId: rulesRun
+      summary: 同步运行规则集，写 rule_runs 和 flags，返回统计
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleRunRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleRunResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/agent/projects/{project_id}/runs:
+    post:
+      operationId: agentStartRun
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "openapi.yaml#/components/schemas/RunAccepted" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /internal/agent/projects/{project_id}/review:complete:
+    post:
+      operationId: agentCompleteReview
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "openapi.yaml#/components/schemas/RunAccepted" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /internal/agent/projects/{project_id}/rerun-rules:
+    post:
+      operationId: agentRerunRules
+      summary: 复核期间重跑规则（状态 reviewing → ruling → reviewing），同步返回
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleRunResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /embed:
+    post:
+      operationId: modelEmbed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmbedRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmbedResult" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /rerank:
+    post:
+      operationId: modelRerank
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RerankRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RerankResult" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Nexus-Service-Token
+
+  responses:
+    Problem:
+      description: 错误
+      content:
+        application/problem+json:
+          schema: { $ref: "openapi.yaml#/components/schemas/Problem" }
+
+  schemas:
+    RegistryFactKind:
+      type: string
+      enum: [basic, shareholder, officer, investment, ubo, parent, change_record]
+
+    RegistryProvider:
+      type: string
+      enum: [qcc_mcp, akshare, gleif, document, fixture]
+
+    RegistryLookupRequest:
+      type: object
+      additionalProperties: false
+      required: [entity_id, fact_kinds]
+      properties:
+        entity_id: { type: string, format: uuid }
+        fact_kinds: { type: array, minItems: 1, items: { $ref: "#/components/schemas/RegistryFactKind" } }
+        project_id: { type: [string, "null"], format: uuid, description: 用于计量归属 }
+        skip_providers:
+          type: array
+          items: { $ref: "#/components/schemas/RegistryProvider" }
+          default: []
+        force_refresh: { type: boolean, default: false, description: 忽略缓存（仍受额度限制） }
+
+    RegistryFactOut:
+      type: object
+      required: [id, provider, fact_kind, payload, queried_at, from_cache]
+      properties:
+        id: { type: string, format: uuid }
+        provider: { $ref: "#/components/schemas/RegistryProvider" }
+        fact_kind: { $ref: "#/components/schemas/RegistryFactKind" }
+        payload: { type: object, additionalProperties: true, description: "结构见 contracts/types/registry.schema.json#/$defs/<fact_kind>" }
+        queried_at: { type: string, format: date-time }
+        from_cache: { type: boolean }
+
+    SkippedProvider:
+      type: object
+      required: [provider, reason]
+      properties:
+        provider: { $ref: "#/components/schemas/RegistryProvider" }
+        reason: { type: string, enum: [disabled, not_applicable, quota_exhausted, circuit_open, rate_limited, error, not_implemented] }
+        detail: { type: [string, "null"] }
+
+    RegistryLookupResult:
+      type: object
+      required: [entity_id, results, skipped, degraded_level]
+      properties:
+        entity_id: { type: string, format: uuid }
+        results: { type: array, items: { $ref: "#/components/schemas/RegistryFactOut" } }
+        skipped: { type: array, items: { $ref: "#/components/schemas/SkippedProvider" } }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+
+    PathQuery:
+      type: object
+      additionalProperties: false
+      required: [sources, targets, max_hops]
+      properties:
+        sources: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        targets: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        max_hops: { type: integer, minimum: 1, maximum: 5 }
+        rel_types:
+          type: array
+          description: 允许经过的关系类型；缺省为全部强关系
+          items: { $ref: "openapi.yaml#/components/schemas/RelType" }
+        include_weak: { type: boolean, default: false }
+        exclude_entities: { type: array, items: { type: string, format: uuid }, default: [], description: 路径中间不得经过的实体（例如发行人自己） }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+
+    FoundPath:
+      type: object
+      required: [source, target, hops, steps]
+      properties:
+        source: { type: string, format: uuid }
+        target: { type: string, format: uuid }
+        hops: { type: integer }
+        steps: { type: array, items: { $ref: "openapi.yaml#/components/schemas/PathStep" } }
+
+    PathQueryResult:
+      type: object
+      required: [paths, backend, truncated]
+      properties:
+        paths: { type: array, items: { $ref: "#/components/schemas/FoundPath" } }
+        backend: { $ref: "openapi.yaml#/components/schemas/GraphBackend" }
+        truncated: { type: boolean, description: 达到 limit，或 pg_snapshot 把 max_hops 截到 2 }
+
+    NeighborQuery:
+      type: object
+      additionalProperties: false
+      required: [entity_ids]
+      properties:
+        entity_ids: { type: array, minItems: 1, maxItems: 500, items: { type: string, format: uuid } }
+        rel_types: { type: array, items: { $ref: "openapi.yaml#/components/schemas/RelType" } }
+        include_weak: { type: boolean, default: true }
+
+    NeighborResult:
+      type: object
+      required: [edges, nodes, backend]
+      properties:
+        edges: { type: array, items: { $ref: "openapi.yaml#/components/schemas/GraphEdge" } }
+        nodes: { type: array, items: { $ref: "openapi.yaml#/components/schemas/GraphNode" } }
+        backend: { $ref: "openapi.yaml#/components/schemas/GraphBackend" }
+
+    EdgeWithFacts:
+      type: object
+      required: [edge, fact_ids]
+      properties:
+        edge: { $ref: "openapi.yaml#/components/schemas/GraphEdge" }
+        fact_ids: { type: array, items: { type: string, format: uuid } }
+
+    RuleSummary:
+      type: object
+      required: [id, title, severity, sac_refs]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        severity: { $ref: "openapi.yaml#/components/schemas/Severity" }
+        sac_refs: { type: array, items: { type: string } }
+
+    RulesetSummary:
+      type: object
+      required: [code, version, sha256, rules]
+      properties:
+        code: { type: string, enum: [cn_ipo, cn_private, hk_14a, hk_cornerstone, kyb_ubo] }
+        version: { type: string }
+        sha256: { type: string }
+        rules: { type: array, items: { $ref: "#/components/schemas/RuleSummary" } }
+
+    RuleRunRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, rule_set_code]
+      properties:
+        project_id: { type: string, format: uuid }
+        rule_set_code: { type: string, enum: [cn_ipo, cn_private, hk_14a, hk_cornerstone, kyb_ubo] }
+        rule_ids: { type: array, items: { type: string }, description: 只运行这些规则；缺省为全部 }
+
+    RuleRunResult:
+      type: object
+      required: [rule_run_id, status, backend, degraded_level, counts]
+      properties:
+        rule_run_id: { type: string, format: uuid }
+        status: { type: string, enum: [succeeded, failed] }
+        backend: { $ref: "openapi.yaml#/components/schemas/GraphBackend" }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+        counts:
+          type: object
+          required: [hit, data_insufficient, created, updated, retired]
+          properties:
+            hit: { type: integer }
+            data_insufficient: { type: integer }
+            created: { type: integer, description: 新建的红旗 }
+            updated: { type: integer, description: 已存在、本次更新路径/证据的红旗 }
+            retired: { type: integer, description: 本次不再命中（open 的软删除；已复核的标记 still_hit=false） }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [rule_id, message]
+            properties:
+              rule_id: { type: string }
+              message: { type: string }
+
+    EmbedRequest:
+      type: object
+      additionalProperties: false
+      required: [texts]
+      properties:
+        texts: { type: array, minItems: 1, maxItems: 64, items: { type: string, minLength: 1, maxLength: 20000 } }
+
+    EmbedResult:
+      type: object
+      required: [model, dim, vectors]
+      properties:
+        model: { type: string, const: bge-m3 }
+        dim: { type: integer, const: 1024 }
+        vectors:
+          type: array
+          items: { type: array, items: { type: number }, minItems: 1024, maxItems: 1024 }
+
+    RerankRequest:
+      type: object
+      additionalProperties: false
+      required: [query, passages]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 2000 }
+        passages: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 8000 } }
+
+    RerankResult:
+      type: object
+      required: [model, scores]
+      properties:
+        model: { type: string, const: bge-reranker-v2-m3 }
+        scores: { type: array, items: { type: number }, description: 与 passages 一一对应 }

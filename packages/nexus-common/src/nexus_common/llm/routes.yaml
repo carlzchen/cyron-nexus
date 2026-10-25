@@ -1,0 +1,14 @@
+# LLM routing table (architecture.md 4.7). Planner-owned; M3 moves overrides to Nacos.
+purposes:
+  extract:
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }
+    fallback: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000, degrade_level: 3 }
+  qa:
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 8000, max_output_tokens: 1500 }
+    fallback: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 800, degrade_level: 3 }
+  draft:
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }
+    fallback: null   # unavailable -> L4 (generation paused)
+  map_columns:
+    primary: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 2000, max_output_tokens: 800 }
+    fallback: null

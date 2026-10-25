@@ -1,0 +1,335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus.local/schemas/ruleset.schema.json",
+  "title": "Rule set definition",
+  "description": "contracts/rulesets/*.yaml 的结构。executor 决定 params 的结构；每种 executor 的语义见 services/rules/README.md（由规划者维护）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "version",
+    "jurisdiction",
+    "rules"
+  ],
+  "properties": {
+    "code": {
+      "enum": [
+        "cn_ipo",
+        "cn_private",
+        "hk_14a",
+        "hk_cornerstone",
+        "kyb_ubo"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "jurisdiction": {
+      "enum": [
+        "cn",
+        "hk"
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "$defs": {
+    "entity_set": {
+      "enum": [
+        "issuer",
+        "issuer_side",
+        "counterparties",
+        "customers",
+        "suppliers",
+        "shareholders",
+        "officers",
+        "disclosed_related_parties",
+        "controlled_by_controller"
+      ],
+      "description": "实体集合，定义见 services/rules/README.md#实体集合"
+    },
+    "rel_type": {
+      "enum": [
+        "HOLDS",
+        "DIRECTOR_OF",
+        "SUPERVISOR_OF",
+        "EXECUTIVE_OF",
+        "LEGAL_REP_OF",
+        "CUSTOMER_OF",
+        "SUPPLIER_OF",
+        "ACTS_IN_CONCERT",
+        "VOTING_PROXY",
+        "FAMILY_OF",
+        "CONTROLS",
+        "SAME_ADDRESS",
+        "SAME_CONTACT",
+        "POSSIBLY_SAME_PERSON",
+        "POSSIBLY_SAME_COMPANY",
+        "SAME_PERSON",
+        "SAME_COMPANY"
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "explanation",
+        "severity",
+        "sac_refs",
+        "requires",
+        "executor",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,4}-[0-9]{2}$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "explanation": {
+          "type": "string",
+          "description": "可用占位符 {subject} {object} {hops} {detail}"
+        },
+        "severity": {
+          "enum": [
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "sac_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "事实 kind，或 registry:<fact_kind>，或 bank_transactions"
+          }
+        },
+        "executor": {
+          "enum": [
+            "path",
+            "fact_filter",
+            "overlap",
+            "pairwise_path",
+            "officer_concurrent_post"
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "path"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/path_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "pairwise_path"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/path_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "fact_filter"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/fact_filter_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "overlap"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/overlap_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "officer_concurrent_post"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/officer_params"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "path_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources",
+        "targets",
+        "max_hops"
+      ],
+      "properties": {
+        "sources": {
+          "$ref": "#/$defs/entity_set"
+        },
+        "targets": {
+          "$ref": "#/$defs/entity_set"
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "rel_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rel_type"
+          }
+        },
+        "include_weak": {
+          "type": "boolean"
+        },
+        "only_weak_last_hop": {
+          "type": "boolean",
+          "description": "路径中至少一条弱关系（CN-08）"
+        },
+        "exclude_sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entity_set"
+          },
+          "description": "路径中间节点不得属于这些集合"
+        },
+        "exclude_disclosed": {
+          "type": "boolean",
+          "description": "目标已在 disclosed_related_party 中披露则不报（说明已披露，不是隐性）"
+        },
+        "target_min_share": {
+          "type": "string",
+          "description": "目标客户/供应商最低收入/采购占比（十进制字符串）"
+        }
+      }
+    },
+    "fact_filter_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "where"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "where": {
+          "type": "object",
+          "description": "字段 → 条件；条件为 {eq|in|gte|lte: 值}，比较十进制字符串按数值比较"
+        },
+        "subject_field": {
+          "type": "string"
+        },
+        "object_field": {
+          "type": "string"
+        }
+      }
+    },
+    "overlap_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "left",
+        "right"
+      ],
+      "properties": {
+        "left": {
+          "$ref": "#/$defs/entity_set"
+        },
+        "right": {
+          "$ref": "#/$defs/entity_set"
+        },
+        "same_controller_hops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "0=同一实体；1–2=经 CONTROLS/HOLDS 同一控制方"
+        }
+      }
+    },
+    "officer_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "post_targets"
+      ],
+      "properties": {
+        "post_targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entity_set"
+          }
+        }
+      }
+    }
+  }
+}

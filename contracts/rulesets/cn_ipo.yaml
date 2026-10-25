@@ -1,0 +1,118 @@
+# A 股 IPO 隐性关联方规则集（M1 部分）。结构见 contracts/types/ruleset.schema.json。
+# CN-05、CN-06、CN-07 依赖工商数据层，M2 加入（新版本 1.1.0）。
+code: cn_ipo
+version: 1.0.0
+jurisdiction: cn
+description: A 股 IPO 尽调：客户、供应商与发行人一方之间未披露的关联关系
+rules:
+  - id: CN-01
+    title: 客户/供应商与发行人一方存在关联路径
+    explanation: "{object} 与发行人一方的 {subject} 之间存在 {hops} 跳强关系路径，且 {object} 未被披露为关联方。"
+    severity: high
+    sac_refs: ["5-12-14", "2-2-11-3", "2-3-7-3"]
+    requires: [top_customer, top_supplier, shareholder, officer]
+    executor: path
+    params:
+      sources: issuer_side
+      targets: counterparties
+      max_hops: 3
+      include_weak: false
+      exclude_sets: [issuer]
+      exclude_disclosed: true
+
+  - id: CN-02
+    title: 大额客户/供应商与发行人一方存在任意关联迹象
+    explanation: "{object}（占比 {detail}）与发行人一方的 {subject} 之间存在包含弱关系的 {hops} 跳路径。"
+    severity: medium
+    sac_refs: ["5-12-14-1"]
+    requires: [top_customer, top_supplier]
+    executor: path
+    params:
+      sources: issuer_side
+      targets: counterparties
+      max_hops: 3
+      include_weak: true
+      exclude_sets: [issuer]
+      exclude_disclosed: true
+      target_min_share: "0.10"
+
+  - id: CN-03
+    title: 自然人客户/供应商且金额较大
+    explanation: "{object} 为自然人，{detail} 年度交易金额超过阈值。"
+    severity: medium
+    sac_refs: ["5-12-14-4"]
+    requires: [top_customer, top_supplier]
+    executor: fact_filter
+    params:
+      kind: top_customer|top_supplier
+      where:
+        is_natural_person: { eq: true }
+        amount.value: { gte: "1000000" }
+      object_field: counterparty_name
+
+  - id: CN-04
+    title: 同一主体（或同一控制下）既是客户又是供应商
+    explanation: "{object} 同时出现在客户和供应商名单中（{detail}）。"
+    severity: high
+    sac_refs: ["5-12-14-5", "2-2-11-3", "2-3-7-3"]
+    requires: [top_customer, top_supplier]
+    executor: overlap
+    params:
+      left: customers
+      right: suppliers
+      same_controller_hops: 1
+
+  - id: CN-08
+    title: 与发行人一方共用地址或联系方式
+    explanation: "{object} 与发行人一方的 {subject} 存在共同地址或联系方式（弱关系，需细读）。"
+    severity: low
+    sac_refs: ["5-12-14"]
+    requires: [top_customer, top_supplier]
+    executor: path
+    params:
+      sources: issuer_side
+      targets: counterparties
+      max_hops: 2
+      include_weak: true
+      only_weak_last_hop: true
+      rel_types: [SAME_ADDRESS, SAME_CONTACT, HOLDS, DIRECTOR_OF, EXECUTIVE_OF, LEGAL_REP_OF]
+      exclude_sets: [issuer]
+      exclude_disclosed: true
+
+  - id: CN-09
+    title: 股东之间存在未披露的关联或一致行动迹象
+    explanation: "股东 {subject} 与股东 {object} 之间存在 {hops} 跳路径，招股书未披露其关联或一致行动关系。"
+    severity: medium
+    sac_refs: ["1-6-9"]
+    requires: [shareholder, concert_party]
+    executor: pairwise_path
+    params:
+      sources: shareholders
+      targets: shareholders
+      max_hops: 2
+      include_weak: false
+      exclude_sets: [issuer]
+      exclude_disclosed: true
+
+  - id: CN-10
+    title: 董监高在关联方或客户/供应商处任职
+    explanation: "{subject} 在 {object} 任职（{detail}）。"
+    severity: medium
+    sac_refs: ["5-12-4"]
+    requires: [officer]
+    executor: officer_concurrent_post
+    params:
+      post_targets: [counterparties, disclosed_related_parties]
+
+  - id: CN-11
+    title: 存在委托持股、信托持股或持股平台
+    explanation: "{object} 通过 {detail} 持有发行人股份，需核查代持与最终持有人。"
+    severity: info
+    sac_refs: ["1-1-4"]
+    requires: [trust_or_platform]
+    executor: fact_filter
+    params:
+      kind: trust_or_platform
+      where:
+        vehicle_type: { in: [trust, employee_platform, limited_partnership, asset_mgmt_product] }
+      object_field: vehicle_name

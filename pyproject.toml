@@ -1,0 +1,83 @@
+[project]
+name = "cyron-nexus"
+version = "0.1.0"
+description = "Cyron Nexus workspace root (not a package)"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+  "contracts/python",
+  "packages/nexus-common",
+  "services/gateway",
+  "services/ingest",
+  "services/parse_worker",
+  "services/extract_worker",
+  "services/registry",
+  "services/graph",
+  "services/rules",
+  "services/agent",
+  "services/vault",
+  "native/model_server",
+]
+
+[tool.uv.sources]
+nexus-contracts = { workspace = true }
+nexus-common = { workspace = true }
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-timeout>=2.3",
+  "testcontainers[postgres,neo4j,redis,rabbitmq]>=4.8",
+  "respx>=0.21",
+  "time-machine>=2.15",
+  "schemathesis>=3.36",
+  "ruff>=0.7",
+  "mypy>=1.13",
+  "types-PyYAML",
+  "types-jsonschema",
+  "datamodel-code-generator>=0.26",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["contracts/python/src/nexus_contracts/generated", "packages/nexus-common/src/nexus_common/models.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "PT", "RUF"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003", "S608", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["nexus_*"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S", "B011"]
+"packages/nexus-common/src/nexus_common/testing/**" = ["S105", "S106"]
+"packages/nexus-common/src/nexus_common/auth.py" = ["S105"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true
+ignore_missing_imports = true
+warn_unused_ignores = false
+exclude = ["contracts/python/src/nexus_contracts/generated/", "/tests/", "nexus_common/models\\.py$"]
+explicit_package_bases = true
+mypy_path = "contracts/python/src:packages/nexus-common/src"
+
+[tool.pytest.ini_options]
+addopts = "-q --strict-markers --timeout=300 -p no:cacheprovider --import-mode=importlib"
+markers = [
+  "integration: needs Docker (testcontainers)",
+]
