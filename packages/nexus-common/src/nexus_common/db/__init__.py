@@ -103,14 +103,19 @@ class Repository[M: Base]:
             stmt = stmt.where(not_deleted)
         return self.session.execute(stmt).scalar_one_or_none()
 
-    def list(self, *filters: Any, order_by: Sequence[Any] = (), offset: int = 0, limit: int = 100) -> list[M]:
+    def list(
+        self, *filters: Any, order_by: Sequence[Any] = (), offset: int = 0, limit: int | None = None
+    ) -> list[M]:
+        # limit=None returns every row: a silent default cap truncated rule results in wave 2 (review X10).
         stmt = select(self.model).where(*filters)
         not_deleted = self._not_deleted()
         if not_deleted is not None:
             stmt = stmt.where(not_deleted)
         if order_by:
             stmt = stmt.order_by(*order_by)
-        stmt = stmt.offset(offset).limit(limit)
+        stmt = stmt.offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         return list(self.session.execute(stmt).scalars().all())
 
     def count(self, *filters: Any) -> int:
