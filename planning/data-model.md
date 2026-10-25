@@ -366,7 +366,7 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 | 底稿批准 | 条件更新 `UPDATE exports SET status='approved' WHERE id=$1 AND status='awaiting_approval'` + 插入 reviews，同一事务 |
 | 工商查询重复调用 | Redis 锁 `registry:<entity_id>:<provider>`；拿锁后先查缓存再调用 |
 | 企查查额度 | Redis `INCR quota:qcc:<yyyymmdd>`（带过期），超过上限立即放弃并标注 L2；每分钟次数用令牌桶 |
-| 实体创建竞争（两个 worker 同时创建同一 uscc 公司） | 部分唯一索引 + `INSERT ... ON CONFLICT (uscc) WHERE ... DO UPDATE SET updated_at = now() RETURNING id` 取回已有 id |
+| 实体创建竞争（两个 worker 同时创建同一 uscc 公司） | 部分唯一索引 + `INSERT ... ON CONFLICT (COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid), uscc) WHERE uscc IS NOT NULL AND is_deleted = 0 DO UPDATE SET updated_at = now() RETURNING id`（冲突目标必须与 entities_uscc_uq 的表达式完全一致） |
 | 银行流水导入 | 同一 document 唯一导入（部分唯一索引）；导入在单事务内批量插入（COPY 到临时表再 INSERT SELECT），失败整体回滚，状态置 failed |
 | 规则集激活 | 部分唯一索引保证每个 code 只有一个 active 版本；切换在单事务内先取消旧版本再激活新版本 |
 

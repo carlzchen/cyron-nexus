@@ -31,7 +31,7 @@ tasks:
         then: "created_by 与 updated_by 都是 user:abc"
       - id: AC4
         given: "已有同 uscc 的公开实体"
-        when: "平台会话 upsert([\"uscc\"], index_where=uscc IS NOT NULL AND is_deleted=0)"
+        when: "平台会话 upsert([text(\"COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid)\"), \"uscc\"], index_where=uscc IS NOT NULL AND is_deleted=0)（与 entities_uscc_uq 表达式完全一致）"
         then: "返回已有行且不新增"
       - id: AC5
         given: "session_scope 内抛异常"
