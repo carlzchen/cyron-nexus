@@ -541,7 +541,8 @@ def extract_session_id(text: str) -> str | None:
 
 
 def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None) -> tuple[str | None, int]:
-    cmd = [ctx.opencode_bin, "run", "--dir", str(wt), "-m", ctx.model, "--format", "json"]
+    # opencode v2 removed --dir; --standalone runs a private server rooted at cwd (the worktree)
+    cmd = [ctx.opencode_bin, "run", "--standalone", "-m", ctx.model, "--format", "json"]
     if ctx.auto:
         cmd.append("--auto")
     if session:
