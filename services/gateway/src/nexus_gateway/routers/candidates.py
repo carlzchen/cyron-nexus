@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from typing import Annotated, Any, Final, Literal, cast
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
@@ -304,7 +304,7 @@ def review_candidate(
     current: Annotated[Principal, Depends(deps.gateway_principal)],
 ) -> CandidateReviewResult | Response:
     project = deps.load_project(project_id, current, "read")
-    decision = cast(CandidateDecision, body.decision)
+    decision: CandidateDecision = body.decision
 
     if decision == "comment":
         authorize(current, "comment", project)
@@ -318,11 +318,11 @@ def review_candidate(
 
     created = 0
     retired = 0
+    should_rerun = False
     with session_scope(project.org_id) as session:
         candidate = _load_candidate_row(session, project, candidate_id)
         link_type, rel_type = LINK_TYPES.get(candidate.kind, LINK_TYPES[PERSON])
-        if decision == "confirm" and _live_links(session, project.org_id, candidate.id):
-            raise NexusError("INVALID_PROJECT_STATE", "candidate is already confirmed")
+        live_links = _live_links(session, project.org_id, candidate.id)
 
         review = _ReviewRepo(session).add(
             org_id=project.org_id,
@@ -330,6 +330,9 @@ def review_candidate(
             target_type="entity_candidate",
             target_id=candidate.id,
             decision=decision,
+            # CandidateReviewCreate has no dismiss_category; the reviews CHECK still requires one for a
+            # dismiss row, so store the generic contract value (never exposed as a flag taxonomy).
+            dismiss_category="other" if decision == "dismiss" else None,
             reason=body.reason,
             reviewer_id=current.user_id,
             created_by=current.actor or f"user:{current.user_id}",
@@ -337,30 +340,42 @@ def review_candidate(
         actor = current.actor or f"user:{current.user_id}"
 
         if decision == "confirm":
-            try:
-                _EntityLinkRepo(session).add(
-                    org_id=project.org_id,
-                    candidate_id=candidate.id,
-                    link_type=link_type,
-                    review_id=review.id,
-                    created_by=actor,
-                    updated_by=actor,
-                )
-            except IntegrityError as exc:  # concurrent confirm: entity_links_uq is the arbiter
-                raise NexusError("INVALID_PROJECT_STATE", "candidate is already confirmed") from exc
-            _write_review_edge(session, project, candidate, rel_type, actor)
+            # Idempotent retry: an already-confirmed candidate keeps its link/edge, we only re-run the rules.
+            if not live_links:
+                try:
+                    with session.begin_nested():
+                        _EntityLinkRepo(session).add(
+                            org_id=project.org_id,
+                            candidate_id=candidate.id,
+                            link_type=link_type,
+                            review_id=review.id,
+                            created_by=actor,
+                            updated_by=actor,
+                        )
+                except IntegrityError:
+                    # A concurrent confirm won the unique index; the link it wrote is equivalent.
+                    pass
+                _write_review_edge(session, project, candidate, rel_type, actor)
+            should_rerun = True
         elif decision == "dismiss":
-            for link in _live_links(session, project.org_id, candidate.id):
+            for link in live_links:
                 _EntityLinkRepo(session).soft_delete(link.id)
             _retire_review_edge(session, project, candidate, rel_type)
+            # Removing SAME_* evidence can retire flags, so re-run when a confirmation actually existed.
+            should_rerun = bool(live_links)
 
         review_model = _new_review_model(session, review, current)
 
-    if decision == "confirm":
-        # The confirmation must be visible to the rule engine, hence the separate, committed transaction.
+    if should_rerun:
+        # The decision must be visible to the rule engine, hence the separate, committed transaction.
         agent = AgentClient(current, http_client)
         try:
-            result = agent.rerun_rules(project.id)
+            try:
+                result = agent.rerun_rules(project.id)
+            except NexusError as exc:
+                if exc.code == "UPSTREAM_UNAVAILABLE":
+                    raise NexusError("UPSTREAM_UNAVAILABLE", "决策已保存，请重试以同步红旗") from exc
+                raise
         finally:
             agent.close()
         created = int(result.counts.created)

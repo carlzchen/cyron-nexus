@@ -23,13 +23,17 @@ from nexus_common.auth import make_dev_token
 from nexus_common.config import get_settings
 from nexus_common.db import reset_engine, session_scope
 from nexus_common.models import (
+    Document,
     Entity,
     EntityCandidate,
     EntityLink,
+    ExtractionRun,
+    Fact,
     Flag,
     GraphEdge,
     Org,
     Project,
+    ProjectDocument,
     ProjectGroup,
     ProjectMember,
     Review,
@@ -81,6 +85,8 @@ class Seed:
     reviewer_sub: str
     analyst_id: uuid.UUID
     analyst_sub: str
+    dual_id: uuid.UUID
+    dual_sub: str
     issuer_id: uuid.UUID
     person_a_id: uuid.UUID
     person_b_id: uuid.UUID
@@ -92,10 +98,10 @@ class Seed:
     other_flag_id: uuid.UUID
 
 
-def _add(session: Any, model: type[Any], **values: Any) -> Any:
+def _add(session: Any, entity: type[Any], **values: Any) -> Any:
     values.setdefault("created_by", "user:seed")
     values.setdefault("updated_by", "user:seed")
-    row = model(**values)
+    row = entity(**values)
     session.add(row)
     session.flush()
     session.refresh(row)
@@ -156,6 +162,58 @@ def _project(
 def _person(session: Any, name: str, scope: str) -> Entity:
     # Public entities are written in the platform session (RLS: org session may only write private rows).
     return _add(session, Entity, kind="person", name=name, person_scope_key=scope, org_id=None)
+
+
+def _document(session: Any, org_id: uuid.UUID, title: str) -> Document:
+    digest = uuid.uuid4().hex + uuid.uuid4().hex
+    return _add(
+        session,
+        Document,
+        org_id=org_id,
+        source="upload",
+        doc_type="other",
+        title=title,
+        object_key=f"private-{org_id}/{digest}.pdf",
+        sha256=digest,
+        mime_type="application/pdf",
+        parse_status="parsed",
+    )
+
+
+def _fact(
+    session: Any,
+    *,
+    org_id: uuid.UUID,
+    project_id: uuid.UUID,
+    document_id: uuid.UUID,
+    quote: str,
+) -> Fact:
+    run = _add(
+        session,
+        ExtractionRun,
+        org_id=org_id,
+        project_id=project_id,
+        document_id=document_id,
+        fact_kind="officer",
+        model="fake",
+        prompt_version="v1",
+        status="succeeded",
+    )
+    return _add(
+        session,
+        Fact,
+        org_id=org_id,
+        document_id=document_id,
+        extraction_run_id=run.id,
+        kind="officer",
+        payload={"name": "张三"},
+        quote=quote,
+        page_start=1,
+        page_end=1,
+        verify_status="verified",
+        conflict=False,
+        merge_key=f"officer:{uuid.uuid4().hex}",
+    )
 
 
 def _path_step(issuer: Entity, person: Entity) -> dict[str, Any]:
@@ -246,6 +304,7 @@ def seed(owner_engine: Engine) -> Seed:
         group = _add(session, ProjectGroup, org_id=org.id, code="g1", name="Group 1")
         reviewer = _user(session, org.id, "Reviewer One", f"reviewer-{org.id}")
         analyst = _user(session, org.id, "Analyst One", f"analyst-{org.id}")
+        dual = _user(session, org.id, "Dual Role", f"dual-{org.id}")
         project = _project(
             session,
             org.id,
@@ -285,6 +344,23 @@ def seed(owner_engine: Engine) -> Seed:
             project_id=project.id,
             user_id=analyst.id,
             member_role="analyst",
+        )
+        # Both roles on purpose: exercises SELF_REVIEW_FORBIDDEN (four eyes), not plain FORBIDDEN.
+        _add(
+            session,
+            ProjectMember,
+            org_id=org.id,
+            project_id=project.id,
+            user_id=dual.id,
+            member_role="analyst",
+        )
+        _add(
+            session,
+            ProjectMember,
+            org_id=org.id,
+            project_id=project.id,
+            user_id=dual.id,
+            member_role="reviewer",
         )
         _add(
             session,
@@ -363,6 +439,8 @@ def seed(owner_engine: Engine) -> Seed:
         reviewer_sub=reviewer.keycloak_sub,
         analyst_id=analyst.id,
         analyst_sub=analyst.keycloak_sub,
+        dual_id=dual.id,
+        dual_sub=dual.keycloak_sub,
         issuer_id=issuer.id,
         person_a_id=entity_a,
         person_b_id=entity_b,
@@ -640,14 +718,14 @@ def test_concurrent_reviews_append_both_and_last_writer_wins(
     original = flags_router._lock_flag_row
     calls = 0
 
-    def wrapped(session: Any, project_id: uuid.UUID, flag_id: uuid.UUID) -> Flag:
+    def wrapped(session: Any, project: Project, flag_id: uuid.UUID) -> Flag:
         nonlocal calls
         calls += 1
         index = calls
         if index == 2:
             # The second request is about to block on the first request's row lock.
             second_attempting.set()
-        row = original(session, project_id, flag_id)
+        row = original(session, project, flag_id)
         if index == 1:
             first_holds_lock.set()
             assert release_first.wait(20), "main thread never released the first review"
@@ -844,3 +922,207 @@ def test_list_candidates_and_cross_project_404(seed: Seed) -> None:
 
     # POST on another project's path must not reveal the candidate.
     _assert_problem(foreign, 404, "CANDIDATE_NOT_FOUND")
+
+
+def test_flag_evidence_is_scoped_to_project_documents(seed: Seed) -> None:
+    with session_scope(seed.org_id) as session:
+        own_doc = _document(session, seed.org_id, "本项目招股书")
+        foreign_doc = _document(session, seed.org_id, "其他项目私有材料")
+        _add(
+            session,
+            ProjectDocument,
+            org_id=seed.org_id,
+            project_id=seed.project_id,
+            document_id=own_doc.id,
+        )
+        _add(
+            session,
+            ProjectDocument,
+            org_id=seed.org_id,
+            project_id=seed.other_project_id,
+            document_id=foreign_doc.id,
+        )
+        own_fact = _fact(
+            session,
+            org_id=seed.org_id,
+            project_id=seed.project_id,
+            document_id=own_doc.id,
+            quote="本项目内引用：张三担任董事",
+        )
+        foreign_fact = _fact(
+            session,
+            org_id=seed.org_id,
+            project_id=seed.other_project_id,
+            document_id=foreign_doc.id,
+            quote="其他项目私有引文，不得泄露",
+        )
+        flag = session.get(Flag, seed.hit_flag_id)
+        assert flag is not None
+        flag.evidence = [{"fact_id": str(own_fact.id)}, {"fact_id": str(foreign_fact.id)}]
+        session.flush()
+
+    with _client() as client:
+        response = client.get(
+            _flag_url(seed, f"/{seed.hit_flag_id}"), headers=_headers(_reviewer_token(seed))
+        )
+
+    assert response.status_code == 200, response.text
+    evidence = response.json()["evidence"]
+    assert len(evidence) == 1
+    assert evidence[0]["fact_id"] == str(own_fact.id)
+    assert evidence[0]["quote"]["text"] == "本项目内引用：张三担任董事"
+    assert "其他项目私有引文，不得泄露" not in response.text
+
+
+def test_analyst_member_reviewer_confirm_is_self_review_forbidden(seed: Seed) -> None:
+    token = _token(seed, seed.dual_sub, ["analyst", "reviewer"])
+
+    with _client() as client:
+        flag_response = client.post(
+            _flag_url(seed, f"/{seed.hit_flag_id}/reviews"),
+            json={"decision": "confirm", "reason": "双重角色"},
+            headers=_headers(token),
+        )
+        candidate_response = client.post(
+            _candidate_url(seed, f"/{seed.candidate_id}/reviews"),
+            json={"decision": "confirm", "reason": "双重角色"},
+            headers=_headers(token),
+        )
+
+    _assert_problem(flag_response, 409, "SELF_REVIEW_FORBIDDEN")
+    _assert_problem(candidate_response, 409, "SELF_REVIEW_FORBIDDEN")
+    with session_scope(seed.org_id) as session:
+        links = (
+            session.execute(
+                select(EntityLink).where(
+                    EntityLink.candidate_id == seed.candidate_id, EntityLink.is_deleted == 0
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert links == []
+
+
+def test_repeated_flag_confirm_appends_reviews(seed: Seed) -> None:
+    token = _reviewer_token(seed)
+    with _client() as client:
+        first = client.post(
+            _flag_url(seed, f"/{seed.hit_flag_id}/reviews"),
+            json={"decision": "confirm", "reason": "第一次确认"},
+            headers=_headers(token),
+        )
+        second = client.post(
+            _flag_url(seed, f"/{seed.hit_flag_id}/reviews"),
+            json={"decision": "confirm", "reason": "第二次确认"},
+            headers=_headers(token),
+        )
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    with session_scope(seed.org_id) as session:
+        reviews = (
+            session.execute(
+                select(Review).where(Review.target_type == "flag", Review.target_id == seed.hit_flag_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert len(reviews) == 2
+        flag = session.get(Flag, seed.hit_flag_id)
+        assert flag is not None
+        assert flag.review_status == "confirmed"
+
+
+@respx.mock
+def test_candidate_rerun_failure_is_saved_and_retry_is_idempotent(seed: Seed) -> None:
+    route = respx.post(_rerun_route(seed)).mock(
+        side_effect=[
+            httpx.Response(500),
+            httpx.Response(200, json=_rerun_payload(created=1, retired=0)),
+        ]
+    )
+    token = _reviewer_token(seed)
+
+    with _client() as client:
+        first = client.post(
+            _candidate_url(seed, f"/{seed.candidate_id}/reviews"),
+            json={"decision": "confirm", "reason": "确认"},
+            headers=_headers(token),
+        )
+
+    _assert_problem(first, 502, "UPSTREAM_UNAVAILABLE")
+    assert first.json()["detail"] == "决策已保存，请重试以同步红旗"
+    with session_scope(seed.org_id) as session:
+        links = (
+            session.execute(
+                select(EntityLink).where(
+                    EntityLink.candidate_id == seed.candidate_id, EntityLink.is_deleted == 0
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(links) == 1
+
+    with _client() as client:
+        retried = client.post(
+            _candidate_url(seed, f"/{seed.candidate_id}/reviews"),
+            json={"decision": "confirm", "reason": "重试同步红旗"},
+            headers=_headers(token),
+        )
+
+    assert retried.status_code == 201, retried.text
+    assert retried.json()["flags_created"] == 1
+    assert retried.json()["flags_retired"] == 0
+    assert route.call_count == 2
+    with session_scope(seed.org_id) as session:
+        links = (
+            session.execute(
+                select(EntityLink).where(
+                    EntityLink.candidate_id == seed.candidate_id, EntityLink.is_deleted == 0
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(links) == 1
+
+
+@respx.mock
+def test_dismiss_confirmed_candidate_reruns_rules(seed: Seed) -> None:
+    route = respx.post(_rerun_route(seed)).mock(
+        side_effect=[
+            httpx.Response(200, json=_rerun_payload(created=2, retired=0)),
+            httpx.Response(200, json=_rerun_payload(created=0, retired=2)),
+        ]
+    )
+    token = _reviewer_token(seed)
+
+    with _client() as client:
+        confirmed = client.post(
+            _candidate_url(seed, f"/{seed.candidate_id}/reviews"),
+            json={"decision": "confirm", "reason": "先确认"},
+            headers=_headers(token),
+        )
+        dismissed = client.post(
+            _candidate_url(seed, f"/{seed.candidate_id}/reviews"),
+            json={"decision": "dismiss", "reason": "复核后否定"},
+            headers=_headers(token),
+        )
+
+    assert confirmed.status_code == 201, confirmed.text
+    assert dismissed.status_code == 201, dismissed.text
+    assert dismissed.json()["flags_retired"] == 2
+    assert route.call_count == 2
+    with session_scope(seed.org_id) as session:
+        links = (
+            session.execute(
+                select(EntityLink).where(
+                    EntityLink.candidate_id == seed.candidate_id, EntityLink.is_deleted == 0
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert links == []

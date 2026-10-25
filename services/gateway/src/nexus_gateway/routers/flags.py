@@ -8,7 +8,7 @@ Reads stay in the gateway (read-only ``session_scope`` queries); the only write 
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any, Final, Literal, cast
+from typing import Annotated, Any, Final, Literal
 
 import yaml
 from fastapi import APIRouter, Depends, Query
@@ -18,8 +18,19 @@ from starlette.responses import Response
 
 from nexus_common.auth import Principal
 from nexus_common.db import Repository, session_scope
-from nexus_common.errors import ErrorCode, NexusError
-from nexus_common.models import Document, Entity, Fact, Flag, Project, Review, RuleRun, RuleSet, User
+from nexus_common.errors import NexusError
+from nexus_common.models import (
+    Document,
+    Entity,
+    Fact,
+    Flag,
+    Project,
+    ProjectDocument,
+    Review,
+    RuleRun,
+    RuleSet,
+    User,
+)
 from nexus_contracts.generated.api import (
     EntityRef,
     EvidenceItem,
@@ -66,16 +77,6 @@ class _ReviewRepo(Repository[Review]):
 # --------------------------------------------------------------------------- errors / shared review rules
 
 
-def _code_error(code: str, detail: str = "", status: int | None = None) -> NexusError:
-    """Raise a contract error code that is newer than ``nexus_common.errors.ErrorCode``.
-
-    ``contracts/openapi.yaml#/components/schemas/ErrorCode`` (the law) contains SELF_REVIEW_FORBIDDEN,
-    RULES_RERUNNING and RULE_RUN_NOT_FOUND; the shared ``ErrorCode`` Literal (planner-owned) has not caught
-    up yet, so the cast documents that the value comes from the contract, not from an ad-hoc string.
-    """
-    return NexusError(cast(ErrorCode, code), detail, status=status)
-
-
 def _forbidden(detail: str = "missing required role") -> NexusError:
     return NexusError("FORBIDDEN", detail)
 
@@ -85,10 +86,9 @@ def _assert_not_self_review(principal: Principal, project: Project) -> None:
     if principal.user_id is None:
         raise _forbidden()
     if _is_project_creator(principal, project) or _is_analyst_member(principal, project):
-        raise _code_error(
+        raise NexusError(
             "SELF_REVIEW_FORBIDDEN",
             "project creator or analyst member cannot review their own project",
-            status=409,
         )
 
 
@@ -111,7 +111,7 @@ def _ensure_reviewable(project: Project) -> None:
     """Flag/candidate reviews only happen while the project is paused for review."""
     if project.status == "ruling":
         # reviewing -> ruling -> reviewing is the "confirmed a candidate, rules are running again" window.
-        raise _code_error("RULES_RERUNNING", "rules are being re-run for this project", status=409)
+        raise NexusError("RULES_RERUNNING", "rules are being re-run for this project")
     if project.status != "reviewing":
         raise NexusError(
             "INVALID_PROJECT_STATE",
@@ -241,7 +241,13 @@ def _explanation(flag: Flag, rule: RuleRule, model: FlagModel, path_len: int) ->
         return template
 
 
-def _evidence_items(session: Session, flag: Flag) -> list[EvidenceItem]:
+def _evidence_items(session: Session, project: Project, flag: Flag) -> list[EvidenceItem]:
+    """Evidence quotes come only from documents of *this* project.
+
+    A flag row can outlive a document's membership of the project (or carry a stale/foreign fact id), so the
+    fact → document join goes through ``project_documents``. Evidence of a fact that is not part of this
+    project is dropped instead of exposing another project's private text.
+    """
     raw_items = [item for item in (flag.evidence or []) if isinstance(item, dict)]
     fact_ids = {
         item["fact_id"] for item in raw_items if isinstance(item.get("fact_id"), str) and item["fact_id"]
@@ -249,13 +255,31 @@ def _evidence_items(session: Session, flag: Flag) -> list[EvidenceItem]:
     facts: dict[str, Fact] = {}
     titles: dict[uuid.UUID, str] = {}
     if fact_ids:
-        rows = session.execute(select(Fact).where(Fact.id.in_({uuid.UUID(f) for f in fact_ids}))).scalars()
+        rows = session.execute(
+            select(Fact)
+            .join(ProjectDocument, ProjectDocument.document_id == Fact.document_id)
+            .where(
+                Fact.id.in_({uuid.UUID(f) for f in fact_ids}),
+                Fact.is_deleted == 0,
+                ProjectDocument.project_id == project.id,
+                ProjectDocument.is_deleted == 0,
+            )
+        ).scalars()
         for fact in rows:
             facts[str(fact.id)] = fact
         doc_ids = {fact.document_id for fact in facts.values()}
         titles = {
             row.id: row.title
-            for row in session.execute(select(Document).where(Document.id.in_(doc_ids))).scalars()
+            for row in session.execute(
+                select(Document)
+                .join(ProjectDocument, ProjectDocument.document_id == Document.id)
+                .where(
+                    Document.id.in_(doc_ids),
+                    Document.is_deleted == 0,
+                    ProjectDocument.project_id == project.id,
+                    ProjectDocument.is_deleted == 0,
+                )
+            ).scalars()
         }
 
     allowed = {"kind", "fact_id", "txn_id", "quote", "provider", "queried_at", "note"}
@@ -264,17 +288,21 @@ def _evidence_items(session: Session, flag: Flag) -> list[EvidenceItem]:
         payload = {key: value for key, value in raw.items() if key in allowed and value is not None}
         payload.setdefault("kind", "bank_txn" if raw.get("txn_id") else "fact")
         fact_id = raw.get("fact_id")
-        if "quote" not in payload and isinstance(fact_id, str) and fact_id in facts:
+        if isinstance(fact_id, str) and fact_id:
+            if fact_id not in facts:
+                # Not a fact of this project (or already gone): never leak its quote.
+                continue
             fact = facts[fact_id]
-            payload["quote"] = Quote.model_validate(
-                {
-                    "document_id": fact.document_id,
-                    "document_title": titles.get(fact.document_id),
-                    "page_start": fact.page_start,
-                    "page_end": fact.page_end,
-                    "text": fact.quote,
-                }
-            )
+            if "quote" not in payload:
+                payload["quote"] = Quote.model_validate(
+                    {
+                        "document_id": fact.document_id,
+                        "document_title": titles.get(fact.document_id),
+                        "page_start": fact.page_start,
+                        "page_end": fact.page_end,
+                        "text": fact.quote,
+                    }
+                )
         try:
             items.append(EvidenceItem.model_validate(payload))
         except ValueError:
@@ -430,7 +458,7 @@ def get_flag(
                 "explanation": _explanation(flag, rules.get(flag.rule_id, {}), model, len(steps)),
                 "path": steps,
                 "alt_paths": [],
-                "evidence": _evidence_items(session, flag),
+                "evidence": _evidence_items(session, project, flag),
                 "reviews": _review_models(session, list(reviews)),
             }
         )
@@ -450,7 +478,7 @@ def review_flag(
     current: Annotated[Principal, Depends(deps.gateway_principal)],
 ) -> ReviewModel | Response:
     project = deps.load_project(project_id, current, "read")
-    decision = cast(DecisionValue, body.decision.root)
+    decision: DecisionValue = body.decision.root
     category = body.dismiss_category.root if body.dismiss_category is not None else None
 
     if decision == "comment":
@@ -465,7 +493,7 @@ def review_flag(
         raise _forbidden()
 
     with session_scope(project.org_id) as session:
-        flag = _lock_flag_row(session, project.id, flag_id)
+        flag = _lock_flag_row(session, project, flag_id)
         _validate_flag_decision(decision, category, flag)
         review = _ReviewRepo(session).add(
             org_id=project.org_id,
@@ -486,14 +514,15 @@ def review_flag(
         return _new_review_model(session, review, current)
 
 
-def _lock_flag_row(session: Session, project_id: uuid.UUID, flag_id: uuid.UUID) -> Flag:
-    """Serialise concurrent reviews of one flag (planning/data-model.md "复核红旗")."""
+def _lock_flag_row(session: Session, project: Project, flag_id: uuid.UUID) -> Flag:
+    """Prove project membership with the canonical loader, then lock the row for the review transaction."""
+    deps.load_in_project(project, "flag", flag_id)
     flag = session.execute(
         select(Flag)
-        .where(Flag.id == flag_id, Flag.project_id == project_id, Flag.is_deleted == 0)
+        .where(Flag.id == flag_id, Flag.project_id == project.id, Flag.is_deleted == 0)
         .with_for_update()
     ).scalar_one_or_none()
-    if flag is None:
+    if flag is None:  # pragma: no cover - soft-deleted between the two reads
         raise NexusError("FLAG_NOT_FOUND", "flag not found")
     return flag
 
@@ -517,7 +546,7 @@ def get_latest_rule_run(
             .limit(1)
         ).scalar_one_or_none()
         if run is None:
-            raise _code_error("RULE_RUN_NOT_FOUND", "this project has no rule run yet")
+            raise NexusError("RULE_RUN_NOT_FOUND", "this project has no rule run yet")
         rule_set = session.get(RuleSet, run.rule_set_id)
         coverage = [RuleCoverage.model_validate(item) for item in (run.coverage or [])]
         return RuleRunSummary.model_validate(
