@@ -37,10 +37,20 @@ LOCAL_MODEL = "openai/nexus-qwen3-1.7b-extract"
 
 @pytest.fixture(autouse=True)
 def _isolated_llm(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No Redis breaker, no injected lookup, empty degrade accumulator between tests."""
+    """No Redis breaker, no injected lookup, isolated degradation notes between tests.
+
+    The real breaker/degrade implementations belong to the parallel T03 task, so the unit tests
+    replace them with local recorders and assert the levels this module records.
+    """
     monkeypatch.setattr("nexus_common.llm._call_through_breaker", lambda name, fn: fn())
+    levels: list[int] = []
+
+    def note(level: int, reason: str) -> None:
+        levels.append(int(level))
+
+    monkeypatch.setattr(degrade, "note", note)
+    monkeypatch.setattr(degrade, "noted_level", lambda: max(levels, default=0))
     llm_module.set_document_org_lookup(None)
-    degrade.reset()
 
 
 def _install_public_lookup() -> None:
