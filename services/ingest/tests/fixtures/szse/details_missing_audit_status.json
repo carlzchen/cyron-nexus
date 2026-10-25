@@ -1,0 +1,14 @@
+{
+  "_note": "合成样本（负例）：详情缺少 auditst（审核状态）字段，get_issuer 必须抛 NexusError UPSTREAM_UNAVAILABLE 且 detail 指明字段名。",
+  "data": {
+    "prjid": "SZ-2024-0007",
+    "cmpnm": "深圳高凯精密科技股份有限公司",
+    "jbzl": "创业板",
+    "sponsor": "华泰联合证券有限责任公司",
+    "slrq": "2024-03-01",
+    "gxrq": "2024-09-21",
+    "prospectusAttachment": [],
+    "enquiryLetterAttachment": [],
+    "enquiryResponseAttachment": []
+  }
+}

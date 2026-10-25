@@ -1,0 +1,58 @@
+{
+  "_note": "合成样本：深交所 details?id=SZ-2024-0007。enquiryResponseAttachment 故意乱序（二轮、一轮、落实函），采集器必须按 inquiry_round 排序：1 → 2 → 无轮次（落实函最后）。",
+  "data": {
+    "prjid": "SZ-2024-0007",
+    "cmpnm": "深圳高凯精密科技股份有限公司",
+    "jbzl": "创业板",
+    "auditst": "已问询",
+    "sponsor": "华泰联合证券有限责任公司",
+    "slrq": "2024-03-01",
+    "gxrq": "2024-09-21",
+    "prospectusAttachment": [
+      {
+        "fileName": "深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市招股说明书（申报稿）.pdf",
+        "filePath": "/ipo/2024/0007/0001.pdf",
+        "publishDate": "2024-03-02"
+      },
+      {
+        "fileName": "深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市招股说明书（上会稿）.pdf",
+        "filePath": "/ipo/2024/0007/0002.pdf",
+        "publishDate": "2024-06-25"
+      },
+      {
+        "fileName": "深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市招股说明书（注册稿）.pdf",
+        "filePath": "/ipo/2024/0007/0003.pdf",
+        "publishDate": "2024-09-18"
+      }
+    ],
+    "enquiryLetterAttachment": [
+      {
+        "fileName": "关于深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市申请文件的第一轮审核问询函.pdf",
+        "filePath": "/ipo/2024/0007/0101.pdf",
+        "publishDate": "2024-04-08"
+      },
+      {
+        "fileName": "关于深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市申请文件的第二轮审核问询函.pdf",
+        "filePath": "/ipo/2024/0007/0102.pdf",
+        "publishDate": "2024-06-28"
+      }
+    ],
+    "enquiryResponseAttachment": [
+      {
+        "fileName": "关于深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市申请文件的第二轮审核问询函的回复.pdf",
+        "filePath": "/ipo/2024/0007/0202.pdf",
+        "publishDate": "2024-08-02"
+      },
+      {
+        "fileName": "关于深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市申请文件的第一轮审核问询函的回复.pdf",
+        "filePath": "/ipo/2024/0007/0201.pdf",
+        "publishDate": "2024-05-20"
+      },
+      {
+        "fileName": "关于深圳高凯精密科技股份有限公司首次公开发行股票并在创业板上市审核中心意见落实函的回复.pdf",
+        "filePath": "/ipo/2024/0007/0203.pdf",
+        "publishDate": "2024-09-20"
+      }
+    ]
+  }
+}
