@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -237,5 +237,59 @@ describe("FlagsPage", () => {
     expect(bodies[0].decision).toBe("acknowledge");
     expect(bodies[0].reason).not.toBe("");
     expect(bodies[0]).not.toHaveProperty("dismiss_category");
+  });
+
+  test("edge case: a partial batch acknowledge reports counts plus code and still refreshes", async () => {
+    const user = userEvent.setup();
+    const first = makeFlag({
+      id: "f9111111-1111-4111-8111-111111111111",
+      rule_id: "CN-04",
+      title: "客户同时为供应商",
+      outcome: "data_insufficient",
+      severity: "info",
+      subject: null,
+      object: null,
+      review_status: "open",
+      missing_requirements: ["counterparty_side_data"],
+    });
+    const second = makeFlag({
+      id: "fa111111-1111-4111-8111-111111111111",
+      rule_id: "CN-08",
+      title: "一致行动人数据不足",
+      outcome: "data_insufficient",
+      severity: "info",
+      subject: null,
+      object: null,
+      review_status: "open",
+      missing_requirements: ["concert_party"],
+    });
+    let listCalls = 0;
+    const attempts: string[] = [];
+
+    server.use(
+      http.get("/api/v1/projects/:project_id/flags", ({ request }) => {
+        listCalls += 1;
+        const outcome = new URL(request.url).searchParams.get("outcome");
+        const items = [first, second].filter((flag) => outcome === null || flag.outcome === outcome);
+        return HttpResponse.json({ items, page: 1, size: 200, total: items.length });
+      }),
+      http.post("/api/v1/projects/:project_id/flags/:flag_id/reviews", ({ params }) => {
+        attempts.push(String(params.flag_id));
+        if (attempts.length === 2) {
+          return HttpResponse.json(makeProblem("RULES_RERUNNING", 409, "规则正在重跑"), { status: 409 });
+        }
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    renderFlagsPage();
+
+    await user.click(await screen.findByTestId("batch-acknowledge"));
+
+    const errorBox = await screen.findByTestId("batch-acknowledge-error");
+    expect(within(errorBox).getByTestId("problem-code")).toHaveTextContent("RULES_RERUNNING");
+    expect(within(errorBox).getByTestId("problem-detail")).toHaveTextContent("已确认 1 条，1 条失败");
+    expect(within(errorBox).getByText("规则重跑中，请稍后")).toBeInTheDocument();
+    expect(attempts).toEqual([first.id, second.id]);
+    await waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2));
   });
 });

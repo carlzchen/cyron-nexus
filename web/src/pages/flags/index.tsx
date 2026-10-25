@@ -36,6 +36,32 @@ const RULES_RERUNNING_MESSAGE = "规则重跑中，请稍后";
 
 type ReviewDecision = Schemas["ReviewDecisionInput"];
 
+type BatchAckResult = {
+  acknowledged: number;
+  failed: number;
+  error: unknown | null;
+};
+
+/**
+ * Keep partial batch results visible: annotate the first problem with the
+ * success/failure tally so ProblemAlert shows both the counts and the code.
+ */
+function batchFailureProblem(result: BatchAckResult): unknown {
+  const summary = `已确认 ${result.acknowledged} 条，${result.failed} 条失败`;
+  const error = result.error;
+  if (typeof error === "object" && error !== null) {
+    const problem = error as Partial<Schemas["Problem"]>;
+    if (typeof problem.code === "string" && typeof problem.trace_id === "string") {
+      return { ...problem, detail: problem.detail ? `${summary}：${problem.detail}` : summary };
+    }
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && message !== "") {
+      return { ...(error as object), message: `${summary}：${message}` };
+    }
+  }
+  return summary;
+}
+
 const HIT_DECISIONS: { value: ReviewDecision; label: string }[] = [
   { value: "confirm", label: "确认" },
   { value: "dismiss", label: "驳回" },
@@ -89,18 +115,30 @@ export default function FlagsPage() {
   const pendingInsufficient = insufficient.filter((flag) => flag.review_status === "open");
 
   const batchMutation = useMutation({
-    mutationFn: async (): Promise<number> => {
+    mutationFn: async (): Promise<BatchAckResult> => {
+      let acknowledged = 0;
+      let failed = 0;
+      let firstError: unknown | null = null;
+
       for (const flag of pendingInsufficient) {
-        unwrap(
-          await api.POST("/projects/{project_id}/flags/{flag_id}/reviews", {
-            params: { path: { project_id: projectId, flag_id: flag.id } },
-            body: { decision: "acknowledge", reason: "批量确认数据不足" },
-          }),
-        );
+        try {
+          unwrap(
+            await api.POST("/projects/{project_id}/flags/{flag_id}/reviews", {
+              params: { path: { project_id: projectId, flag_id: flag.id } },
+              body: { decision: "acknowledge", reason: "批量确认数据不足" },
+            }),
+          );
+          acknowledged += 1;
+        } catch (error) {
+          failed += 1;
+          if (firstError === null) firstError = error;
+        }
       }
-      return pendingInsufficient.length;
+
+      return { acknowledged, failed, error: firstError };
     },
-    onSuccess: async () => {
+    onSettled: async () => {
+      // Refresh even for partial failures so already-acknowledged rows update.
       await queryClient.invalidateQueries({ queryKey: ["flags", projectId] });
     },
   });
@@ -182,26 +220,30 @@ export default function FlagsPage() {
                 }
               >
                 {batchMutation.isError ? (
-                  problemCode(batchMutation.error) === "RULES_RERUNNING" ? (
-                    <Alert
-                      data-testid="flags-rules-rerunning"
-                      type="warning"
-                      showIcon
-                      message={RULES_RERUNNING_MESSAGE}
-                      style={{ marginBottom: 12 }}
-                    />
-                  ) : (
-                    <div style={{ marginBottom: 12 }}>
-                      <ProblemAlert error={batchMutation.error} />
-                    </div>
-                  )
+                  <div style={{ marginBottom: 12 }}>
+                    <ProblemAlert error={batchMutation.error} />
+                  </div>
                 ) : null}
-                {batchMutation.isSuccess ? (
+                {batchMutation.isSuccess && batchMutation.data.failed > 0 ? (
+                  <div data-testid="batch-acknowledge-error" style={{ marginBottom: 12 }}>
+                    {problemCode(batchMutation.data.error) === "RULES_RERUNNING" ? (
+                      <Alert
+                        data-testid="flags-rules-rerunning"
+                        type="warning"
+                        showIcon
+                        message={RULES_RERUNNING_MESSAGE}
+                        style={{ marginBottom: 8 }}
+                      />
+                    ) : null}
+                    <ProblemAlert error={batchFailureProblem(batchMutation.data)} />
+                  </div>
+                ) : null}
+                {batchMutation.isSuccess && batchMutation.data.failed === 0 ? (
                   <Alert
                     data-testid="batch-acknowledge-success"
                     type="success"
                     showIcon
-                    message={`已确认 ${batchMutation.data} 条数据不足红旗`}
+                    message={`已确认 ${batchMutation.data.acknowledged} 条数据不足红旗`}
                     style={{ marginBottom: 12 }}
                   />
                 ) : null}
