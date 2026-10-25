@@ -22,10 +22,7 @@ from nexus_gateway.deps import (
     validate_request_id,
 )
 
-router = APIRouter(
-    tags=["graph"],
-    dependencies=[Depends(validate_request_id), Depends(rate_limited())],
-)
+router = APIRouter(tags=["graph"], dependencies=[Depends(validate_request_id)])
 
 
 @router.get(

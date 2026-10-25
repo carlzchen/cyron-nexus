@@ -32,10 +32,7 @@ from nexus_gateway.deps import (
     validate_request_id,
 )
 
-router = APIRouter(
-    tags=["facts"],
-    dependencies=[Depends(validate_request_id), Depends(rate_limited())],
-)
+router = APIRouter(tags=["facts"], dependencies=[Depends(validate_request_id)])
 
 _FactKind = Literal[
     "shareholder",
@@ -139,7 +136,14 @@ def list_facts(
         if entity_id is not None:
             filters.append(or_(Fact.subject_entity_id == entity_id, Fact.object_entity_id == entity_id))
 
-        total = int(session.execute(select(func.count()).select_from(Fact).where(*filters)).scalar_one())
+        total = int(
+            session.execute(
+                select(func.count())
+                .select_from(Fact)
+                .join(Document, Document.id == Fact.document_id)
+                .where(*filters, Document.is_deleted == 0)
+            ).scalar_one()
+        )
         rows = session.execute(
             select(Fact, Document, ExtractionRun)
             .join(Document, Document.id == Fact.document_id)

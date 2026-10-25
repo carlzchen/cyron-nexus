@@ -42,10 +42,7 @@ from nexus_gateway.deps import (
     validate_request_id,
 )
 
-router = APIRouter(
-    tags=["documents"],
-    dependencies=[Depends(validate_request_id), Depends(rate_limited())],
-)
+router = APIRouter(tags=["documents"], dependencies=[Depends(validate_request_id)])
 
 #: Public prospectuses are shareable; private uploads are capped both here and in storage.presigned_get.
 PUBLIC_FILE_TTL = timedelta(minutes=10)
