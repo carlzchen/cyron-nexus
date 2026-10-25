@@ -929,3 +929,61 @@ tasks:
     edge_cases:
       - 重复运行 seed 幂等
     tests: [tests/e2e/test_m1_flow.py]
+
+  # ---------------------------------------------------------------- wave 5: final review (change mode, 2026-10-26)
+  - id: T29
+    title: 交易所采集器对齐真实接口（最终审查 MAJOR）
+    wave: 5
+    complexity: 6
+    risk: high
+    depends_on: [T09, T14, T28]
+    owned_paths: [services/ingest/src/nexus_ingest/adapters/, services/ingest/tests/unit/, services/ingest/tests/fixtures/, services/ingest/tests/integration/test_issuer_api.py, tests/e2e/test_m1_flow.py]
+    refs: [services/ingest/tests/fixtures/README.md, contracts/internal.yaml, planning/decisions.md]
+    description: |
+      最终审查第一次连真实交易所时发现：sse.py / szse.py 按合成样本写的字段名在真实接口里不存在，搜索全部 502。
+      以 services/ingest/tests/fixtures/{sse,szse}/real_*.json（真实录制，不许修改）为准重写字段映射；删除旧的合成样本和依赖它们的测试，
+      所有适配器单测改用 real_*.json（负例可以在测试里从 real 样本 copy 后删字段构造）。tests/e2e/test_m1_flow.py 的 _mock_exchange 也改成真实结构。
+      不改 base.py 的公共函数签名；不改契约。
+
+      SSE（只覆盖科创板：SH_XM_LB 里 issueMarketType 全是 1）
+      - 搜索参数：stockAuditName=<q>（companyFullName 会被忽略）；分页参数保持 pageHelp.*；total 取 pageHelp.total
+      - 行 → IssuerCandidate：external_ref=str(stockAuditNum)；name=stockAuditName；board：issueMarketType 1 → star，其他值 → upstream 错误；
+        audit_status=currStatus 数字映射 {1:已受理, 2:已问询, 3:上市委会议, 4:提交注册, 5:注册生效, 6:不予注册, 7:中止, 8:终止}，未知数字原样转成字符串；
+        sponsor=intermediary 里 i_intermediaryType==1 的第一条 i_intermediaryName（没有则 None）；
+        accepted_on=auditApplyDate、updated_on=updateDate，格式 yyyyMMddHHmmss，取前 8 位解析日期
+      - 文件：title=fileTitle（fileName 是物理文件名）；url=https://static.sse.com.cn/stock + filePath；published_at=fileUpdTime 前 8 位；
+        doc_type 一律 doc_type_from_title(fileTitle)（删除 FILE_TYPE_DOC_TYPES）；fileType 为空字符串的行照常处理
+      SZSE
+      - 搜索参数：keywords=<q>（不是 keyword）；分页 pageIndex=page-1（从 0 开始）、pageSize；total 取 totalSize
+      - 行 → IssuerCandidate：external_ref=str(prjid)；name=cmpnm；board：boardCode "16" → chinext、"12" → main，其他 → upstream 错误；
+        audit_status=prjst；sponsor=sprinst；accepted_on=acptdt、updated_on=updtdt（yyyy-MM-dd）
+      - 文件（details.data）：分组 disclosureMaterials（doc_type 按标题）、enquiryResponseAttachment（inquiry_response）、
+        其余 *Attachment 分组按标题；title=dfnm（去掉 .pdf 后缀），没有 dfnm 用 dftitle；url=https://reportdocs.static.szse.cn + dfpth；
+        published_at=ddt；inquiry_round 照旧从标题推断
+    acceptance:
+      - id: AC1
+        given: "sse/real_search_moore.json"
+        when: "SseCollector.search('摩尔线程')"
+        then: "1 条：external_ref=2098，name 以“摩尔线程”开头，board=star，sponsor=中信证券股份有限公司，请求参数含 stockAuditName"
+      - id: AC2
+        given: "sse/real_files_2098.json"
+        when: "list_files('2098')"
+        then: "26 个文件；注册稿招股书 doc_type=prospectus_registration；问询回复 doc_type=inquiry_response 且有轮次；url 以 https://static.sse.com.cn/stock/disclosure/ 开头"
+      - id: AC3
+        given: "szse/real_search_page1.json"
+        when: "SzseCollector.search('微容', 1, 5)"
+        then: "total=1461，第 1 条 external_ref=1004348、board=chinext、audit_status=已问询、sponsor=华泰联合证券有限责任公司；请求参数含 keywords 和 pageIndex=0"
+      - id: AC4
+        given: "szse/real_details_1004348.json"
+        when: "list_files('1004348')"
+        then: "包含招股说明书（prospectus_filing）和问询回复（inquiry_response）；url 以 https://reportdocs.static.szse.cn/UpFiles/ 开头"
+      - id: AC5
+        given: "tests/e2e/test_m1_flow.py 用真实结构 mock"
+        when: "跑完整流程"
+        then: "仍然到 reviewing 且 CN-01、CN-04、CN-09 命中"
+    edge_cases:
+      - SSE issueMarketType 不是 1 → UPSTREAM_UNAVAILABLE（detail 指出字段）
+      - SZSE boardCode 未知 → UPSTREAM_UNAVAILABLE
+      - SSE currStatus 未知数字 → 原样字符串，不报错
+      - 必填字段缺失（从 real 样本删掉 stockAuditName / cmpnm）→ UPSTREAM_UNAVAILABLE
+    tests: [services/ingest/tests/unit/test_adapters_sse.py, services/ingest/tests/unit/test_adapters_szse.py, tests/e2e/test_m1_flow.py]

@@ -84,3 +84,14 @@
 - 现象：X13 让 T22 对这两个查询参数做 load_in_project 并返回 404；验收映射检查发现这与 T22 AC2（"实体只出现在其他项目 → 返回空列表"）和契约（listFacts 的 404 只有 PROJECT_NOT_FOUND）冲突
 - 决定：按 spec 恢复为空列表。它们是过滤条件不是子资源，查询本身已限定在本项目文档内，不会泄露数据；路径里的子资源（documents/{id}、edges/{key}）仍然 404
 - 流程教训：审查意见写给 worker 前先对照该任务的验收条件，审查者自己也会与 spec 冲突
+
+### X15 · 2026-10-26 · 最终审查：第一次从零 `make up`
+- 发现并在 main 修复（规划者拥有的文件）：
+  - MinIO 官方镜像已不在 Docker Hub 发布（pull 被拒）→ compose 改用 `pgsty/minio`（测试早已在用）
+  - 项目自建镜像 `nexus/*:dev` 会被 compose 尝试从 Docker Hub 拉取 → `pull_policy: never`
+  - bootstrap 按 `;` 切分 .cypher 时没先去掉注释，注释里的分号导致 Neo4j 语法错误 → 先去注释再切分，加回归测试
+  - gateway `/openapi.json` 500（RequestIdJSONResponse 的 `__init__` 没有 status_code 默认值）→ 显式签名；契约的 `/api/v1/healthz` 补上；加"路由 = 契约"测试
+  - 迁移缺少 down/up 往返测试 → 补上（独立容器）
+- 退回 worker（新任务 T29，第 5 波）：SSE/SZSE 采集器字段名与真实接口不符。根因是规划阶段的接口样本是按第三方仓库描述手写的合成数据，CI 全绿但连真实接口就 502。已从交易所录制真实响应作为唯一依据
+- SSE currStatus 数字含义来自数量分布推断（5≈注册生效、8≈终止、7≈中止），UAT 时核对
+- 流程教训：外部接口的测试样本必须是**录制的真实响应**，规划阶段就要录；合成样本只用于负例

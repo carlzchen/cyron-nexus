@@ -1,0 +1,441 @@
+{
+ "actionErrors": [],
+ "actionMessages": [],
+ "fieldErrors": {},
+ "isPagination": "false",
+ "jsonCallBack": null,
+ "locale": "en_CN",
+ "pageHelp": {
+  "beginPage": 0,
+  "cacheSize": 1,
+  "data": [
+   {
+    "updateDate": "20251108011707",
+    "planIssueCapital": 80,
+    "suspendStatus": "",
+    "wenHao": "",
+    "stockAuditName": "摩尔线程智能科技（北京）股份有限公司",
+    "projectType": 0,
+    "currStatus": 5,
+    "stockAuditNum": "2098",
+    "registeResult": 1,
+    "intermediary": [
+     {
+      "auditId": "2098",
+      "i_intermediaryType": 1,
+      "i_intermediaryId": "0_1096",
+      "i_person": [
+       {
+        "i_p_personName": "孙毅",
+        "i_p_jobType": 21,
+        "i_p_personId": "1366673",
+        "i_p_jobTitle": "保荐业务负责人"
+       },
+       {
+        "i_p_personName": "周哲立",
+        "i_p_jobType": 22,
+        "i_p_personId": "1366676",
+        "i_p_jobTitle": "保荐代表人A"
+       },
+       {
+        "i_p_personName": "吴霞娟",
+        "i_p_jobType": 23,
+        "i_p_personId": "1366677",
+        "i_p_jobTitle": "保荐代表人B"
+       },
+       {
+        "i_p_personName": "张敏言",
+        "i_p_jobType": 24,
+        "i_p_personId": "1366678",
+        "i_p_jobTitle": "项目协办人"
+       }
+      ],
+      "i_intermediaryAbbrName": "中信证券",
+      "i_intermediaryName": "中信证券股份有限公司",
+      "i_intermediaryOrder": 1
+     },
+     {
+      "auditId": "2098",
+      "i_intermediaryType": 2,
+      "i_intermediaryId": "20001",
+      "i_person": [
+       {
+        "i_p_personName": "毛鞍宁",
+        "i_p_jobType": 31,
+        "i_p_personId": "1366691",
+        "i_p_jobTitle": "会计事务所负责人"
+       },
+       {
+        "i_p_personName": "杨景璐",
+        "i_p_jobType": 32,
+        "i_p_personId": "1366692",
+        "i_p_jobTitle": "签字会计师A"
+       },
+       {
+        "i_p_personName": "蒲艳娜",
+        "i_p_jobType": 33,
+        "i_p_personId": "1366693",
+        "i_p_jobTitle": "签字会计师B"
+       }
+      ],
+      "i_intermediaryAbbrName": "安永华明",
+      "i_intermediaryName": "安永华明会计师事务所（特殊普通合伙）",
+      "i_intermediaryOrder": 1
+     },
+     {
+      "auditId": "2098",
+      "i_intermediaryType": 3,
+      "i_intermediaryId": "10012",
+      "i_person": [
+       {
+        "i_p_personName": "赵洋",
+        "i_p_jobType": 41,
+        "i_p_personId": "1366696",
+        "i_p_jobTitle": "律师事务所负责人"
+       },
+       {
+        "i_p_personName": "徐旭敏",
+        "i_p_jobType": 42,
+        "i_p_personId": "1366697",
+        "i_p_jobTitle": "签字律师A"
+       },
+       {
+        "i_p_personName": "李梦",
+        "i_p_jobType": 43,
+        "i_p_personId": "1366698",
+        "i_p_jobTitle": "签字律师B"
+       },
+       {
+        "i_p_personName": "张露",
+        "i_p_jobType": 44,
+        "i_p_personId": "1366699",
+        "i_p_jobTitle": "签字律师C（或有）"
+       }
+      ],
+      "i_intermediaryAbbrName": "北京市竞天公诚",
+      "i_intermediaryName": "北京市竞天公诚律师事务所",
+      "i_intermediaryOrder": 1
+     },
+     {
+      "auditId": "2098",
+      "i_intermediaryType": 4,
+      "i_intermediaryId": "30089",
+      "i_person": [
+       {
+        "i_p_personName": "程国栋",
+        "i_p_jobType": 51,
+        "i_p_personId": "1366701",
+        "i_p_jobTitle": "评估事务所负责人"
+       },
+       {
+        "i_p_personName": "梁秀涛",
+        "i_p_jobType": 52,
+        "i_p_personId": "1366702",
+        "i_p_jobTitle": "签字评估师A"
+       },
+       {
+        "i_p_personName": "翟庆国",
+        "i_p_jobType": 53,
+        "i_p_personId": "1366703",
+        "i_p_jobTitle": "签字评估师B（如有）"
+       }
+      ],
+      "i_intermediaryAbbrName": "亚泰兴华",
+      "i_intermediaryName": "亚泰兴华（北京）资产评估有限公司",
+      "i_intermediaryOrder": 1
+     }
+    ],
+    "collectType": 1,
+    "stockIssuer": [
+     {
+      "s_personName": "张建中",
+      "auditId": "2098",
+      "s_stockIssueId": "2082",
+      "s_personId": "1366669",
+      "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+      "s_csrcCode": "C39",
+      "s_jobTitle": "董事长",
+      "s_issueCompanyAbbrName": "摩尔线程",
+      "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+      "s_province": "北京",
+      "s_areaNameDesc": "海淀区",
+      "s_companyCode": ""
+     },
+     {
+      "s_personName": "张建中",
+      "auditId": "2098",
+      "s_stockIssueId": "2082",
+      "s_personId": "1366670",
+      "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+      "s_csrcCode": "C39",
+      "s_jobTitle": "总经理",
+      "s_issueCompanyAbbrName": "摩尔线程",
+      "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+      "s_province": "北京",
+      "s_areaNameDesc": "海淀区",
+      "s_companyCode": ""
+     },
+     {
+      "s_personName": "薛岩松",
+      "auditId": "2098",
+      "s_stockIssueId": "2082",
+      "s_personId": "1366671",
+      "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+      "s_csrcCode": "C39",
+      "s_jobTitle": "董秘",
+      "s_issueCompanyAbbrName": "摩尔线程",
+      "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+      "s_province": "北京",
+      "s_areaNameDesc": "海淀区",
+      "s_companyCode": ""
+     },
+     {
+      "s_personName": "",
+      "auditId": "2098",
+      "s_stockIssueId": "2082",
+      "s_personId": "1366672",
+      "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+      "s_csrcCode": "C39",
+      "s_jobTitle": "其他",
+      "s_issueCompanyAbbrName": "摩尔线程",
+      "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+      "s_province": "北京",
+      "s_areaNameDesc": "海淀区",
+      "s_companyCode": ""
+     }
+    ],
+    "createTime": "20250625201604",
+    "auditApplyDate": "20250630202320",
+    "issueAmount": "",
+    "uniformCode": "91110108MA01RWUG4Y",
+    "commitiResult": "",
+    "issueMarketType": 1,
+    "OPERATION_SEQ": "42b581d903e0e7c9ccfe3753d6b9623a"
+   }
+  ],
+  "endDate": null,
+  "endPage": 1,
+  "objectResult": null,
+  "pageCount": 1,
+  "pageNo": 1,
+  "pageSize": 1,
+  "pageSizeWithOutLimit": 1,
+  "searchDate": null,
+  "sort": null,
+  "startDate": null,
+  "total": 1
+ },
+ "pageNo": null,
+ "pageSize": null,
+ "queryDate": "",
+ "result": [
+  {
+   "updateDate": "20251108011707",
+   "planIssueCapital": 80,
+   "suspendStatus": "",
+   "wenHao": "",
+   "stockAuditName": "摩尔线程智能科技（北京）股份有限公司",
+   "projectType": 0,
+   "currStatus": 5,
+   "stockAuditNum": "2098",
+   "registeResult": 1,
+   "intermediary": [
+    {
+     "auditId": "2098",
+     "i_intermediaryType": 1,
+     "i_intermediaryId": "0_1096",
+     "i_person": [
+      {
+       "i_p_personName": "孙毅",
+       "i_p_jobType": 21,
+       "i_p_personId": "1366673",
+       "i_p_jobTitle": "保荐业务负责人"
+      },
+      {
+       "i_p_personName": "周哲立",
+       "i_p_jobType": 22,
+       "i_p_personId": "1366676",
+       "i_p_jobTitle": "保荐代表人A"
+      },
+      {
+       "i_p_personName": "吴霞娟",
+       "i_p_jobType": 23,
+       "i_p_personId": "1366677",
+       "i_p_jobTitle": "保荐代表人B"
+      },
+      {
+       "i_p_personName": "张敏言",
+       "i_p_jobType": 24,
+       "i_p_personId": "1366678",
+       "i_p_jobTitle": "项目协办人"
+      }
+     ],
+     "i_intermediaryAbbrName": "中信证券",
+     "i_intermediaryName": "中信证券股份有限公司",
+     "i_intermediaryOrder": 1
+    },
+    {
+     "auditId": "2098",
+     "i_intermediaryType": 2,
+     "i_intermediaryId": "20001",
+     "i_person": [
+      {
+       "i_p_personName": "毛鞍宁",
+       "i_p_jobType": 31,
+       "i_p_personId": "1366691",
+       "i_p_jobTitle": "会计事务所负责人"
+      },
+      {
+       "i_p_personName": "杨景璐",
+       "i_p_jobType": 32,
+       "i_p_personId": "1366692",
+       "i_p_jobTitle": "签字会计师A"
+      },
+      {
+       "i_p_personName": "蒲艳娜",
+       "i_p_jobType": 33,
+       "i_p_personId": "1366693",
+       "i_p_jobTitle": "签字会计师B"
+      }
+     ],
+     "i_intermediaryAbbrName": "安永华明",
+     "i_intermediaryName": "安永华明会计师事务所（特殊普通合伙）",
+     "i_intermediaryOrder": 1
+    },
+    {
+     "auditId": "2098",
+     "i_intermediaryType": 3,
+     "i_intermediaryId": "10012",
+     "i_person": [
+      {
+       "i_p_personName": "赵洋",
+       "i_p_jobType": 41,
+       "i_p_personId": "1366696",
+       "i_p_jobTitle": "律师事务所负责人"
+      },
+      {
+       "i_p_personName": "徐旭敏",
+       "i_p_jobType": 42,
+       "i_p_personId": "1366697",
+       "i_p_jobTitle": "签字律师A"
+      },
+      {
+       "i_p_personName": "李梦",
+       "i_p_jobType": 43,
+       "i_p_personId": "1366698",
+       "i_p_jobTitle": "签字律师B"
+      },
+      {
+       "i_p_personName": "张露",
+       "i_p_jobType": 44,
+       "i_p_personId": "1366699",
+       "i_p_jobTitle": "签字律师C（或有）"
+      }
+     ],
+     "i_intermediaryAbbrName": "北京市竞天公诚",
+     "i_intermediaryName": "北京市竞天公诚律师事务所",
+     "i_intermediaryOrder": 1
+    },
+    {
+     "auditId": "2098",
+     "i_intermediaryType": 4,
+     "i_intermediaryId": "30089",
+     "i_person": [
+      {
+       "i_p_personName": "程国栋",
+       "i_p_jobType": 51,
+       "i_p_personId": "1366701",
+       "i_p_jobTitle": "评估事务所负责人"
+      },
+      {
+       "i_p_personName": "梁秀涛",
+       "i_p_jobType": 52,
+       "i_p_personId": "1366702",
+       "i_p_jobTitle": "签字评估师A"
+      },
+      {
+       "i_p_personName": "翟庆国",
+       "i_p_jobType": 53,
+       "i_p_personId": "1366703",
+       "i_p_jobTitle": "签字评估师B（如有）"
+      }
+     ],
+     "i_intermediaryAbbrName": "亚泰兴华",
+     "i_intermediaryName": "亚泰兴华（北京）资产评估有限公司",
+     "i_intermediaryOrder": 1
+    }
+   ],
+   "collectType": 1,
+   "stockIssuer": [
+    {
+     "s_personName": "张建中",
+     "auditId": "2098",
+     "s_stockIssueId": "2082",
+     "s_personId": "1366669",
+     "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+     "s_csrcCode": "C39",
+     "s_jobTitle": "董事长",
+     "s_issueCompanyAbbrName": "摩尔线程",
+     "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+     "s_province": "北京",
+     "s_areaNameDesc": "海淀区",
+     "s_companyCode": ""
+    },
+    {
+     "s_personName": "张建中",
+     "auditId": "2098",
+     "s_stockIssueId": "2082",
+     "s_personId": "1366670",
+     "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+     "s_csrcCode": "C39",
+     "s_jobTitle": "总经理",
+     "s_issueCompanyAbbrName": "摩尔线程",
+     "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+     "s_province": "北京",
+     "s_areaNameDesc": "海淀区",
+     "s_companyCode": ""
+    },
+    {
+     "s_personName": "薛岩松",
+     "auditId": "2098",
+     "s_stockIssueId": "2082",
+     "s_personId": "1366671",
+     "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+     "s_csrcCode": "C39",
+     "s_jobTitle": "董秘",
+     "s_issueCompanyAbbrName": "摩尔线程",
+     "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+     "s_province": "北京",
+     "s_areaNameDesc": "海淀区",
+     "s_companyCode": ""
+    },
+    {
+     "s_personName": "",
+     "auditId": "2098",
+     "s_stockIssueId": "2082",
+     "s_personId": "1366672",
+     "s_issueCompanyFullName": "摩尔线程智能科技（北京）股份有限公司",
+     "s_csrcCode": "C39",
+     "s_jobTitle": "其他",
+     "s_issueCompanyAbbrName": "摩尔线程",
+     "s_csrcCodeDesc": "计算机、通信和其他电子设备制造业",
+     "s_province": "北京",
+     "s_areaNameDesc": "海淀区",
+     "s_companyCode": ""
+    }
+   ],
+   "createTime": "20250625201604",
+   "auditApplyDate": "20250630202320",
+   "issueAmount": "",
+   "uniformCode": "91110108MA01RWUG4Y",
+   "commitiResult": "",
+   "issueMarketType": 1,
+   "OPERATION_SEQ": "42b581d903e0e7c9ccfe3753d6b9623a"
+  }
+ ],
+ "securityCode": "",
+ "sqlId": "SH_XM_LB",
+ "texts": null,
+ "type": "",
+ "validateCode": ""
+}

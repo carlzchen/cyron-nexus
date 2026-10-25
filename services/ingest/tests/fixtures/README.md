@@ -14,3 +14,15 @@
 | `szse/search_page1.json` | projectrends/query，board=创业板/主板 映射 |
 | `szse/details.json` | projectrends/details：`enquiryResponseAttachment` 乱序，考轮次排序 |
 | `szse/details_missing_audit_status.json` | 负例：缺 `auditst` |
+
+## 真实录制样本（2026-10-26，最终审查时从交易所公开接口录制）
+
+最终审查第一次 `make up` 时发现：上面的合成样本字段名与真实接口不一致（SSE 没有 `companyFullName`/`board`，SZSE 没有 `auditst`/`jbzl`，搜索参数名也不对），所以适配器在 CI 里全绿、连真实接口就 502。以下文件是真实响应原样保存，**以它们为准**：
+
+| 文件 | 请求 |
+|---|---|
+| `sse/real_search_moore.json` | `commonSoaQuery.do?sqlId=SH_XM_LB&stockAuditName=摩尔线程`（Referer: https://kcb.sse.com.cn/） |
+| `sse/real_by_ref_2098.json` | `sqlId=SH_XM_LB&stockAuditNum=2098` |
+| `sse/real_files_2098.json` | `sqlId=GP_COMMON_FILE_SEARCH&auditId=2098`；下载地址 = `https://static.sse.com.cn/stock` + `filePath`（不带 `/stock` 会 302） |
+| `szse/real_search_page1.json` | `api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=5`（搜索参数是 `keywords`，`keyword` 会被忽略） |
+| `szse/real_details_1004348.json` | `api/ras/projectrends/details?id=1004348`；下载地址 = `https://reportdocs.static.szse.cn` + `dfpth` |

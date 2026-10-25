@@ -104,12 +104,16 @@ def neo4j_constraints() -> int:
     n = 0
     with GraphDatabase.driver(s.neo4j_uri, auth=(s.neo4j_user, s.neo4j_password.get_secret_value())) as d:
         for f in sorted((REPO / "db/neo4j").glob("*.cypher")):
-            for stmt in [x.strip() for x in f.read_text(encoding="utf-8").split(";")]:
-                lines = [ln for ln in stmt.splitlines() if not ln.strip().startswith("//")]
-                if "".join(lines).strip():
-                    d.execute_query("\n".join(lines))
-                    n += 1
+            for stmt in cypher_statements(f.read_text(encoding="utf-8")):
+                d.execute_query(stmt)
+                n += 1
     return n
+
+
+def cypher_statements(text: str) -> list[str]:
+    """Split a .cypher file into statements. Comments go first: a comment may itself contain ';'."""
+    code = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("//"))
+    return [stmt.strip() for stmt in code.split(";") if stmt.strip()]
 
 
 def minio_buckets(names: tuple[str, ...] = ("docs-public", "page-images", "langfuse")) -> None:

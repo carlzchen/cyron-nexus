@@ -16,6 +16,8 @@ x-app-env: &app-env
   NEXUS_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
 
 x-svc: &svc
+  # nexus/*:dev images are built locally (one service per image has `build:`); never try Docker Hub for them
+  pull_policy: never
   env_file:
     - env/common.env
     - { path: ../../.env, required: false }
@@ -76,7 +78,8 @@ services:
     restart: unless-stopped
     profiles: [core, full]
   minio:
-    image: minio/minio:latest
+    # minio/minio is no longer published on Docker Hub (pull is denied); pgsty/minio is the maintained community build
+    image: pgsty/minio:latest
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: nexus
@@ -108,6 +111,7 @@ services:
   # ------------------------------------------------------------------ one-shot bootstrap (only place with superuser/owner credentials)
   migrate:
     image: nexus/agent:dev
+    pull_policy: never
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-agent } }
     command: python -m nexus_common.bootstrap
     env_file:
