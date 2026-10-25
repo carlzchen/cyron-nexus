@@ -98,7 +98,9 @@ def begin(
             inferred_run_no = session.execute(project_query).scalar_one_or_none()
             if inferred_run_no is None:
                 raise LookupError(f"project {project_id} not found for org {org_id}")
-            run_no = inferred_run_no
+            # A task can run before the first project_runs row exists (e.g. direct task calls, tests):
+            # pipeline_tasks.run_no must be >= 1, so a project that has never started counts as run 1.
+            run_no = max(int(inferred_run_no), 1)
 
         now = _now()
         values: dict[str, Any] = {

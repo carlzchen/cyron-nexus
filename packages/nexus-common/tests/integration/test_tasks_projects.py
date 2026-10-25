@@ -301,3 +301,42 @@ def test_mark_partial_reason_appends_and_keeps_the_last_2000_chars(
     assert truncated is not None
     assert len(truncated) == 2000
     assert set(truncated) == {"x"}
+
+
+@pytest.mark.integration
+def test_begin_without_run_no_on_never_started_project_uses_run_1(pg_urls: dict[str, str]) -> None:
+    """Integration seam (wave-2 review): services call begin() without run_no; a project with
+    current_run_no = 0 must still produce a valid pipeline_tasks row (run_no >= 1)."""
+    import uuid as _uuid
+
+    import psycopg
+
+    from nexus_common.db import reset_engine, session_scope
+    from nexus_common.models import PipelineTask
+    from nexus_common.tasks import begin
+
+    reset_engine()
+    owner = pg_urls["owner"].replace("postgresql+psycopg://", "postgresql://")
+    org, grp, proj = _uuid.uuid4(), _uuid.uuid4(), _uuid.uuid4()
+    with psycopg.connect(owner, autocommit=True) as c:
+        c.execute(
+            "INSERT INTO orgs(id,code,name,kind,created_by,updated_by) VALUES (%s,%s,'n','broker','t','t')",
+            (org, f"o-{org.hex[:8]}"),
+        )
+    with psycopg.connect(pg_urls["app"].replace("postgresql+psycopg://", "postgresql://")) as c:
+        c.execute("SELECT set_config('app.org_id', %s, true)", (str(org),))
+        c.execute(
+            "INSERT INTO project_groups(id,org_id,code,name,created_by,updated_by) VALUES (%s,%s,'g','g','t','t')",
+            (grp, org),
+        )
+        c.execute(
+            "INSERT INTO projects(id,org_id,group_id,scenario,exchange,issuer_key,title,created_by,updated_by) "
+            "VALUES (%s,%s,%s,'cn_ipo','sse',%s,'t','t','t')",
+            (proj, org, grp, f"sse:{proj.hex[:8]}"),
+        )
+        c.commit()
+    key = f"{proj}:graph:seam:v1"
+    assert begin(task_key=key, step="graph", org_id=org, project_id=proj, celery_id="") is None
+    with session_scope(org) as s:
+        row = s.query(PipelineTask).filter(PipelineTask.task_key == key).one()
+        assert row.run_no == 1
