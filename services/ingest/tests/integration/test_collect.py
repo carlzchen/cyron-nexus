@@ -285,6 +285,30 @@ def test_second_run_downloads_only_the_new_inquiry_round(stack: dict[str, str]) 
         assert count == 3
 
 
+# --------------------------------------------------------------------------- idempotency
+
+
+@respx.mock
+def test_repeating_the_same_run_no_reuses_the_saved_result_without_downloading_again(
+    stack: dict[str, str],
+) -> None:
+    org_id, project_id = create_project(stack)
+    file = sse_file("招股说明书（申报稿）", "I0011", "/idem/filing.pdf", "2024-03-12")
+    state = {"files": [file]}
+    calls: list[str] = []
+    mock_sse(state, download_handler({"/idem/filing.pdf": b"%PDF-1.7 idem filing"}, calls))
+
+    first = run_collect(org_id, project_id, run_no=1)
+    assert first["missing"] == []
+    assert len(calls) == 1
+
+    calls.clear()
+    second = run_collect(org_id, project_id, run_no=1)
+
+    assert second == first
+    assert calls == []
+
+
 # --------------------------------------------------------------------------- AC3
 
 
@@ -331,6 +355,21 @@ def test_document_already_collected_by_another_org_is_reused(stack: dict[str, st
 
 
 # --------------------------------------------------------------------------- edge cases
+
+
+@respx.mock
+def test_unknown_download_failure_is_raised_instead_of_hidden_as_missing(stack: dict[str, str]) -> None:
+    org_id, project_id = create_project(stack)
+    file = sse_file("招股说明书（申报稿）", "I0011", "/unknown/filing.pdf", "2024-03-12")
+    state = {"files": [file]}
+
+    def explode(_: httpx.Request) -> httpx.Response:
+        raise ValueError("unexpected parser bug")
+
+    mock_sse(state, explode)
+
+    with pytest.raises(ValueError, match="unexpected parser bug"):
+        run_collect(org_id, project_id)
 
 
 @respx.mock

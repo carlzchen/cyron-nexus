@@ -13,6 +13,7 @@ Behaviour is fixed by contracts/tasks.yaml#ingest.collect_project:
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,10 @@ class CollectResult(TypedDict):
 
 _Download = tuple[bytes | None, Exception | None]
 
+#: `nexus_common.http` turns 5xx/429 into TransientError; adapters turn other statuses into
+#: UPSTREAM_UNAVAILABLE. Both carry the status in their message ("HTTP 503" / "returned 503").
+_HTTP_STATUS_RE = re.compile(r"(?:HTTP\s+|returned\s+)(\d{3})\b")
+
 
 def _causes(exc: BaseException) -> Iterator[BaseException]:
     seen: set[int] = set()
@@ -58,19 +63,36 @@ def _causes(exc: BaseException) -> Iterator[BaseException]:
 
 
 def missing_reason(exc: Exception) -> MissingReason:
-    """Map an adapter/storage failure onto contracts/tasks.yaml's `missing[].reason` enum."""
-    if any(isinstance(item, httpx.TimeoutException) for item in _causes(exc)):
+    """Classify a per-file download failure for `missing[].reason`.
+
+    Only explicit timeouts, HTTP errors, an open circuit and an unimplemented document type
+    become `missing` entries. Anything else is re-raised: an unknown failure must fail the task
+    (and be recorded by `NexusTask.on_failure`) instead of being hidden as `unsupported_type`.
+    """
+    causes = list(_causes(exc))
+    if any(isinstance(item, httpx.TimeoutException) for item in causes):
         return "timeout"
+
     if isinstance(exc, NexusError):
-        detail = exc.detail.lower()
+        detail = exc.detail
         if exc.code == "NOT_IMPLEMENTED":
             return "unsupported_type"
-        if exc.code == "UPSTREAM_UNAVAILABLE" and "circuit" in detail:
+        if exc.code == "UPSTREAM_UNAVAILABLE" and "circuit" in detail.lower():
             return "circuit_open"
-        return "http_error"
+        if exc.code == "UPSTREAM_UNAVAILABLE" and _HTTP_STATUS_RE.search(detail):
+            return "http_error"
+        raise exc
+
     if isinstance(exc, TransientError):
-        return "http_error"
-    return "unsupported_type"
+        if any(
+            isinstance(item, httpx.HTTPStatusError) and item.response.status_code >= 400 for item in causes
+        ):
+            return "http_error"
+        if _HTTP_STATUS_RE.search(str(exc)):
+            return "http_error"
+        raise exc
+
+    raise exc
 
 
 def _call_with_breaker[T](name: str, fn: Callable[..., T], *args: object) -> T:
@@ -148,6 +170,7 @@ def collect_project_files(
     document_ids: list[uuid.UUID] = []
     links: list[tuple[uuid.UUID, int | None]] = []
     missing: list[MissingFile] = []
+    unexpected: list[Exception] = []
     by_sha: dict[str, uuid.UUID] = {}
 
     for remote in remote_files:
@@ -159,19 +182,18 @@ def collect_project_files(
         data, error = downloads.get(remote.url, (None, RuntimeError("download result missing")))
         if data is None:
             failure = error or RuntimeError("download failed without an exception")
+            try:
+                reason = missing_reason(failure)
+            except Exception as exc:  # unknown failure: fail the task after persisting the other files
+                unexpected.append(exc)
+                continue
             logger.warning(
                 "ingest: file failed title={!r} url={} reason={}",
                 remote.title,
                 remote.url,
-                missing_reason(failure),
+                reason,
             )
-            missing.append(
-                {
-                    "title": remote.title,
-                    "url": remote.url,
-                    "reason": missing_reason(failure),
-                }
-            )
+            missing.append({"title": remote.title, "url": remote.url, "reason": reason})
             continue
 
         sha256 = hashlib.sha256(data).hexdigest()
@@ -187,6 +209,9 @@ def collect_project_files(
     if missing:
         with session_scope(org_id) as session:
             ProjectRepo(session).mark_incomplete(project_id)
+
+    if unexpected:
+        raise unexpected[0]
 
     if remote_files and len(missing) == len(remote_files):
         raise TransientError(
