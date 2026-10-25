@@ -3,8 +3,8 @@
 | 波次 | 状态 | 合并 | 备注 |
 |---|---|---|---|
 | 1 | ✅ 已合并 | T01–T05、T07–T12（11/11） | 修复：opencode v2、T11 空 PR、main 隔离（见 decisions X01–X07） |
-| 2 | 🔄 进行中 | — | 并行 3（X08） |
-| 3 | 待派发 | — | 并行 4；T20 用 deepseek-v4-pro |
-| 4 | 待派发 | — | T28 用 deepseek-v4-pro |
+| 2 | ✅ 已合并 | T06、T13–T19、T24–T27（12/12） | 集成检查修 run_no（X09）；共性修复（X10）；费用约 14 美元 |
+| 3 | 🔄 派发中 | — | parallel 4、gate 3；全部 DeepSeek Flash（X12） |
+| 4 | 待派发 | — | T28 |
 
-**下一步**：第 2 波结束 → DeepSeek 初审 + Claude 复核 → 合并 → main 上 make ci → `pipe.py cost` 记费用 → 写复盘 → 派第 3 波。
+**下一步**：第 3 波结束 → 集成检查 → Haiku 初审 + Claude 复核 → 合并 → make ci → 费用 → 复盘 → 派第 4 波（T28）。
