@@ -241,6 +241,28 @@ def test_ac5_fail_dead_marks_the_task_dead(
     assert row.finished_at is not None
 
 
+def test_begin_clears_error_code_left_by_a_previous_failure(
+    org: uuid.UUID,
+    project: uuid.UUID,
+) -> None:
+    """A retried task must not keep the previous attempt's error (review: stale error_code on screen)."""
+    key = f"{project}:ingest:run1:v1"
+
+    with task_context(org, "svc:test"):
+        _start(org, project, key, "ingest")
+        fail(task_key=key, error="timeout", dead=False)
+        failed = _task_row(org, key)
+        assert (failed.status, failed.error_code) == ("failed", "timeout")
+
+        assert _start(org, project, key, "ingest", celery_id="celery-2") is None
+        retried = _task_row(org, key)
+        assert retried.status == "running"
+        assert retried.error_code is None
+        assert retried.last_error is None
+        assert retried.finished_at is None
+        assert retried.attempts == 2
+
+
 def test_fail_then_begin_clears_the_error_and_finish_recovers(
     org: uuid.UUID,
     project: uuid.UUID,

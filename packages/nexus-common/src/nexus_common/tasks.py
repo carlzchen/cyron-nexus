@@ -124,6 +124,7 @@ def begin(
             "celery_id": celery_id,
             "started_at": now,
             "finished_at": None,
+            "error_code": None,
             "last_error": None,
             "updated_by": actor,
         }
