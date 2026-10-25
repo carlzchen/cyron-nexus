@@ -422,6 +422,7 @@ class Ctx:
     worktree_root: Path
     log_dir: Path
     opencode_bin: str = "opencode"
+    model_forced: bool = False
     auto: bool = True
     parallel: int = 3
     max_rounds: int = 2
@@ -466,6 +467,7 @@ def make_ctx(args, need_gh: bool = True) -> Ctx:
         worktree_root=wt_root, log_dir=root / STATE_DIR / "logs",
         opencode_bin=os.environ.get("PIPELINE_OPENCODE", "opencode"),
         use_gh=use_gh, push=use_gh,
+        model_forced=bool(getattr(args, "model", None) or os.environ.get("PIPELINE_MODEL")),
     )
     for k in ("parallel", "max_rounds", "ci_rounds", "wait_ci", "restart", "dry_run"):
         if getattr(args, k, None) is not None:
@@ -540,9 +542,20 @@ def extract_session_id(text: str) -> str | None:
     return m.group(0) if m else None
 
 
+def task_model(ctx: Ctx, tid: str) -> str:
+    """Per-task `model:` in tasks.yaml (e.g. high-complexity tasks on deepseek-v4-pro) unless --model forces one."""
+    if ctx.model_forced:
+        return ctx.model
+    for t in ctx.data.get("tasks", []):
+        if isinstance(t, dict) and t.get("id") == tid and t.get("model"):
+            return str(t["model"])
+    return ctx.model
+
+
 def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None) -> tuple[str | None, int]:
+    model = task_model(ctx, tid)
     # opencode v2 removed --dir; --standalone runs a private server rooted at cwd (the worktree)
-    cmd = [ctx.opencode_bin, "run", "--standalone", "-m", ctx.model, "--format", "json"]
+    cmd = [ctx.opencode_bin, "run", "--standalone", "-m", model, "--format", "json"]
     if ctx.auto:
         cmd.append("--auto")
     if session:
@@ -551,7 +564,7 @@ def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None)
     ctx.log_dir.mkdir(parents=True, exist_ok=True)
     log = ctx.log_dir / f"{tid}.log"
     with open(log, "a", encoding="utf-8") as f:
-        f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} session={session or 'new'} model={ctx.model}\n")
+        f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} session={session or 'new'} model={model}\n")
         f.write(message + "\n----- output\n")
         f.flush()
         start = f.tell()
@@ -907,6 +920,33 @@ def ensure_main_guard(root: Path) -> None:
         say("已安装 main 分支提交保护钩子（规划者提交需设置 NEXUS_PLANNER_COMMIT=1）")
 
 
+def cmd_cost(args) -> int:
+    """Sum DeepSeek token usage per task from .pipeline/logs/<task>.log (opencode JSON step events)."""
+    root = main_root()
+    data = load_tasks(root)
+    log_dir = root / STATE_DIR / "logs"
+    price = {k: float(os.environ.get(f"PIPELINE_PRICE_{k.upper()}", v)) for k, v in
+             {"input": 0.27, "output": 1.10, "cache_read": 0.07}.items()}  # USD per 1M tokens; override via env
+    pat = re.compile(r'"tokens":\{"input":(\d+),"output":(\d+),"reasoning":(\d+),"cache":\{"read":(\d+)')
+    tot_i = tot_o = tot_c = 0
+    tot_usd = 0.0
+    print(f"{'wave':<5}{'task':<6}{'input':>12}{'output':>10}{'cache_read':>12}{'USD':>9}")
+    for t in sorted(data.get("tasks", []), key=lambda t: (t.get("wave", 0), str(t.get("id")))):
+        f = log_dir / f"{t['id']}.log"
+        if not f.exists():
+            continue
+        i = o = c = 0
+        for m in pat.finditer(f.read_text(encoding="utf-8", errors="replace")):
+            i += int(m.group(1))
+            o += int(m.group(2)) + int(m.group(3))
+            c += int(m.group(4))
+        usd = (i * price["input"] + o * price["output"] + c * price["cache_read"]) / 1e6
+        tot_i, tot_o, tot_c, tot_usd = tot_i + i, tot_o + o, tot_c + c, tot_usd + usd
+        print(f"{t.get('wave', ''):<5}{t['id']:<6}{i:>12,}{o:>10,}{c:>12,}{usd:>9.2f}")
+    print(f"{'':<5}{'total':<6}{tot_i:>12,}{tot_o:>10,}{tot_c:>12,}{tot_usd:>9.2f}")
+    return 0
+
+
 def cmd_dispatch(args) -> int:
     ctx = make_ctx(args, need_gh=True)
     ensure_main_guard(ctx.root)
@@ -1117,6 +1157,9 @@ def main(argv=None) -> int:
     p.add_argument("task")
     worker_opts(p)
     p.set_defaults(fn=cmd_fix)
+
+    p = sub.add_parser("cost", help="按任务统计 DeepSeek token 用量和估算费用（读 .pipeline/logs）")
+    p.set_defaults(fn=cmd_cost)
 
     p = sub.add_parser("status", help="查看所有任务的 issue / PR / CI 状态")
     p.set_defaults(fn=cmd_status)
