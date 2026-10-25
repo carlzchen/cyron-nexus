@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # 任务分支（task/<id>）只能改它在 planning/tasks.yaml 里拥有的路径。
+  # 检查脚本和 tasks.yaml 都从基准分支读取，PR 自己改了也没用。
+  owned-paths:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'task/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: 目录所有权检查
+        run: |
+          git show "origin/${{ github.base_ref }}:pipeline/pipe.py" > "$RUNNER_TEMP/pipe.py"
+          python "$RUNNER_TEMP/pipe.py" check-paths \
+            --branch "${{ github.head_ref }}" \
+            --base "origin/${{ github.base_ref }}"
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # ===== 阶段 3 由规划者按技术栈修改 =====
+      # 在这里装语言运行时和依赖，例如：
+      #   - uses: actions/setup-python@v5
+      #     with: { python-version: "3.12" }
+      #   - uses: astral-sh/setup-uv@v6
+      #   - run: uv sync --frozen
+      # 或：
+      #   - uses: actions/setup-node@v4
+      #     with: { node-version: "22", cache: npm }
+      #   - run: npm ci
+      # 需要数据库的话加 services（postgres 等），并保证测试能在
+      # 多个 worktree 里同时运行（不要写死端口和库名）。
+      # =========================================
+
+      - name: make ci
+        run: make ci

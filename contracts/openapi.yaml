@@ -1,0 +1,8 @@
+# 阶段 3 由规划者（Claude）填写。worker 只读不改。
+openapi: 3.1.0
+info:
+  title: TODO
+  version: 0.1.0
+paths: {}
+components:
+  schemas: {}

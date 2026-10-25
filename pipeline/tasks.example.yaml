@@ -1,0 +1,84 @@
+# planning/tasks.yaml 的格式示例（一个小型待办事项 API）。
+# 真正的 tasks.yaml 由 Claude 在阶段 5 用 /pipeline-task-split 生成。
+version: 1
+project: todo-api
+base_branch: main
+
+tasks:
+  - id: T01
+    title: 用户注册与登录
+    wave: 1
+    owned_paths: [src/app/users/, tests/users/]
+    refs:
+      - contracts/openapi.yaml#/paths/~1users
+      - planning/data-model.md#users
+      - src/app/users/README.md
+    description: |
+      实现 POST /users（注册）和 POST /sessions（登录，返回 token）。
+      密码用 src/app/shared/security.py 里的 hash_password / verify_password，不要自己实现。
+      错误码全部按契约：重复邮箱 409 EMAIL_TAKEN，密码错误 401 INVALID_CREDENTIALS。
+    acceptance:
+      - id: AC1
+        given: 邮箱 a@x.com 未注册
+        when: POST /users {email, password}
+        then: 返回 201，响应体符合 UserResponse，不包含密码字段
+      - id: AC2
+        given: 已注册用户
+        when: POST /sessions 用正确密码
+        then: 返回 200 和 token
+    edge_cases:
+      - 邮箱大小写不同视为同一个（A@x.com 和 a@x.com）→ 409 EMAIL_TAKEN
+      - 密码少于 8 位 → 422 PASSWORD_TOO_SHORT
+    tests:
+      - tests/users/test_register.py
+      - tests/users/test_login.py
+
+  - id: T02
+    title: 待办事项增删改查
+    wave: 1
+    owned_paths: [src/app/todos/, tests/todos/]
+    refs:
+      - contracts/openapi.yaml#/paths/~1todos
+      - planning/data-model.md#todos
+    description: |
+      实现 /todos 的 GET（分页）、POST、PATCH /todos/{id}、DELETE /todos/{id}。
+      当前用户通过 src/app/shared/auth.py 的 current_user 依赖获取；测试里用 tests/conftest.py 提供的 fake_user fixture。
+      只能访问自己的待办，访问别人的返回 404 TODO_NOT_FOUND（不是 403，避免泄露存在性）。
+    acceptance:
+      - id: AC1
+        given: 已登录用户
+        when: POST /todos {title}
+        then: 返回 201，done=false
+      - id: AC2
+        given: 用户有 25 条待办
+        when: GET /todos?page=2&size=10
+        then: 返回第 11–20 条，total=25
+    edge_cases:
+      - title 为空字符串或超过 200 字 → 422
+      - page 超出范围 → 返回空列表，不报错
+      - 访问别人的待办 → 404 TODO_NOT_FOUND
+    tests:
+      - tests/todos/test_todos_api.py
+
+  - id: T03
+    title: 待办到期提醒
+    wave: 2
+    depends_on: [T02]
+    owned_paths: [src/app/reminders/, tests/reminders/]
+    refs:
+      - planning/data-model.md#todos
+      - src/app/reminders/README.md
+    description: |
+      实现 send_due_reminders(now) 函数：找出 due_at 在 now 之后 1 小时内、未完成、未提醒过的待办，
+      调用 src/app/shared/notify.py 的 notify(user_id, text)，并把 reminded_at 设为 now。
+      需要 T02 的真实查询逻辑，所以放在 wave 2。
+    acceptance:
+      - id: AC1
+        given: 一条 30 分钟后到期的未完成待办
+        when: 调用 send_due_reminders(now)
+        then: notify 被调用一次，reminded_at 被设置
+    edge_cases:
+      - 同一条待办连续调用两次只提醒一次
+      - 已完成的待办不提醒
+    tests:
+      - tests/reminders/test_reminders.py
