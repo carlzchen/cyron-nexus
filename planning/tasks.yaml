@@ -772,6 +772,9 @@ tasks:
   - id: T20
     title: agent（LangGraph 编排、运行、恢复、取消、重跑规则）
     wave: 3
+    complexity: 8
+    risk: high
+    model: deepseek/deepseek-v4-pro
     depends_on: [T06]
     owned_paths: [services/agent/src/nexus_agent/, services/agent/tests/]
     refs: [planning/plan.md, planning/architecture.md, contracts/internal.yaml, contracts/tasks.yaml]
@@ -809,6 +812,8 @@ tasks:
   - id: T21
     title: gateway 项目类路由
     wave: 3
+    complexity: 6
+    risk: high
     depends_on: [T13]
     owned_paths: [services/gateway/src/nexus_gateway/routers/projects.py, services/gateway/src/nexus_gateway/routers/issuers.py, services/gateway/tests/integration/test_projects_api.py]
     refs: [planning/plan.md, contracts/openapi.yaml]
@@ -842,6 +847,8 @@ tasks:
   - id: T22
     title: gateway 文档、事实、图谱路由
     wave: 3
+    complexity: 5
+    risk: high
     depends_on: [T13]
     owned_paths: [services/gateway/src/nexus_gateway/routers/documents.py, services/gateway/src/nexus_gateway/routers/facts.py, services/gateway/src/nexus_gateway/routers/graph.py, services/gateway/tests/integration/test_read_api.py]
     refs: [planning/plan.md, contracts/openapi.yaml]
@@ -870,6 +877,8 @@ tasks:
   - id: T23
     title: gateway 红旗、复核、候选路由
     wave: 3
+    complexity: 6
+    risk: high
     depends_on: [T13]
     owned_paths: [services/gateway/src/nexus_gateway/routers/flags.py, services/gateway/src/nexus_gateway/routers/candidates.py, services/gateway/tests/integration/test_review_api.py]
     refs: [planning/plan.md, contracts/openapi.yaml, planning/data-model.md]
@@ -903,6 +912,9 @@ tasks:
   - id: T28
     title: 演示数据与端到端冒烟
     wave: 4
+    complexity: 7
+    risk: medium
+    model: deepseek/deepseek-v4-pro
     depends_on: [T14, T15, T16, T17, T18, T19, T20, T21, T22, T23]
     owned_paths: [scripts/demo/, tests/e2e/]
     refs: [planning/plan.md, docs/dev-setup.md]

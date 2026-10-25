@@ -4,6 +4,8 @@
 
 ## 开工前必读
 
+0. `planning/constitution.md`：10 条不可违反的规则，先读。
+
 1. 你的任务：调度器发给你的任务条目，也就是 `planning/tasks.yaml` 里 `id` 与你的分支名 `task/<id>` 对应的那一条（GitHub issue 是它的副本）。
 2. issue 里列出的参考文件，通常包括：
    - `contracts/openapi.yaml`：接口契约

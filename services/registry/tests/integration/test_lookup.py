@@ -1,0 +1,437 @@
+"""Integration tests for /internal/registry/lookup (T17 AC1–AC3 + fixture environment edge case)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from nexus_common.auth import Principal, internal_principal
+from nexus_common.db import Repository, reset_engine, session_scope
+from nexus_common.errors import NexusError
+from nexus_common.models import (
+    Document,
+    Entity,
+    ExtractionRun,
+    Fact,
+    Project,
+    ProjectDocument,
+    ProjectGroup,
+    RegistryFact,
+)
+from nexus_registry.app import app
+from nexus_registry.providers import build_providers
+from nexus_registry.service.lookup import lookup as lookup_service
+from nexus_registry.service.types import EntityView
+
+pytestmark = pytest.mark.integration
+
+
+class EntityRepo(Repository[Entity]):
+    model = Entity
+
+
+class RegistryFactRepo(Repository[RegistryFact]):
+    model = RegistryFact
+
+
+class ProjectGroupRepo(Repository[ProjectGroup]):
+    model = ProjectGroup
+
+
+class ProjectRepo(Repository[Project]):
+    model = Project
+
+
+class DocumentRepo(Repository[Document]):
+    model = Document
+
+
+class ExtractionRunRepo(Repository[ExtractionRun]):
+    model = ExtractionRun
+
+
+class ProjectDocumentRepo(Repository[ProjectDocument]):
+    model = ProjectDocument
+
+
+class FactRepo(Repository[Fact]):
+    model = Fact
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fresh_engine(pg_urls: dict[str, str]) -> None:
+    reset_engine()
+    yield
+    reset_engine()
+
+
+@pytest.fixture
+def api(org_id: uuid.UUID) -> Any:
+    """TestClient with the internal-service auth dependency replaced by a fixed principal."""
+    principal = Principal(
+        user_id=None,
+        org_id=org_id,
+        org_code="registry-test",
+        roles=frozenset(),
+        group_codes=frozenset(),
+        actor="svc:registry-test",
+    )
+    app.dependency_overrides[internal_principal] = lambda: principal
+    with TestClient(app) as client:
+        yield client
+    app.dependency_overrides.clear()
+
+
+def _public_entity(name: str, **values: Any) -> uuid.UUID:
+    with session_scope(None) as session:
+        entity = EntityRepo(session).add(kind="company", name=name, **values)
+        return entity.id
+
+
+def _private_entity(org: uuid.UUID, name: str, **values: Any) -> uuid.UUID:
+    with session_scope(org) as session:
+        entity = EntityRepo(session).add(org_id=org, kind="company", name=name, **values)
+        return entity.id
+
+
+def _skips(result: dict[str, Any]) -> dict[str, str]:
+    return {item["provider"]: item["reason"] for item in result["skipped"]}
+
+
+def _post(api: TestClient, entity_id: uuid.UUID, kinds: list[str], **extra: Any) -> dict[str, Any]:
+    response = _raw_post(api, entity_id, kinds, **extra)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _raw_post(api: TestClient, entity_id: uuid.UUID, kinds: list[str], **extra: Any) -> Any:
+    return api.post(
+        "/internal/registry/lookup",
+        json={"entity_id": str(entity_id), "fact_kinds": kinds, **extra},
+    )
+
+
+@contextmanager
+def _api_as(org: uuid.UUID) -> Iterator[TestClient]:
+    principal = Principal(
+        user_id=None,
+        org_id=org,
+        org_code="registry-test",
+        roles=frozenset(),
+        group_codes=frozenset(),
+        actor="svc:registry-test",
+    )
+    app.dependency_overrides[internal_principal] = lambda: principal
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _dsn(url: str) -> str:
+    return url.replace("postgresql+psycopg://", "postgresql://")
+
+
+def _other_org(pg_urls: dict[str, str]) -> uuid.UUID:
+    org = uuid.uuid4()
+    with psycopg.connect(_dsn(pg_urls["owner"]), autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO orgs(id, code, name, kind, created_by, updated_by) "
+            "VALUES (%s, %s, 'Other registry org', 'broker', 't', 't')",
+            (org, f"other-{org.hex[:10]}"),
+        )
+    return org
+
+
+def _project(org: uuid.UUID, *, member: uuid.UUID | None = None, private_member: bool = False) -> uuid.UUID:
+    """Create a project (optionally linking one entity through a fact) and return its id."""
+    suffix = uuid.uuid4().hex[:8]
+    with session_scope(org) as session:
+        group = ProjectGroupRepo(session).add(org_id=org, code=f"g-{suffix}", name=f"组-{suffix}")
+        group_id = group.id
+    issuer_id = _public_entity(f"项目发行人-{suffix}", uscc=f"91310000{suffix.upper()[:6]}WXYU")
+    with session_scope(org) as session:
+        project = ProjectRepo(session).add(
+            org_id=org,
+            group_id=group_id,
+            scenario="cn_ipo",
+            exchange="sse",
+            issuer_key=f"sse:{suffix}",
+            title=f"项目-{suffix}",
+            issuer_entity_id=issuer_id,
+        )
+        project_id = project.id
+    sha256 = uuid.uuid4().hex + uuid.uuid4().hex
+    if private_member:
+        with session_scope(org) as session:
+            document = DocumentRepo(session).add(
+                org_id=org,
+                source="upload",
+                doc_type="contract",
+                title=f"私有资料-{suffix}",
+                object_key=f"private/{suffix}.pdf",
+                sha256=sha256,
+                mime_type="application/pdf",
+                parse_status="parsed",
+            )
+            document_id = document.id
+    else:
+        with session_scope(None) as session:
+            document = DocumentRepo(session).add(
+                source="sse",
+                doc_type="prospectus_filing",
+                title=f"招股书-{suffix}",
+                object_key=f"public/{suffix}.pdf",
+                sha256=sha256,
+                mime_type="application/pdf",
+                parse_status="parsed",
+            )
+            document_id = document.id
+    with session_scope(org) as session:
+        run = ExtractionRunRepo(session).add(
+            org_id=org,
+            project_id=project_id,
+            document_id=document_id,
+            fact_kind="top_customer",
+            model="fake",
+            prompt_version="v1",
+            status="succeeded",
+        )
+        run_id = run.id
+        ProjectDocumentRepo(session).add(org_id=org, project_id=project_id, document_id=document_id)
+    if member is not None:
+        with session_scope(org if private_member else None) as session:
+            FactRepo(session).add(
+                org_id=org if private_member else None,
+                document_id=document_id,
+                extraction_run_id=run_id,
+                kind="top_customer",
+                payload={
+                    "counterparty_name": "项目内客户",
+                    "year": 2024,
+                    "amount": {"value": "100", "currency": "CNY", "unit_text": "万元"},
+                    "is_natural_person": False,
+                    "rank": 1,
+                },
+                quote="项目内客户",
+                page_start=1,
+                page_end=1,
+                verify_status="verified",
+                merge_key=f"top_customer:{suffix}",
+                subject_entity_id=member,
+            )
+    return project_id
+
+
+def test_ac1_valid_cache_short_circuits_all_providers(pg_urls: dict[str, str], org_id: uuid.UUID) -> None:
+    entity_id = _public_entity(f"缓存命中-{uuid.uuid4().hex[:8]}")
+    now = datetime.now(UTC)
+    with session_scope(None) as session:
+        RegistryFactRepo(session).add(
+            org_id=None,
+            entity_id=entity_id,
+            provider="document",
+            fact_kind="basic",
+            payload={"name": "来自缓存的名称"},
+            raw_digest="0" * 64,
+            queried_at=now - timedelta(days=1),
+            valid_until=now + timedelta(days=29),
+        )
+
+    class SpyProvider:
+        name = "document"
+        calls = 0
+
+        def skip_reason(self, *, private_entity: bool, env: str) -> None:
+            return None
+
+        def fetch(self, *, entity: EntityView, fact_kind: str, session: Session) -> dict[str, Any]:
+            self.calls += 1
+            return {"name": "不应被调用"}
+
+    spy = SpyProvider()
+    result = lookup_service(
+        entity_id=entity_id,
+        fact_kinds=["basic"],
+        org_id=org_id,
+        actor="svc:test",
+        providers=[spy],  # type: ignore[list-item]
+    )
+
+    assert result.results[0].from_cache is True
+    assert result.results[0].provider.root == "document"
+    assert result.results[0].payload == {"name": "来自缓存的名称"}
+    assert spy.calls == 0
+    assert result.skipped == []
+
+
+def test_ac2_qcc_mcp_is_skipped_as_not_implemented(api: TestClient, org_id: uuid.UUID) -> None:
+    entity_id = _public_entity(f"企查查未实现-{uuid.uuid4().hex[:8]}")
+
+    result = _post(api, entity_id, ["basic"])
+
+    skips = _skips(result)
+    assert skips["qcc_mcp"] == "not_implemented"
+    assert skips["akshare"] == "not_implemented"
+    assert skips["gleif"] == "not_implemented"
+    assert result["results"] == []
+
+
+def test_ac3_private_entity_skips_external_providers(api: TestClient, org_id: uuid.UUID) -> None:
+    entity_id = _private_entity(org_id, f"私有实体-{uuid.uuid4().hex[:8]}")
+
+    result = _post(api, entity_id, ["basic"])
+
+    skips = _skips(result)
+    assert skips["qcc_mcp"] == "private_entity"
+    assert skips["akshare"] == "private_entity"
+    assert skips["gleif"] == "private_entity"
+
+
+def test_edge_fixture_layer_is_disabled_in_prod(pg_urls: dict[str, str], org_id: uuid.UUID) -> None:
+    entity_id = _public_entity(f"生产环境-fx-{uuid.uuid4().hex[:8]}")
+
+    result = lookup_service(
+        entity_id=entity_id,
+        fact_kinds=["shareholder"],
+        org_id=org_id,
+        actor="svc:test",
+        env="prod",
+    )
+
+    assert "fixture" in {item.provider.root for item in result.skipped}
+    assert {item.provider.root: item.reason for item in result.skipped}["fixture"] == "disabled"
+    assert result.results == []
+
+
+def test_fixture_layer_returns_payload_in_test_env(
+    pg_urls: dict[str, str], org_id: uuid.UUID, tmp_path: Any
+) -> None:
+    entity_id = _public_entity(f"离线样例-{uuid.uuid4().hex[:8]}")
+    (tmp_path / "sample.json").write_text(
+        json.dumps(
+            {
+                "entities": [
+                    {
+                        "entity_id": str(entity_id),
+                        "facts": {
+                            "basic": {
+                                "name": "离线样例有限公司",
+                                "uscc": "91310000MA1FL0TX7X",
+                            }
+                        },
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    providers = build_providers(env="test", fixture_dir=tmp_path)
+    first = lookup_service(
+        entity_id=entity_id,
+        fact_kinds=["basic"],
+        org_id=org_id,
+        actor="svc:test",
+        providers=providers,
+    )
+    assert first.results[0].provider.root == "fixture"
+    assert first.results[0].from_cache is False
+
+    second = lookup_service(
+        entity_id=entity_id,
+        fact_kinds=["basic"],
+        org_id=org_id,
+        actor="svc:test",
+        providers=providers,
+    )
+    assert second.results[0].provider.root == "fixture"
+    assert second.results[0].from_cache is True
+
+
+def test_document_layer_generates_basic_from_entity_attributes(
+    pg_urls: dict[str, str], org_id: uuid.UUID
+) -> None:
+    entity_id = _public_entity(
+        f"文档层-{uuid.uuid4().hex[:8]}",
+        uscc="91310000MA1FL0TX7X",
+        attrs={"registered_address": "上海市示例路 1 号", "status": "存续"},
+    )
+
+    result = lookup_service(
+        entity_id=entity_id,
+        fact_kinds=["basic"],
+        org_id=org_id,
+        actor="svc:test",
+    )
+
+    assert len(result.results) == 1
+    fact = result.results[0]
+    assert fact.provider.root == "document"
+    assert fact.from_cache is False
+    assert fact.payload["registered_address"] == "上海市示例路 1 号"
+    assert fact.payload["status"] == "active"
+
+    with session_scope(None) as session:
+        stored = RegistryFactRepo(session).list(RegistryFact.entity_id == entity_id)
+        assert len(stored) == 1
+        assert stored[0].valid_until > stored[0].queried_at
+
+
+def test_project_scope_allows_public_entity_and_project_owned_private_entity(
+    pg_urls: dict[str, str], org_id: uuid.UUID, api: TestClient
+) -> None:
+    public_entity = _public_entity(f"公开候选-{uuid.uuid4().hex[:8]}")
+    public_project = _project(org_id)
+
+    public_result = _post(api, public_entity, ["basic"], project_id=str(public_project))
+    assert public_result["entity_id"] == str(public_entity)
+
+    private_entity = _private_entity(org_id, f"项目内私有实体-{uuid.uuid4().hex[:8]}")
+    private_project = _project(org_id, member=private_entity, private_member=True)
+
+    private_result = _post(api, private_entity, ["basic"], project_id=str(private_project))
+    assert private_result["entity_id"] == str(private_entity)
+    assert _skips(private_result)["qcc_mcp"] == "private_entity"
+
+
+def test_project_scope_rejects_another_orgs_project(pg_urls: dict[str, str], org_id: uuid.UUID) -> None:
+    project_id = _project(org_id)
+    entity_id = _public_entity(f"跨机构-{uuid.uuid4().hex[:8]}")
+    other_org = _other_org(pg_urls)
+
+    with _api_as(other_org) as other_api:
+        response = _raw_post(other_api, entity_id, ["basic"], project_id=str(project_id))
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "PROJECT_NOT_FOUND"
+
+
+def test_project_scope_rejects_private_entity_outside_project(
+    pg_urls: dict[str, str], org_id: uuid.UUID
+) -> None:
+    project_id = _project(org_id)
+    entity_id = _private_entity(org_id, f"项目外私有实体-{uuid.uuid4().hex[:8]}")
+
+    with pytest.raises(NexusError) as excinfo:
+        lookup_service(
+            entity_id=entity_id,
+            fact_kinds=["basic"],
+            org_id=org_id,
+            actor="svc:test",
+            project_id=project_id,
+        )
+
+    assert excinfo.value.code == "ENTITY_NOT_FOUND"
+    assert excinfo.value.status == 404
