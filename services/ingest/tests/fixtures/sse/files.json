@@ -1,0 +1,59 @@
+{
+  "_note": "合成样本：上交所 GP_COMMON_FILE_SEARCH&auditId=SH-2024-0012 的文件列表。含 I0011 申报稿两个版本（同一 fileName、不同 publishDate，必须都保留）、I0012 上会稿、I0020 问询函、I0021 第一/二轮回复与审核中心意见落实函回复（无轮次）。",
+  "pageHelp": {
+    "pageNo": 1,
+    "pageSize": 100,
+    "total": 7,
+    "data": [
+      {
+        "fileId": "sse-f-001",
+        "fileType": "I0011",
+        "fileName": "上海高凯科技股份有限公司首次公开发行股票并在科创板上市招股说明书（申报稿）.pdf",
+        "publishDate": "2024-03-12",
+        "filePath": "/stockinfo/announcement/c/new/2024-03-12/9f0a1.pdf"
+      },
+      {
+        "fileId": "sse-f-002",
+        "fileType": "I0012",
+        "fileName": "上海高凯科技股份有限公司首次公开发行股票并在科创板上市招股说明书（上会稿）.pdf",
+        "publishDate": "2024-05-20",
+        "filePath": "/stockinfo/announcement/c/new/2024-05-20/9f0b2.pdf"
+      },
+      {
+        "fileId": "sse-f-003",
+        "fileType": "I0011",
+        "fileName": "上海高凯科技股份有限公司首次公开发行股票并在科创板上市招股说明书（申报稿）.pdf",
+        "publishDate": "2024-03-28",
+        "filePath": "/stockinfo/announcement/c/new/2024-03-28/9f0a1r.pdf"
+      },
+      {
+        "fileId": "sse-f-004",
+        "fileType": "I0020",
+        "fileName": "关于上海高凯科技股份有限公司首次公开发行股票并在科创板上市申请文件的第一轮审核问询函.pdf",
+        "publishDate": "2024-04-08",
+        "filePath": "/stockinfo/announcement/c/new/2024-04-08/9f0c3.pdf"
+      },
+      {
+        "fileId": "sse-f-005",
+        "fileType": "I0021",
+        "fileName": "关于上海高凯科技股份有限公司首次公开发行股票并在科创板上市申请文件审核问询函的回复（第一轮）.pdf",
+        "publishDate": "2024-06-14",
+        "filePath": "/stockinfo/announcement/c/new/2024-06-14/9f0d4.pdf"
+      },
+      {
+        "fileId": "sse-f-006",
+        "fileType": "I0021",
+        "fileName": "关于上海高凯科技股份有限公司首次公开发行股票并在科创板上市申请文件第二轮审核问询函的回复.pdf",
+        "publishDate": "2024-08-02",
+        "filePath": "/stockinfo/announcement/c/new/2024-08-02/9f0e5.pdf"
+      },
+      {
+        "fileId": "sse-f-007",
+        "fileType": "I0021",
+        "fileName": "关于上海高凯科技股份有限公司首次公开发行股票并在科创板上市审核中心意见落实函的回复.pdf",
+        "publishDate": "2024-09-20",
+        "filePath": "/stockinfo/announcement/c/new/2024-09-20/9f0f6.pdf"
+      }
+    ]
+  }
+}

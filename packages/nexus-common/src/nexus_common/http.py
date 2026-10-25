@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, FastAPI, Request
@@ -10,12 +13,43 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from nexus_common.auth import PRINCIPAL_HEADER, SERVICE_TOKEN_HEADER
+from nexus_common.config import get_settings
 from nexus_common.context import new_trace_id, trace_id_var
-from nexus_common.errors import NexusError
+from nexus_common.errors import NexusError, TransientError
 from nexus_common.observability.logging import setup_logging
 
 ReadinessCheck = Callable[[], bool]
 PROBLEM = "application/problem+json"
+
+#: Services addressed with the shared service token (architecture.md 4.2).
+INTERNAL_SERVICE_NAMES: tuple[str, ...] = (
+    "gateway",
+    "ingest",
+    "registry",
+    "graph",
+    "rules",
+    "agent",
+    "vault",
+)
+#: Exchange downloads get a longer read timeout (architecture.md 4.6).
+EXCHANGE_NAMES: tuple[str, ...] = ("sse", "szse", "bse", "hkex")
+EXCHANGE_READ_TIMEOUT_S = 120.0
+REQUEST_ID_HEADER = "X-Request-ID"
+
+#: Encoded X-Nexus-Principal for outbound internal calls, bound per request by the gateway
+#: (`encode_principal_header` from nexus_common.auth); never sent to third-party providers.
+principal_header_var: ContextVar[str] = ContextVar("principal_header", default="")
+
+
+@contextmanager
+def outbound_principal(encoded_header: str) -> Iterator[None]:
+    """Bind the encoded X-Nexus-Principal for outbound internal-service calls made in this context."""
+    token = principal_header_var.set(encoded_header)
+    try:
+        yield
+    finally:
+        principal_header_var.reset(token)
 
 
 def _problem(status: int, code: str, title: str, detail: str = "", **extra: object) -> JSONResponse:
@@ -102,8 +136,92 @@ def create_service_app(
     return app
 
 
+def _service_base_url(name: str) -> str:
+    """Configured base URL for a dependency name ("" when the caller must pass absolute URLs)."""
+    s = get_settings()
+    return {
+        "gateway": s.gateway_url,
+        "ingest": s.ingest_url,
+        "registry": s.registry_url,
+        "graph": s.graph_url,
+        "rules": s.rules_url,
+        "agent": s.agent_url,
+        "vault": s.vault_url,
+        "model_server": s.model_server_url,
+        "vllm": s.vllm_url,
+        "mineru": s.mineru_url,
+        "deepseek": s.deepseek_base_url,
+    }.get(name, "")
+
+
+def _raise_on_transient_status(response: httpx.Response) -> None:
+    """Response event hook: 5xx and 429 are retryable, everything else is the caller's business."""
+    if response.status_code == 429 or response.status_code >= 500:
+        raise TransientError(
+            f"{response.request.method} {response.request.url} returned {response.status_code}"
+        )
+
+
+def _make_request_hook(internal: bool) -> Callable[[httpx.Request], None]:
+    """Build the request event hook: propagate the trace id, and the principal on internal hops."""
+
+    def hook(request: httpx.Request) -> None:
+        tid = trace_id_var.get()
+        if tid and REQUEST_ID_HEADER not in request.headers:
+            request.headers[REQUEST_ID_HEADER] = tid
+        principal = principal_header_var.get()
+        if internal and principal and PRINCIPAL_HEADER not in request.headers:
+            request.headers[PRINCIPAL_HEADER] = principal
+
+    return hook
+
+
+class _DependencyClient(httpx.Client):
+    """httpx.Client that turns transport failures into `TransientError`."""
+
+    dependency: str = ""
+
+    def send(
+        self,
+        request: httpx.Request,
+        *,
+        stream: bool = False,
+        auth: Any = httpx.USE_CLIENT_DEFAULT,
+        follow_redirects: Any = httpx.USE_CLIENT_DEFAULT,
+    ) -> httpx.Response:
+        try:
+            return super().send(request, stream=stream, auth=auth, follow_redirects=follow_redirects)
+        except httpx.TransportError as exc:
+            raise TransientError(f"{self.dependency or 'dependency'}: {type(exc).__name__} {exc}") from exc
+
+
 def client(name: str, base_url: str = "", read_timeout_s: float | None = None) -> httpx.Client:
     """Outbound HTTP client for dependency `name` (a BREAKER_NAMES entry or internal service name):
     timeouts from settings, propagates X-Request-ID, for internal services adds service token + principal headers,
     maps connect errors / 5xx / 429 to TransientError. Worker-owned (task common-resilience)."""
-    raise NotImplementedError("task common-resilience")
+    settings = get_settings()
+    read_timeout = read_timeout_s
+    if read_timeout is None:
+        read_timeout = EXCHANGE_READ_TIMEOUT_S if name in EXCHANGE_NAMES else settings.http_read_timeout_s
+    headers: dict[str, str] = {}
+    if name in INTERNAL_SERVICE_NAMES:
+        token = settings.service_token.get_secret_value()
+        if token:
+            headers[SERVICE_TOKEN_HEADER] = token
+
+    http = _DependencyClient(
+        base_url=base_url or _service_base_url(name),
+        timeout=httpx.Timeout(
+            read_timeout,
+            connect=settings.http_connect_timeout_s,
+            write=read_timeout,
+            pool=settings.http_connect_timeout_s,
+        ),
+        headers=headers,
+        event_hooks={
+            "request": [_make_request_hook(name in INTERNAL_SERVICE_NAMES)],
+            "response": [_raise_on_transient_status],
+        },
+    )
+    http.dependency = name
+    return http
