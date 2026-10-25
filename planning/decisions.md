@@ -67,3 +67,8 @@
 - 推迟：公开文档的事实在不同机构间会重复抽取（extraction_runs 是机构表）；结果正确，只是多花 token → M2 改为平台级抽取记录
 - 接受现状：无编号公司按"全称"合并（中国公司全称在工商登记中基本唯一）；与 data-model 原写法不同，记录在此
 - 推迟：T15 印刷页码 offset=0 时为空、重解析不清理旧行；T13 clients 无单测（第 3 波路由测试覆盖）；T13 `_project_entity_ids` 一跳问题（第 3 波 graph 路由改为由 graph 服务校验归属）
+
+### X12 · 2026-10-25 · 成本与速度（用户要求）
+- 不再使用 DeepSeek V4 Pro（价格高）：worker 一律 DeepSeek Flash；PR 初审改用 Claude Haiku 子 agent；难任务第 3 次失败交给 Sonnet 子 agent；T20、T28 去掉 v4-pro
+- 并行拆成两个旋钮：`--parallel`（worker 数，3–20，worker 主要等 API）与 `--gate-parallel`（门禁 make ci 数，默认 3，受 CPU/Docker 限制）；worker 开发中只跑自己的测试
+- 第 3 波：parallel 4（只有 4 个任务）、gate-parallel 3
