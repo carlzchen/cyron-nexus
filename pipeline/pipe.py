@@ -591,6 +591,13 @@ def local_gate(ctx: Ctx, task: dict, wt: Path) -> Gate:
     if int(git(["rev-list", "--count", f"{ctx.base_ref}..HEAD"], wt) or 0) == 0:
         return Gate("fail", ["【没有提交】分支上没有任何新提交。请按任务实现并提交。"])
 
+    # 有提交但净改动为空（例如先提交实现、之后工作区文件被删、又被上面的自动提交带走）也不算完成
+    if not changed_files(wt, ctx.base_ref):
+        return Gate("fail", ["【没有改动】分支相对基准没有任何净改动（实现文件可能被删除）。请恢复实现并提交。"])
+    missing_tests = [t for t in task.get("tests") or [] if not (wt / t).exists()]
+    if missing_tests:
+        return Gate("fail", ["【缺少测试文件】tasks.yaml 要求的测试文件不存在：\n" + "\n".join(f"- {t}" for t in missing_tests)])
+
     problems = []
     violations = check_paths(changed_files(wt, ctx.base_ref), task)
     if violations:
