@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -134,7 +134,6 @@ describe("FlagsPage", () => {
   });
 
   test("AC3: dismissing requires a dismiss_category before the review is submitted", async () => {
-    const user = userEvent.setup();
     const flag = makeFlag({ id: "f5111111-1111-4111-8111-111111111111" });
     const detail = makeFlagDetail({ id: flag.id, rule_id: flag.rule_id, title: flag.title });
     let posted: Schemas["FlagReviewCreate"] | null = null;
@@ -148,16 +147,18 @@ describe("FlagsPage", () => {
     );
     renderFlagsPage();
 
-    await user.click(await screen.findByTestId(`flag-row-${flag.id}`));
-    await user.click(await screen.findByRole("radio", { name: "驳回" }));
-    await user.type(screen.getByTestId("review-reason"), "已在招股书中披露");
-    await user.click(screen.getByTestId("review-submit"));
+    fireEvent.click(await screen.findByTestId(`flag-row-${flag.id}`));
+    fireEvent.click(await screen.findByRole("radio", { name: "驳回" }));
+    fireEvent.change(screen.getByTestId("review-reason"), { target: { value: "已在招股书中披露" } });
+    fireEvent.click(screen.getByTestId("review-submit"));
 
     expect(await screen.findByTestId("review-validation")).toHaveTextContent("驳回必须选择驳回原因");
     expect(posted).toBeNull();
 
-    await user.selectOptions(screen.getByTestId("dismiss-category"), "already_disclosed");
-    await user.click(screen.getByTestId("review-submit"));
+    fireEvent.change(screen.getByTestId("dismiss-category"), {
+      target: { value: "already_disclosed" },
+    });
+    fireEvent.click(screen.getByTestId("review-submit"));
 
     expect(await screen.findByTestId("review-success")).toBeInTheDocument();
     expect(posted).toEqual({

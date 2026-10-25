@@ -69,7 +69,6 @@ describe("CandidatesPage", () => {
   });
 
   test("dismiss requires a reason and submits the chosen decision", async () => {
-    const user = userEvent.setup();
     const candidate = makeCandidate();
     let posted: Schemas["CandidateReviewCreate"] | null = null;
 
@@ -81,17 +80,19 @@ describe("CandidatesPage", () => {
     );
     renderCandidatesPage();
 
-    await user.click(await screen.findByTestId(`candidate-row-${candidate.id}`));
-    await user.click(await screen.findByRole("radio", { name: "驳回" }));
-    await user.click(screen.getByTestId("candidate-review-submit"));
+    fireEvent.click(await screen.findByTestId(`candidate-row-${candidate.id}`));
+    fireEvent.click(await screen.findByRole("radio", { name: "驳回" }));
+    fireEvent.click(screen.getByTestId("candidate-review-submit"));
 
     expect(await screen.findByTestId("candidate-review-validation")).toHaveTextContent(
       "请填写复核意见",
     );
     expect(posted).toBeNull();
 
-    await user.type(screen.getByTestId("candidate-review-reason"), "非同一人，任职单位不同");
-    await user.click(screen.getByTestId("candidate-review-submit"));
+    fireEvent.change(screen.getByTestId("candidate-review-reason"), {
+      target: { value: "非同一人，任职单位不同" },
+    });
+    fireEvent.click(screen.getByTestId("candidate-review-submit"));
 
     expect(await screen.findByTestId("candidate-review-result")).toBeInTheDocument();
     expect(posted).toEqual({ decision: "dismiss", reason: "非同一人，任职单位不同" });
