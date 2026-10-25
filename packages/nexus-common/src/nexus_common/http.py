@@ -32,6 +32,9 @@ INTERNAL_SERVICE_NAMES: tuple[str, ...] = (
     "agent",
     "vault",
 )
+#: Native services that require the service token but never receive the caller's principal (contracts/internal.yaml:
+#: model_server only listens on 127.0.0.1 and checks X-Nexus-Service-Token).
+TOKEN_ONLY_SERVICE_NAMES: tuple[str, ...] = ("model_server",)
 #: Exchange downloads get a longer read timeout (architecture.md 4.6).
 EXCHANGE_NAMES: tuple[str, ...] = ("sse", "szse", "bse", "hkex")
 EXCHANGE_READ_TIMEOUT_S = 120.0
@@ -204,7 +207,7 @@ def client(name: str, base_url: str = "", read_timeout_s: float | None = None) -
     if read_timeout is None:
         read_timeout = EXCHANGE_READ_TIMEOUT_S if name in EXCHANGE_NAMES else settings.http_read_timeout_s
     headers: dict[str, str] = {}
-    if name in INTERNAL_SERVICE_NAMES:
+    if name in INTERNAL_SERVICE_NAMES or name in TOKEN_ONLY_SERVICE_NAMES:
         token = settings.service_token.get_secret_value()
         if token:
             headers[SERVICE_TOKEN_HEADER] = token
