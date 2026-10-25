@@ -2,11 +2,65 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import uuid
 from datetime import timedelta
 
+from loguru import logger
+from minio import Minio
+from minio.error import S3Error
+from minio.sse import SseS3
+
+from nexus_common.config import get_settings
+
 DOCS_PUBLIC = "docs-public"
 PAGE_IMAGES = "page-images"
+
+PRIVATE_PREFIX = "private-"
+PRIVATE_PRESIGN_TTL_CAP = timedelta(seconds=60)
+
+_BUCKET_ALREADY_EXISTS = frozenset({"BucketAlreadyOwnedByYou", "BucketAlreadyExists"})
+_MISSING_OBJECT = frozenset({"NoSuchKey", "NoSuchObject", "NoSuchBucket"})
+
+_client_cache: tuple[tuple[str, str, bool], Minio] | None = None
+
+
+class StorageEncryptionError(RuntimeError):
+    """SSE-S3 was refused by the object store (usually: no KMS configured). Fail closed, never store plaintext."""
+
+
+def _is_private(bucket: str) -> bool:
+    return bucket.startswith(PRIVATE_PREFIX)
+
+
+def _client() -> Minio:
+    """Process-level client, rebuilt when the MinIO settings change (tests point them at containers)."""
+    global _client_cache
+    settings = get_settings()
+    cache_key = (settings.minio_endpoint, settings.minio_access_key, settings.minio_secure)
+    if _client_cache is None or _client_cache[0] != cache_key:
+        _client_cache = (
+            cache_key,
+            Minio(
+                settings.minio_endpoint,
+                access_key=settings.minio_access_key,
+                secret_key=settings.minio_secret_key.get_secret_value(),
+                secure=settings.minio_secure,
+            ),
+        )
+    return _client_cache[1]
+
+
+def _ensure_bucket(client: Minio, bucket: str) -> None:
+    """Create the bucket; a concurrent creator winning the race is success, not an error."""
+    try:
+        client.make_bucket(bucket)
+        logger.debug("created bucket {}", bucket)
+    except S3Error as exc:
+        if exc.code not in _BUCKET_ALREADY_EXISTS:
+            raise
+        logger.debug("bucket {} already exists", bucket)
 
 
 def private_bucket(org_id: uuid.UUID) -> str:
@@ -33,17 +87,65 @@ def page_image_location(
 
 def put_object(bucket: str, key: str, data: bytes, content_type: str, sha256: str | None = None) -> None:
     """Create bucket if missing (private-* with SSE), upload, verify sha256 when given (mismatch -> ValueError)."""
-    raise NotImplementedError("task common-storage")
+    if sha256 is not None:
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != sha256.lower():
+            raise ValueError(
+                f"sha256 mismatch for {bucket}/{key}: expected {sha256.lower()}, computed {actual}"
+            )
+    client = _client()
+    _ensure_bucket(client, bucket)
+    sse = SseS3() if _is_private(bucket) else None
+    try:
+        client.put_object(
+            bucket,
+            key,
+            io.BytesIO(data),
+            length=len(data),
+            content_type=content_type,
+            sse=sse,
+        )
+    except S3Error as exc:
+        if sse is not None and _is_encryption_failure(exc):
+            raise StorageEncryptionError(
+                f"object store refused SSE-S3 for private bucket {bucket!r} ({exc.code}: {exc.message}); "
+                "configure KMS on MinIO — private data is never stored unencrypted"
+            ) from exc
+        raise
+
+
+def _is_encryption_failure(exc: S3Error) -> bool:
+    code = exc.code or ""
+    message = exc.message or ""
+    if "ServerSideEncryption" in code or "KMS" in code.upper():
+        return True
+    text = f"{code} {message}".lower()
+    return "kms" in text or "server side encryption" in text or "encryption" in text
 
 
 def get_object(bucket: str, key: str) -> bytes:
-    raise NotImplementedError("task common-storage")
+    response = _client().get_object(bucket, key)
+    try:
+        return response.read()
+    finally:
+        response.close()
+        response.release_conn()
 
 
 def exists(bucket: str, key: str) -> bool:
-    raise NotImplementedError("task common-storage")
+    try:
+        _client().stat_object(bucket, key)
+    except S3Error as exc:
+        if exc.code in _MISSING_OBJECT:
+            return False
+        raise
+    return True
 
 
 def presigned_get(bucket: str, key: str, ttl: timedelta = timedelta(minutes=10)) -> str:
     """Private buckets: ttl is capped at 60 s regardless of the argument (review S10). Callers write audit_logs."""
-    raise NotImplementedError("task common-storage")
+    if ttl <= timedelta(0):
+        raise ValueError("ttl must be positive")
+    if _is_private(bucket):
+        ttl = min(ttl, PRIVATE_PRESIGN_TTL_CAP)
+    return _client().presigned_get_object(bucket, key, expires=ttl)
