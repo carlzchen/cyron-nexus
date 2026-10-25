@@ -111,6 +111,46 @@ def test_review_complete_rejects_open_hit_flags(
     assert seed.reviews(org_id, project_id) == []
 
 
+def test_review_complete_rejects_open_data_insufficient_flags(
+    seed: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unacknowledged data_insufficient flag also blocks review completion."""
+    org_id = seed.org()
+    user_id = seed.user(org_id)
+    project_id = seed.project(org_id, status="reviewing", current_run_no=1)
+    seed.run(org_id, project_id, status="interrupted")
+    seed.flag(org_id, project_id, review_status="open", outcome="data_insufficient", rule_id="CN-02")
+    resumed: list[dict[str, Any]] = []
+    monkeypatch.setattr(runs_service, "dispatch_resume", lambda **kwargs: resumed.append(kwargs) or "x")
+
+    response = client.post(_url(project_id, "review:complete"), headers=_headers(org_id, user_id=user_id))
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "OPEN_FLAGS_REMAIN"
+    assert resumed == []
+
+
+def test_review_complete_twice_dispatches_resume_once(
+    seed: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A double-click must not resume the graph twice: second call is 409 INVALID_PROJECT_STATE."""
+    org_id = seed.org()
+    user_id = seed.user(org_id)
+    project_id = seed.project(org_id, status="reviewing", current_run_no=1)
+    seed.run(org_id, project_id, status="interrupted")
+    resumed: list[dict[str, Any]] = []
+    monkeypatch.setattr(runs_service, "dispatch_resume", lambda **kwargs: resumed.append(kwargs) or "x")
+
+    first = client.post(_url(project_id, "review:complete"), headers=_headers(org_id, user_id=user_id))
+    second = client.post(_url(project_id, "review:complete"), headers=_headers(org_id, user_id=user_id))
+
+    assert first.status_code == 202
+    assert second.status_code == 409
+    assert second.json()["code"] == "INVALID_PROJECT_STATE"
+    assert len(resumed) == 1
+    assert len(seed.reviews(org_id, project_id)) == 1
+
+
 def test_review_complete_rejects_pending_candidates(
     seed: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -186,3 +226,22 @@ def test_rerun_rules_is_synchronous_and_restores_reviewing(
     assert response.json()["status"] == "succeeded"
     assert seen == [(project_id, "cn_ipo")]
     assert seed.project_row(org_id, project_id).status == "reviewing"
+
+
+def test_rerun_rules_rejects_when_already_running(
+    seed: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project already in ruling -> 409 RULES_RERUNNING, without calling rules again."""
+    org_id = seed.org()
+    user_id = seed.user(org_id)
+    project_id = seed.project(org_id, status="ruling", current_run_no=1)
+    seed.run(org_id, project_id, status="interrupted")
+    called: list[Any] = []
+    monkeypatch.setattr(runs_service, "_call_rules", lambda *args: called.append(args))
+
+    response = client.post(_url(project_id, "rerun-rules"), headers=_headers(org_id, user_id=user_id))
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "RULES_RERUNNING"
+    assert called == []
+    assert seed.project_row(org_id, project_id).status == "ruling"

@@ -249,27 +249,40 @@ def _run_status(state: AgentState) -> str | None:
 
 
 def _transition_to(state: AgentState, target: str) -> bool:
-    """Conditional project transition to ``target`` via common.projects (from status re-read)."""
+    """Conditional project transition to ``target`` via common.projects (from status re-read).
+
+    A concurrent actor may have moved the project to a status without a legal edge to ``target``;
+    that is not a worker crash.  Re-read and report whether ``target`` is already the current status.
+    """
     current = _project_status(state)
     if current == target:
         return True
-    if projects.transition(_project(state), current, target):
-        return True
+    try:
+        if projects.transition(_project(state), current, target):
+            return True
+    except ValueError as exc:
+        logger.warning(
+            "agent run {}: transition {} -> {} rejected: {}", _project(state), current, target, exc
+        )
     # Somebody else may have advanced it; only a status that already matches is acceptable.
     return _project_status(state) == target
 
 
 def _transition_to_partial(state: AgentState) -> None:
+    """Leave the project partial without letting an illegal edge crash the task."""
     current = _project_status(state)
     if current == "partial":
         return
-    if "partial" in projects.ALLOWED.get(current, set()):
-        projects.transition(_project(state), current, "partial")
-        return
-    if current == "created":
-        # A run cancelled before the first node still has to end with the project partial.
-        projects.transition(_project(state), current, "ingesting")
-        projects.transition(_project(state), "ingesting", "partial")
+    try:
+        if "partial" in projects.ALLOWED.get(current, set()):
+            projects.transition(_project(state), current, "partial")
+            return
+        if current == "created":
+            # A run cancelled before the first node still has to end with the project partial.
+            projects.transition(_project(state), current, "ingesting")
+            projects.transition(_project(state), "ingesting", "partial")
+    except ValueError as exc:
+        logger.warning("agent run {}: could not mark {} partial: {}", _project(state), current, exc)
 
 
 def _set_run_status(state: AgentState, status: str, *, finished: bool = False) -> None:
@@ -358,10 +371,10 @@ def _halt_failed(
 
 
 def _before_node(state: AgentState, target: str) -> bool:
-    """Advance the project to the node's status, then stop the run if it was cancelled."""
-    _transition_to(state, target)
+    """Stop a cancelled run before touching the project, otherwise advance to the node status."""
     if _run_status(state) == "cancelled":
         return False
+    _transition_to(state, target)
     return True
 
 
@@ -593,7 +606,15 @@ def review_node(state: AgentState) -> dict[str, Any]:
 
 
 def finalize_node(state: AgentState) -> dict[str, Any]:
-    _transition_to(state, "done")
+    """Finish a resumed run, unless it was cancelled while review completion was in flight."""
+    if _run_status(state) == "cancelled":
+        return _halt_cancelled(state)
+    if not _transition_to(state, "done"):
+        # The project moved to partial/another status under us; never pretend it is done.
+        logger.warning("agent run {} could not finalize to done", _project(state))
+        if _run_status(state) != "cancelled":
+            _set_run_status(state, "failed", finished=True)
+        return {"halted": True, "final_status": _project_status(state)}
     _set_run_status(state, "succeeded", finished=True)
     return {"halted": False, "final_status": "done"}
 

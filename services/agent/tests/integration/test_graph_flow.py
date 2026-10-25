@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from langgraph.types import Command
 
 from nexus_agent import graph_flow
 from nexus_agent.graph_flow import build_graph, postgres_checkpointer
@@ -248,6 +249,66 @@ def test_cancel_is_noticed_at_the_next_node(seed: Any, monkeypatch: pytest.Monke
 
 
 # --------------------------------------------------------------------------- checkpoint restart
+
+
+def test_cancel_before_review_stops_and_keeps_project_partial(
+    seed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancellation while rules finish is seen at the review node, before any transition."""
+    org_id = seed.org()
+    project_id = seed.project(org_id, status="created")
+    seed.run(org_id, project_id)
+    document_ids = [str(uuid.uuid4())]
+    steps = FakeSteps(seed=seed, org_id=org_id, project_id=project_id, document_ids=document_ids)
+    monkeypatch.setattr(graph_flow, "run_step", steps)
+
+    def rules_then_cancel(state: Any) -> dict[str, Any]:
+        seed.set_run_status(org_id, project_id, "cancelled")
+        return {"status": "succeeded", "degraded_level": 0}
+
+    monkeypatch.setattr(graph_flow, "run_rules_step", rules_then_cancel)
+
+    result = _run(org_id, project_id)
+
+    assert result == {"final_status": "partial", "interrupted": False}
+    assert seed.project_row(org_id, project_id).status == "partial"
+    assert seed.run_row(org_id, project_id).status == "cancelled"
+
+
+def test_cancel_after_resume_before_finalize_keeps_project_partial(
+    seed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancellation after review resume is caught by finalize; no done transition, no exception."""
+    org_id = seed.org()
+    project_id = seed.project(org_id, status="created")
+    seed.run(org_id, project_id)
+    document_ids = [str(uuid.uuid4())]
+    steps = FakeSteps(seed=seed, org_id=org_id, project_id=project_id, document_ids=document_ids)
+    _install(monkeypatch, steps)
+    config = {"configurable": {"thread_id": graph_flow.thread_id(project_id, 1)}}
+    initial = {
+        "project_id": str(project_id),
+        "org_id": str(org_id),
+        "run_no": 1,
+        "actor": "svc:test",
+        "trace_id": uuid.uuid4().hex,
+        "document_ids": [],
+        "issues": [],
+        "degrade": [],
+        "completeness": "complete",
+        "halted": False,
+    }
+
+    with postgres_checkpointer() as checkpointer, task_context(org_id, "svc:test", project_id=project_id):
+        graph = build_graph(checkpointer, interrupt_before=("finalize",))
+        graph.invoke(initial, config)  # stops in review's interrupt()
+        graph.invoke(Command(resume={"action": "review_complete"}), config)  # stops before finalize
+        assert seed.project_row(org_id, project_id).status == "reviewing"
+        seed.set_run_status(org_id, project_id, "cancelled")
+        graph.invoke(None, config)
+
+    assert seed.project_row(org_id, project_id).status == "partial"
+    assert seed.run_row(org_id, project_id).status == "cancelled"
 
 
 def test_review_complete_resume_finalizes_the_run(seed: Any, monkeypatch: pytest.MonkeyPatch) -> None:

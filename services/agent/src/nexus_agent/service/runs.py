@@ -251,12 +251,28 @@ def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
                     ProjectRun.is_deleted == 0,
                 )
                 .order_by(ProjectRun.run_no.desc())
+                .with_for_update()
             )
             .scalars()
             .first()
         )
         if run is None:
             raise NexusError("INVALID_PROJECT_STATE", "no interrupted run to resume")
+
+        # The project row lock above serialises concurrent double-clicks; the review record makes
+        # the second call a conflict instead of dispatching resume twice.
+        already_completed = session.execute(
+            select(Review.id)
+            .where(
+                Review.project_id == project_id,
+                Review.target_type == "project",
+                Review.target_id == project_id,
+                Review.decision == "complete_review",
+            )
+            .limit(1)
+        ).first()
+        if already_completed is not None:
+            raise NexusError("INVALID_PROJECT_STATE", "review completion was already submitted")
 
         open_flags = int(
             session.execute(
@@ -274,13 +290,7 @@ def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
 
         pending = _pending_candidate_count(session, project_id)
         if pending:
-            # PENDING_CANDIDATES_REMAIN is in contracts/openapi.yaml but not yet in the
-            # nexus_common ErrorCode alias (M2 codes); status must still be 409.
-            raise NexusError(
-                "PENDING_CANDIDATES_REMAIN",  # type: ignore[arg-type]
-                f"{pending} pending candidates remain",
-                status=409,
-            )
+            raise NexusError("PENDING_CANDIDATES_REMAIN", f"{pending} pending candidates remain")
 
         session.add(
             Review(
@@ -354,22 +364,14 @@ def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:
         if project is None:
             raise NexusError("PROJECT_NOT_FOUND", f"project {project_id} not found")
         if project.status == "ruling":
-            raise NexusError(
-                "RULES_RERUNNING",  # type: ignore[arg-type]
-                "rules are already being re-run",
-                status=409,
-            )
+            raise NexusError("RULES_RERUNNING", "rules are already being re-run")
         if project.status != "reviewing":
             raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
         rule_set_code = RULE_SET_BY_SCENARIO.get(project.scenario, "cn_ipo")
 
     with task_context(org_id, principal.actor, trace_id=trace_id_var.get(), project_id=project_id):
         if not projects.transition(project_id, "reviewing", "ruling"):
-            raise NexusError(
-                "RULES_RERUNNING",  # type: ignore[arg-type]
-                "rules are already being re-run",
-                status=409,
-            )
+            raise NexusError("RULES_RERUNNING", "rules are already being re-run")
         try:
             return _call_rules(principal, project_id, rule_set_code)
         finally:

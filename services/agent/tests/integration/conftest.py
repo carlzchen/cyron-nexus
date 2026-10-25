@@ -257,7 +257,15 @@ class Seed:
             )
             return candidate.id
 
-    def flag(self, org_id: uuid.UUID, project_id: uuid.UUID, *, review_status: str = "open") -> uuid.UUID:
+    def flag(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        review_status: str = "open",
+        outcome: str = "hit",
+        rule_id: str = "CN-01",
+    ) -> uuid.UUID:
         with task_context(org_id, "svc:test"), session_scope(org_id) as session:
             rule_set = session.execute(
                 select(RuleSet).where(RuleSet.code == "cn_ipo", RuleSet.is_active.is_(True))
@@ -275,16 +283,16 @@ class Seed:
                 org_id=org_id,
                 project_id=project_id,
                 rule_run_id=rule_run.id,
-                rule_id="CN-01",
+                rule_id=rule_id,
                 rule_version="1.0.0",
                 severity="high",
-                outcome="hit",
+                outcome=outcome,
                 path=[],
                 evidence=[],
                 sac_refs=[],
                 missing_requirements=[],
                 review_status=review_status,
-                dedupe_key=f"CN-01:{uuid.uuid4().hex}",
+                dedupe_key=f"{rule_id}:{uuid.uuid4().hex}",
             )
             return flag.id
 
