@@ -9,13 +9,14 @@ from typing import Any, cast
 
 import jsonschema
 from loguru import logger
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from nexus_common import degrade
 from nexus_common.config import get_settings
-from nexus_common.db import session_scope
+from nexus_common.db import Repository, session_scope
 from nexus_common.errors import NexusError, TransientError
-from nexus_common.models import RegistryFact
+from nexus_common.models import Fact, Project, ProjectDocument, RegistryFact
 from nexus_contracts.generated.internal import (
     RegistryFactKind,
     RegistryFactOut,
@@ -34,6 +35,10 @@ from nexus_registry.service.types import (
 )
 
 
+class _ProjectRepository(Repository[Project]):
+    model = Project
+
+
 def lookup(
     *,
     entity_id: uuid.UUID,
@@ -49,7 +54,9 @@ def lookup(
     """Run the data chain for every requested fact kind, stopping at the first layer with data.
 
     A valid cache row (30 days) short-circuits the chain for that kind; a private entity skips the
-    external providers with reason `private_entity` (review S9). `project_id` is metering metadata.
+    external providers with reason `private_entity` (review S9). When `project_id` is supplied it
+    must belong to the caller's org (contracts/internal.yaml), and private entities must belong to
+    that project's subgraph; public entities are visible to every org.
     """
     kinds = _unique_kinds(fact_kinds)
     skip_set = frozenset(skip_providers)
@@ -57,9 +64,20 @@ def lookup(
     chain = list(providers) if providers is not None else build_providers(env=environment)
 
     with session_scope(org_id) as session:
+        project: Project | None = None
+        if project_id is not None:
+            project = _ProjectRepository(session).get(project_id)
+            if project is None:
+                raise NexusError("PROJECT_NOT_FOUND", "project is not visible to this organisation")
         entity = load_entity(session, entity_id)
-    if entity is None:
-        raise NexusError("ENTITY_NOT_FOUND", "entity is not visible to this organisation")
+        if entity is None:
+            raise NexusError("ENTITY_NOT_FOUND", "entity is not visible to this organisation")
+        if (
+            project is not None
+            and entity.org_id is not None
+            and not _in_project_subgraph(session, project, entity.id)
+        ):
+            raise NexusError("ENTITY_NOT_FOUND", "entity does not belong to this project")
 
     # Public entities must be written in a platform session (RLS: only org_id IS NULL is insertable);
     # private entities are read/written in their owning organisation's session.
@@ -113,6 +131,26 @@ def lookup(
         ],
         degraded_level=degrade.noted_level(),
     )
+
+
+def _in_project_subgraph(session: Session, project: Project, entity_id: uuid.UUID) -> bool:
+    """A private entity is in a project only if it is the issuer or linked by one of its facts."""
+    if project.issuer_entity_id == entity_id:
+        return True
+    document_ids = select(ProjectDocument.document_id).where(
+        ProjectDocument.project_id == project.id,
+        ProjectDocument.is_deleted == 0,
+    )
+    exists = (
+        select(Fact.id)
+        .where(
+            Fact.document_id.in_(document_ids),
+            Fact.is_deleted == 0,
+            or_(Fact.subject_entity_id == entity_id, Fact.object_entity_id == entity_id),
+        )
+        .limit(1)
+    )
+    return session.scalar(exists) is not None
 
 
 def _fetch(
