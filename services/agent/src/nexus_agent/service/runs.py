@@ -1,0 +1,385 @@
+"""Agent service: startRun, review:complete and rerun-rules (contracts/internal.yaml).
+
+The router layer only parses/validates HTTP; all state changes live here:
+
+* ``start_run`` locks the project row, inserts exactly one active ``project_runs`` row (the partial
+  unique index is the final backstop) and only then dispatches ``agent.run_project``;
+* ``complete_review`` enforces the review prerequisites before writing the ``complete_review``
+  review record and dispatching ``agent.resume_project``;
+* ``rerun_rules`` moves ``reviewing -> ruling -> reviewing`` around the synchronous rules call.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from loguru import logger
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+
+from nexus_common import projects
+from nexus_common.auth import Principal, encode_principal_header
+from nexus_common.context import task_context, trace_id_var
+from nexus_common.db import session_scope
+from nexus_common.errors import NexusError
+from nexus_common.http import client, outbound_principal
+from nexus_common.models import (
+    EntityCandidate,
+    EntityLink,
+    Fact,
+    Flag,
+    Project,
+    ProjectDocument,
+    ProjectRun,
+    Review,
+)
+from nexus_contracts.generated.internal import ProjectStatus, RuleRunRequest, RuleRunResult, RunAccepted
+
+#: Statuses from which a new run may be started (openapi.yaml#/projects/{project_id}/runs).
+STARTABLE_STATUSES = frozenset({"created", "partial", "done", "failed"})
+ACTIVE_RUN_STATUSES = ("running", "interrupted")
+RULE_SET_BY_SCENARIO: dict[str, str] = {
+    "cn_ipo": "cn_ipo",
+    "hk_ipo": "hk_14a",
+    "kyb": "kyb_ubo",
+}
+
+
+# --------------------------------------------------------------------------- dispatch (patchable)
+
+
+def dispatch_run(
+    *,
+    org_id: uuid.UUID,
+    actor: str,
+    project_id: uuid.UUID,
+    run_no: int,
+    trace_id: str,
+) -> str:
+    """Send ``agent.run_project`` to the agent_run queue. Tests replace this function."""
+    from nexus_agent.tasks import run_project
+
+    async_result = run_project.apply_async(
+        kwargs={
+            "org_id": str(org_id),
+            "actor": actor,
+            "project_id": str(project_id),
+            "run_no": run_no,
+            "trace_id": trace_id,
+        },
+        queue="agent_run",
+    )
+    return str(async_result.id or "")
+
+
+def dispatch_resume(
+    *,
+    org_id: uuid.UUID,
+    actor: str,
+    project_id: uuid.UUID,
+    run_no: int,
+    resume_seq: int,
+    resume: dict[str, Any],
+    trace_id: str,
+) -> str:
+    """Send ``agent.resume_project`` to the agent_control queue. Tests replace this function."""
+    from nexus_agent.tasks import resume_project
+
+    async_result = resume_project.apply_async(
+        kwargs={
+            "org_id": str(org_id),
+            "actor": actor,
+            "project_id": str(project_id),
+            "run_no": run_no,
+            "resume_seq": resume_seq,
+            "resume": resume,
+            "trace_id": trace_id,
+        },
+        queue="agent_control",
+    )
+    return str(async_result.id or "")
+
+
+# --------------------------------------------------------------------------- startRun
+
+
+def start_run(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
+    """Create the next project run and dispatch the graph.
+
+    The ``SELECT ... FOR UPDATE`` on the project serialises concurrent calls; the partial unique
+    index ``project_runs_active_uq`` (data-model.md#project_runs) is the final backstop.
+    """
+    org_id = principal.org_id
+    try:
+        with session_scope(org_id) as session:
+            project = session.execute(
+                select(Project).where(Project.id == project_id, Project.is_deleted == 0).with_for_update()
+            ).scalar_one_or_none()
+            if project is None:
+                raise NexusError("PROJECT_NOT_FOUND", f"project {project_id} not found")
+            if project.status not in STARTABLE_STATUSES:
+                raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
+
+            active = session.execute(
+                select(ProjectRun.id).where(
+                    ProjectRun.project_id == project_id,
+                    ProjectRun.status.in_(ACTIVE_RUN_STATUSES),
+                    ProjectRun.is_deleted == 0,
+                )
+            ).scalar_one_or_none()
+            if active is not None:
+                raise NexusError("PIPELINE_RUNNING", "a run is already active for this project")
+
+            run_no = int(project.current_run_no) + 1
+            project.current_run_no = run_no
+            project.updated_by = principal.actor
+            run = ProjectRun(
+                org_id=org_id,
+                project_id=project_id,
+                run_no=run_no,
+                status="running",
+                created_by=principal.actor,
+                updated_by=principal.actor,
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+            project_status = project.status
+    except IntegrityError as exc:  # concurrent insert that got past the row lock
+        raise NexusError("PIPELINE_RUNNING", "a run is already active for this project") from exc
+
+    trace_id = trace_id_var.get()
+    try:
+        celery_id = dispatch_run(
+            org_id=org_id,
+            actor=principal.actor,
+            project_id=project_id,
+            run_no=run_no,
+            trace_id=trace_id,
+        )
+    except Exception:
+        logger.exception("could not dispatch agent.run_project for {}", project_id)
+        with session_scope(org_id) as session:
+            session.execute(
+                update(ProjectRun)
+                .where(ProjectRun.id == run_id)
+                .values(status="failed", updated_by=principal.actor)
+            )
+        raise
+
+    with session_scope(org_id) as session:
+        session.execute(
+            update(ProjectRun)
+            .where(ProjectRun.id == run_id)
+            .values(celery_id=celery_id, updated_by=principal.actor)
+        )
+    return RunAccepted(
+        project_id=project_id,
+        run_no=run_no,
+        status=ProjectStatus.model_validate(project_status),
+    )
+
+
+# --------------------------------------------------------------------------- review:complete
+
+
+def _pending_candidate_count(session: Any, project_id: uuid.UUID) -> int:
+    """Candidates touching one of the project's fact entities that have no conclusion yet."""
+    subject_ids = (
+        select(Fact.subject_entity_id.label("entity_id"))
+        .join(ProjectDocument, ProjectDocument.document_id == Fact.document_id)
+        .where(
+            ProjectDocument.project_id == project_id,
+            ProjectDocument.is_deleted == 0,
+            Fact.is_deleted == 0,
+            Fact.subject_entity_id.is_not(None),
+        )
+        .union(
+            select(Fact.object_entity_id.label("entity_id"))
+            .join(ProjectDocument, ProjectDocument.document_id == Fact.document_id)
+            .where(
+                ProjectDocument.project_id == project_id,
+                ProjectDocument.is_deleted == 0,
+                Fact.is_deleted == 0,
+                Fact.object_entity_id.is_not(None),
+            )
+        )
+    )
+    confirmed = select(EntityLink.candidate_id).where(EntityLink.is_deleted == 0)
+    dismissed = select(Review.target_id).where(
+        Review.target_type == "entity_candidate",
+        Review.decision == "dismiss",
+    )
+    statement = (
+        select(func.count())
+        .select_from(EntityCandidate)
+        .where(
+            EntityCandidate.is_deleted == 0,
+            or_(
+                EntityCandidate.entity_a_id.in_(subject_ids),
+                EntityCandidate.entity_b_id.in_(subject_ids),
+            ),
+            EntityCandidate.id.not_in(confirmed),
+            EntityCandidate.id.not_in(dismissed),
+        )
+    )
+    return int(session.execute(statement).scalar_one())
+
+
+def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
+    """Validate the review prerequisites, record the completion, then resume the graph."""
+    if principal.user_id is None:
+        raise NexusError("FORBIDDEN", "review completion needs a reviewer identity")
+
+    org_id = principal.org_id
+    with session_scope(org_id) as session:
+        project = session.execute(
+            select(Project).where(Project.id == project_id, Project.is_deleted == 0).with_for_update()
+        ).scalar_one_or_none()
+        if project is None:
+            raise NexusError("PROJECT_NOT_FOUND", f"project {project_id} not found")
+        if project.status != "reviewing":
+            raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
+
+        run = (
+            session.execute(
+                select(ProjectRun)
+                .where(
+                    ProjectRun.project_id == project_id,
+                    ProjectRun.status == "interrupted",
+                    ProjectRun.is_deleted == 0,
+                )
+                .order_by(ProjectRun.run_no.desc())
+            )
+            .scalars()
+            .first()
+        )
+        if run is None:
+            raise NexusError("INVALID_PROJECT_STATE", "no interrupted run to resume")
+
+        open_flags = int(
+            session.execute(
+                select(func.count())
+                .select_from(Flag)
+                .where(
+                    Flag.project_id == project_id,
+                    Flag.is_deleted == 0,
+                    Flag.review_status == "open",
+                )
+            ).scalar_one()
+        )
+        if open_flags:
+            raise NexusError("OPEN_FLAGS_REMAIN", f"{open_flags} open flags remain")
+
+        pending = _pending_candidate_count(session, project_id)
+        if pending:
+            # PENDING_CANDIDATES_REMAIN is in contracts/openapi.yaml but not yet in the
+            # nexus_common ErrorCode alias (M2 codes); status must still be 409.
+            raise NexusError(
+                "PENDING_CANDIDATES_REMAIN",  # type: ignore[arg-type]
+                f"{pending} pending candidates remain",
+                status=409,
+            )
+
+        session.add(
+            Review(
+                org_id=org_id,
+                project_id=project_id,
+                target_type="project",
+                target_id=project_id,
+                decision="complete_review",
+                reason="review completed",
+                reviewer_id=principal.user_id,
+                created_by=principal.actor,
+            )
+        )
+        session.flush()
+        resume_seq = int(
+            session.execute(
+                select(func.count())
+                .select_from(Review)
+                .where(
+                    Review.project_id == project_id,
+                    Review.target_type == "project",
+                    Review.decision == "complete_review",
+                )
+            ).scalar_one()
+        )
+        run_no = int(run.run_no)
+        project_status = project.status
+
+    dispatch_resume(
+        org_id=org_id,
+        actor=principal.actor,
+        project_id=project_id,
+        run_no=run_no,
+        resume_seq=max(resume_seq, 1),
+        resume={"action": "review_complete"},
+        trace_id=trace_id_var.get(),
+    )
+    return RunAccepted(
+        project_id=project_id,
+        run_no=run_no,
+        status=ProjectStatus.model_validate(project_status),
+    )
+
+
+# --------------------------------------------------------------------------- rerun-rules
+
+
+def _call_rules(principal: Principal, project_id: uuid.UUID, rule_set_code: str) -> RuleRunResult:
+    """Synchronous rules POST; tests replace this function with a fake."""
+    body = RuleRunRequest(project_id=project_id, rule_set_code=rule_set_code, rule_ids=None)  # type: ignore[arg-type]
+    with client("rules") as http:
+        with outbound_principal(encode_principal_header(principal)):
+            response = http.post(
+                "/internal/rules/runs",
+                json=body.model_dump(mode="json"),
+            )
+    if response.status_code == 404:
+        raise NexusError("PROJECT_NOT_FOUND", f"project {project_id} not found")
+    if response.status_code >= 400:
+        raise NexusError("INTERNAL_ERROR", f"rules service returned {response.status_code}")
+    return RuleRunResult.model_validate(response.json())
+
+
+def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:
+    """Run rules synchronously while the project is reviewing (reviewing -> ruling -> reviewing)."""
+    org_id = principal.org_id
+    with session_scope(org_id) as session:
+        project = session.execute(
+            select(Project).where(Project.id == project_id, Project.is_deleted == 0)
+        ).scalar_one_or_none()
+        if project is None:
+            raise NexusError("PROJECT_NOT_FOUND", f"project {project_id} not found")
+        if project.status == "ruling":
+            raise NexusError(
+                "RULES_RERUNNING",  # type: ignore[arg-type]
+                "rules are already being re-run",
+                status=409,
+            )
+        if project.status != "reviewing":
+            raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
+        rule_set_code = RULE_SET_BY_SCENARIO.get(project.scenario, "cn_ipo")
+
+    with task_context(org_id, principal.actor, trace_id=trace_id_var.get(), project_id=project_id):
+        if not projects.transition(project_id, "reviewing", "ruling"):
+            raise NexusError(
+                "RULES_RERUNNING",  # type: ignore[arg-type]
+                "rules are already being re-run",
+                status=409,
+            )
+        try:
+            return _call_rules(principal, project_id, rule_set_code)
+        finally:
+            projects.transition(project_id, "ruling", "reviewing")
+
+
+__all__ = [
+    "complete_review",
+    "dispatch_resume",
+    "dispatch_run",
+    "rerun_rules",
+    "start_run",
+]
