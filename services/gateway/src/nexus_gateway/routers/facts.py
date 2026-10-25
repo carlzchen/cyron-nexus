@@ -26,7 +26,6 @@ from nexus_gateway.deps import (
     RateLimitState,
     RequestIdJSONResponse,
     gateway_principal,
-    load_in_project,
     load_project,
     rate_limited,
     rate_limited_response,
@@ -118,11 +117,8 @@ def list_facts(
     if limit.retry_after is not None:
         return rate_limited_response(limit.retry_after)
     project = load_project(project_id, current, "read")
-    if document_id is not None:
-        load_in_project(project, "document", document_id)
-    if entity_id is not None:
-        load_in_project(project, "entity", entity_id)
-
+    # document_id / entity_id are filters, not sub-resources: the query below is already limited to the
+    # project's documents, so an id from another project simply matches nothing (tasks.yaml T22 AC2).
     with session_scope(project.org_id) as session:
         project_documents = select(ProjectDocument.document_id).where(
             ProjectDocument.project_id == project.id,

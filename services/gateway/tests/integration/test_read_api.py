@@ -484,7 +484,7 @@ def test_edge_outside_project_subgraph_is_not_found(owner_engine: Engine) -> Non
     assert response.json()["code"] == "EDGE_NOT_FOUND"
 
 
-def test_list_facts_entity_from_another_project_is_not_found(owner_engine: Engine) -> None:
+def test_ac2_list_facts_entity_from_another_project_is_empty(owner_engine: Engine) -> None:
     seed = _seed(owner_engine)
 
     other_only = _get(
@@ -498,8 +498,9 @@ def test_list_facts_entity_from_another_project_is_not_found(owner_engine: Engin
         params={"entity_id": str(seed.issuer.id)},
     )
 
-    assert other_only.status_code == 404
-    assert other_only.json()["code"] == "ENTITY_NOT_FOUND"
+    assert other_only.status_code == 200
+    assert other_only.json()["total"] == 0
+    assert other_only.json()["items"] == []
     assert own_entity.status_code == 200
     assert own_entity.json()["total"] == 1
     item = own_entity.json()["items"][0]
@@ -508,7 +509,7 @@ def test_list_facts_entity_from_another_project_is_not_found(owner_engine: Engin
     assert item["prompt_version"] == "v1"
 
 
-def test_list_facts_document_from_another_project_is_not_found(owner_engine: Engine) -> None:
+def test_list_facts_document_from_another_project_is_empty(owner_engine: Engine) -> None:
     seed = _seed(owner_engine)
 
     response = _get(
@@ -517,8 +518,8 @@ def test_list_facts_document_from_another_project_is_not_found(owner_engine: Eng
         params={"document_id": str(seed.other_doc.id)},
     )
 
-    assert response.status_code == 404
-    assert response.json()["code"] == "DOCUMENT_NOT_FOUND"
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
 
 
 def test_ac3_file_page_parameter_appends_fragment(owner_engine: Engine, presign_spy: dict[str, Any]) -> None:
