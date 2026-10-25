@@ -774,7 +774,6 @@ tasks:
     wave: 3
     complexity: 8
     risk: high
-    model: deepseek/deepseek-v4-pro
     depends_on: [T06]
     owned_paths: [services/agent/src/nexus_agent/, services/agent/tests/]
     refs: [planning/plan.md, planning/architecture.md, contracts/internal.yaml, contracts/tasks.yaml]
@@ -914,7 +913,6 @@ tasks:
     wave: 4
     complexity: 7
     risk: medium
-    model: deepseek/deepseek-v4-pro
     depends_on: [T14, T15, T16, T17, T18, T19, T20, T21, T22, T23]
     owned_paths: [scripts/demo/, tests/e2e/]
     refs: [planning/plan.md, docs/dev-setup.md]

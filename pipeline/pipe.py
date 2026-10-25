@@ -385,7 +385,7 @@ def build_prompt(task: dict, issue: int | None, base_ref: str) -> str:
 工作要求：
 1. 只新增或修改 owned_paths / allow_paths 里的文件。其他任何文件都不要动，包括格式化、重命名和删除。
 2. 每条验收标准至少对应一条单测；tests 里列出的测试必须存在并通过；edge_cases 里的每一项都要有测试。
-3. 在仓库根目录运行 `make ci`，直到全部通过。不准删除、跳过或放宽测试来让它通过。
+3. 开发中只跑你自己的测试和 lint（命令见 AGENTS.md 第 7 条）直到通过；完整 `make ci` 由调度器门禁统一运行。不准删除、跳过或放宽测试来让它通过。
 4. 用 git 提交你的改动，提交信息格式：`{tid}: <做了什么>`。
 5. 不要 git push，不要创建 PR，不要切换或新建分支——调度器会处理这些。
 6. 把 PR 描述按 .github/PULL_REQUEST_TEMPLATE.md 的格式写进 `.pipeline/pr-body.md`（这个目录不进 git，不用提交）。
@@ -403,7 +403,7 @@ def render_feedback(problems: list[str], base_ref: str) -> str:
 
 请修复以上问题：
 - 越界改动的文件要还原：已有文件用 `git checkout {base_ref} -- <文件>`，新增文件用 `git rm --cached <文件>` 并删除，然后提交。
-- 测试或 lint 失败：读完整报错，改实现（不是改测试的断言），再跑 `make ci` 直到通过。
+- 测试或 lint 失败：读完整报错，改实现（不是改测试的断言），再跑相关测试和 lint 直到通过（门禁会重新跑完整 `make ci`）。
 - 改完后提交（提交信息仍以任务 id 开头），并更新 `.pipeline/pr-body.md`。
 - 仍然不要 push、不要建 PR、不要切分支。如果问题根源在契约或数据模型，写 `.pipeline/blocked.md` 后停止。"""
 
@@ -425,6 +425,7 @@ class Ctx:
     model_forced: bool = False
     auto: bool = True
     parallel: int = 3
+    gate_parallel: int = 3
     max_rounds: int = 2
     ci_rounds: int = 2
     timeout_s: int = 45 * 60
@@ -436,6 +437,7 @@ class Ctx:
     restart: bool = False
     dry_run: bool = False
     git_lock: threading.Lock = field(default_factory=threading.Lock)
+    gate_sem: threading.Semaphore | None = None
 
 
 def read_model(root: Path) -> str:
@@ -469,7 +471,7 @@ def make_ctx(args, need_gh: bool = True) -> Ctx:
         use_gh=use_gh, push=use_gh,
         model_forced=bool(getattr(args, "model", None) or os.environ.get("PIPELINE_MODEL")),
     )
-    for k in ("parallel", "max_rounds", "ci_rounds", "wait_ci", "restart", "dry_run"):
+    for k in ("parallel", "gate_parallel", "max_rounds", "ci_rounds", "wait_ci", "restart", "dry_run"):
         if getattr(args, k, None) is not None:
             setattr(ctx, k, getattr(args, k))
     if getattr(args, "timeout", None):
@@ -616,8 +618,15 @@ def local_gate(ctx: Ctx, task: dict, wt: Path) -> Gate:
     if violations:
         problems.append("【越界改动】以下文件不允许本任务修改：\n" + "\n".join(f"- {v}" for v in violations))
 
+    # Workers mostly wait on the model API, so --parallel can be high (up to ~20); the CPU/Docker-heavy
+    # gate (make ci with testcontainers) is throttled separately by --gate-parallel.
+    if ctx.gate_sem is None:
+        with ctx.git_lock:
+            if ctx.gate_sem is None:
+                ctx.gate_sem = threading.Semaphore(max(1, ctx.gate_parallel))
     try:
-        res = run(ctx.gate_cmd, cwd=wt, check=False, timeout=ctx.timeout_s)
+        with ctx.gate_sem:
+            res = run(ctx.gate_cmd, cwd=wt, check=False, timeout=ctx.timeout_s)
         if res.returncode != 0:
             problems.append(f"【{' '.join(ctx.gate_cmd)} 失败，退出码 {res.returncode}】最后 150 行输出：\n```\n{tail(res.stdout, 150)}\n```")
     except subprocess.TimeoutExpired:
@@ -1146,7 +1155,8 @@ def main(argv=None) -> int:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--wave", type=int)
     g.add_argument("--only", help="只派这些任务，逗号分隔，例如 T03,T05")
-    p.add_argument("--parallel", type=int, help="同时运行的 worker 数（默认 3）")
+    p.add_argument("--parallel", type=int, help="同时运行的 worker 数（默认 3；worker 主要等模型 API，可开到 20）")
+    p.add_argument("--gate-parallel", type=int, help="同时跑门禁（make ci）的数量，默认 3；受 CPU/内存/Docker 限制")
     p.add_argument("--restart", action="store_true", help="丢弃已有 worktree 和会话，从头开始")
     p.add_argument("--ignore-deps", action="store_true", help="不检查依赖是否已合并")
     p.add_argument("--dry-run", action="store_true", help="只打印计划和提示词")
