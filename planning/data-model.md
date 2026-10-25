@@ -26,10 +26,14 @@
 - 应用连接使用**非 owner、非 superuser** 的角色 `nexus_app`；迁移用 owner 角色执行。
 - 每个事务开始时执行 `SET LOCAL app.org_id = '<org uuid>'`（由 `nexus-common` 的 session 工厂完成，不允许业务代码直接拿连接）。函数 `app_org_id()` 读取它。
 - **严格机构表**（policy：`org_id = app_org_id()`）：org_settings、users、project_groups、project_group_members、projects、project_members、project_status_history、project_documents、pipeline_tasks、extraction_runs、entity_links、rule_runs、flags、reviews、exports、qa_sessions、qa_messages、bank_accounts、bank_imports、bank_transactions。
-- **公开 + 本机构表**（policy：`org_id IS NULL OR org_id = app_org_id()`）：documents、pages、sections、doc_tables、chunks、facts、entities、entity_aliases、entity_candidates、graph_edges、dd_templates、bank_statement_mappings。`org_id IS NULL` 表示来自公开资料。
-- **不启用 RLS**：orgs、registry_facts（工商公开信息）、provider_calls、rule_sets、audit_logs（只经 gateway 审计接口、按 `org_id` 显式过滤读取）、eval_runs、eval_cases。
+- **公开 + 本机构表**（读：`org_id IS NULL OR org_id = app_org_id()`；**写**：`org_id IS NOT DISTINCT FROM app_org_id()`——机构会话只能写本机构行，平台会话（未设置 app.org_id）只能写公开行；review S3）：documents、pages、sections、doc_tables、chunks、facts、entities、entity_aliases、entity_candidates、graph_edges、registry_facts、dd_templates、bank_statement_mappings。`org_id IS NULL` 表示来自公开资料。**公开文档的解析、抽取、建图一律在平台会话中执行**（actor 为 `svc:*`）。
+- **计量和审计**（provider_calls、audit_logs）：`org_id IS NOT DISTINCT FROM app_org_id()`。
+- **不启用 RLS**：orgs、rule_sets（应用只读，规则集由 bootstrap 写入）、eval_runs、eval_cases。
+- 全部 RLS 表 `FORCE ROW LEVEL SECURITY`，表 owner `nexus_owner` 不是 superuser（review S2）。
+- 触发器：pages、sections、doc_tables、chunks、facts 的 org_id 必须等于父文档；graph_edges、entity_candidates、registry_facts 涉及私有实体时 org_id 必须等于该实体所属机构。
+- 授权最小化：nexus_app 对 orgs、rule_sets 只读；对只插入表只有 SELECT、INSERT；对 schema_migrations 无权限。
 - 没有设置 `app.org_id` 的连接在严格机构表上看到 0 行（已实测）。
-- 派生表（pages、sections、doc_tables、chunks、facts）的 `org_id` 必须等于其 `documents.org_id`；写入方负责拷贝，repository 层断言。
+- 派生表（pages、sections、doc_tables、chunks、facts）的 `org_id` 必须等于其 `documents.org_id`；写入方负责拷贝，数据库触发器 `enforce_doc_org` 兜底。
 
 ## ER 图
 
@@ -116,7 +120,7 @@ erDiagram
 - 用途：图谱节点的规范 ID；Neo4j 节点的 `id` 属性等于本表 `id`。story：US-04、US-06、US-09、US-18
 - `org_id`：NULL = 来自公开资料；来自私有资料（如流水对手方、走访受访人）的实体必须带 org_id。
 - `kind`：company / person / trust / fund。
-- 唯一编号：`uscc`（统一社会信用代码，18 位，含校验字符集）、`hk_cr_no`、`lei`，各自部分唯一。**公司合并只能靠这三个编号**（spec 第 12 节）。
+- 唯一编号：`uscc`、`hk_cr_no`、`lei` 各自在**同一可见域**内部分唯一（`COALESCE(org_id, 零 uuid)` + 编号），避免私有实体占用公开编号、跨机构探测（review S4）。实体消解时先查公开实体，存在则关联，不新建私有副本。**公司合并只能靠这三个编号**（spec 第 12 节）。
 - `person_scope_key`：人员的消解范围，取值为发行人键（如 `sse:002156`）；`(person_scope_key, name)` 唯一，即同一发行人范围内同名视为同一人，跨发行人不合并。公司该字段必须为 NULL；人员不得有公司编号（CHECK）。
 - `attrs`：`{"established_on": "YYYY-MM-DD", "registered_address": "...", "registered_capital": "...", "status": "存续|注销|吊销|...", "deregistered_on": ...}`，键名在 contracts/types 定义。
 - 无编号的公司：每个"文档 + 名称"组合各一个实体，同名候选进 entity_candidates。
@@ -134,6 +138,8 @@ erDiagram
 - `scenario` 与 `exchange`：`kyb` 时 exchange 必须为空，其余必须有值（CHECK）。
 - `confidentiality`：normal / restricted（ABAC P3、P5）。
 - `degraded_level`：本项目已执行步骤中出现过的最高降级等级。
+- `completeness`：complete / incomplete（有缺失文件、失败或跳过的按文档任务）。
+- `current_run_no`：最近一次运行号。
 - 外键：group_id → project_groups RESTRICT（组下有项目不能删组）；issuer_entity_id → entities RESTRICT。
 - 索引：`projects_group_idx` 服务于 `GET /projects`（按项目组过滤、按更新时间倒序）。
 - **状态转换**（只能由 agent/编排层通过条件更新推进，见并发节）：
@@ -147,6 +153,12 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 ```
 
 每次转换写一行 project_status_history。
+
+### project_runs
+- 类型：实体表　软删除：是
+- 用途：每次运行一行（`run_no` 从 1 递增，等于 projects.current_run_no）。状态：running → interrupted（停在复核）→ succeeded；running/interrupted → cancelled / failed。
+- 唯一：`(project_id, run_no)`；每个项目最多一个 running/interrupted（部分唯一索引）→ 并发发起运行时第二个插入失败，返回 409 PIPELINE_RUNNING。
+- `degrade_reasons`：`[{level, component, reason, at}]`，供 GET /projects/{id}/issues 展示。
 
 ### project_members
 - 类型：关联表（project × user × 角色）　软删除：是
@@ -201,8 +213,9 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 ### pipeline_tasks
 - 类型：实体表　软删除：是
 - 用途：Celery 任务的幂等和死信可见性（spec 17.4）。story：US-02 AC2、UC-1 E4
-- `task_key`：`<project_id>:<step>:<input_hash>:<version>`，未删除时唯一 → 投递前 `INSERT ... ON CONFLICT DO NOTHING`，冲突即说明已投递过。
-- 状态：queued → running → succeeded / failed；failed 且 attempts ≥ 上限 → dead；dead 可由用户手动重试（软删除旧行并插入新行，attempts 归零）。
+- `task_key`：模板见 contracts/tasks.yaml，未删除时唯一 → 投递前 `INSERT ... ON CONFLICT DO NOTHING`，冲突即说明已投递过。
+- `result`：succeeded 时保存返回值，`begin()` 遇到已成功的同 key 直接返回它。`run_no`、`document_id`（按文档的步骤必填）、`error_code`（面向用户的错误分类）。
+- 状态：queued → running → succeeded / failed；failed 且 attempts ≥ 上限 → dead；failed/dead → skipped（用户接受缺失）；运行取消时未完成的 → cancelled。dead 可由用户手动重试（软删除旧行并插入新行，attempts 归零）。
 
 ### extraction_runs
 - 类型：实体表　软删除：是
@@ -233,7 +246,8 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 - 撤销确认：软删除本行并新增一条 reviews（decision = dismiss）。
 
 ### registry_facts
-- 类型：派生表　软删除：是　RLS：否（工商公开信息）
+- 类型：派生表　软删除：是　RLS：公开 + 本机构
+- `org_id`：查询对象是私有实体时等于该机构（触发器强制），否则 NULL。私有实体默认不查外部 provider（review S9）。
 - 用途：工商数据链的结果（spec 10.2）。story：US-05
 - `provider`：qcc_mcp / akshare / gleif / document / fixture；`fact_kind` 见 SQL；`raw_digest` 是原始响应的 SHA-256（不存原文中的个人证件信息）。
 - 缓存命中：`valid_until > now()` 且 `is_deleted = 0` 的最新一条（索引 `registry_facts_lookup_idx`）。
@@ -246,17 +260,18 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 ### graph_edges
 - 类型：派生表　软删除：是　RLS：公开 + 本机构
 - 用途：Neo4j 边的 PG 快照（降级 L3 时 graph 服务用递归 CTE 在本表上做 ≤ 2 跳查询）。graph 服务写 Neo4j 时同一事务性步骤内写本表（先 PG 后 Neo4j；Neo4j 失败则任务重试，PG 写入幂等）。
-- `edge_key`：`sha256(src|dst|rel_type|discriminator)`，discriminator 例如 CUSTOMER_OF 的年度；未删除时唯一 → upsert。
+- `edge_key`：`sha256(org_id 或 'public' | src | dst | rel_type | discriminator)`，discriminator 例如 CUSTOMER_OF 的年度；未删除时唯一 → upsert。
 - `strength`：strong / weak（spec 13）。`fact_ids`：支撑这条边的事实；`provider`：document / qcc_mcp / akshare / gleif / fixture / review（review = 复核确认产生的 SAME_PERSON 等私有边）。
 - 索引：src、dst（递归查询两个方向）。
 
 ### rule_sets
-- 类型：字典/配置表　软删除：是　写入者：部署流程（从 `services/rules/rulesets/*.yaml` 加载）
+- 类型：字典/配置表　软删除：是　写入者：`nexus_common.bootstrap.load_rulesets`（从 `contracts/rulesets/*.yaml` 加载）；应用只读
 - `code` + `version`（semver）唯一；每个 code 至多一个 `is_active`（部分唯一索引）。`definition` 存 YAML 原文，`sha256` 记入底稿 manifest。
 
 ### rule_runs
 - 类型：实体表　软删除：是
 - 用途：一次规则集运行；`graph_backend`：neo4j / pg_snapshot（降级时为后者）。状态 running → succeeded / failed。
+- `coverage`：每条规则的覆盖率（targets、targets_with_data、hits、data_insufficient、layers），见 services/rules/README.md。
 
 ### flags
 - 类型：实体表　软删除：是
@@ -265,13 +280,14 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 - `outcome`：hit（命中）/ data_insufficient（规则需要的数据缺失，spec 14 的 `requires`）。
 - `path` / `evidence`：结构在 contracts/types 定义；evidence 元素为 `{fact_id}` 或 `{txn_id}`（流水规则）加文档、页码、引用。
 - `dedupe_key`：`<rule_id>:<subject>:<object>`；`(project_id, dedupe_key)` 未删除时唯一 → 重跑规则时 upsert（US-07 AC2）。重跑后已不再命中的旧红旗：若 review_status = open 则软删除；若已复核则保留并在界面标注"本次运行未再命中"。
-- `review_status`：open → confirmed / dismissed；只能通过写 reviews 改变（同一事务，见并发节）；confirmed ↔ dismissed 可再次复核改变。
+- `review_status`：open → confirmed / dismissed（hit），open → confirmed（data_insufficient 被 acknowledge 时记为 confirmed）；只能通过写 reviews 改变（同一事务）。
+- `missing_requirements`：data_insufficient 时缺失的数据类型。data_insufficient 的 severity 固定 info。
 
 ### reviews
 - 类型：只插入表
 - 用途：所有复核意见（红旗、疑似同一人、底稿导出批准）。US-08 AC1：不可删除，只能追加。
 - `target_type` + `target_id`：多态引用（不建 FK），由服务层校验目标存在且属于同一项目。
-- `decision`：confirm / dismiss / comment / approve_export；`reason` 必填。
+- `decision`：confirm / dismiss / comment / acknowledge / approve_export / complete_review；`reason` 必填；dismiss 必须带 `dismiss_category`（CHECK）。`target_type` 增加 project（复核完成的签字记录）。
 - 外键：reviewer_id → users RESTRICT；project RESTRICT（有复核记录的项目不能物理删除）。
 
 ### dd_templates
@@ -392,6 +408,6 @@ done → ruling（上传新的私有资料后重跑 cn_private：done → ruling
 - 不建 MongoDB、Milvus（spec D6、D7）。
 - `registry_facts` 不加唯一约束：要保留查询历史，用"取最新有效一条"读取。
 - `reviews.target_id` 不建外键：多态引用，由服务层校验。
-- LangGraph checkpoint 表由 `langgraph-checkpoint-postgres` 的 `setup()` 在独立 schema `langgraph` 中创建，不在本迁移里。
+- LangGraph checkpoint 表由 bootstrap 以 owner 身份调用 `setup()` 在 schema `langgraph` 中创建（schema 和默认授权在 0001 中）。
 - 不做分区表：v1 数据量（约 100 个项目、百万级页面行以内）不需要。
 - 不写 0002 种子迁移：内置底稿模板和银行映射模板需要 MinIO 对象，由阶段 3 的初始化脚本（`make seed`）写入；规则集由 rules 服务启动时从 YAML 加载。

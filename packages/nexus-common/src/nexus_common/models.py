@@ -26,7 +26,8 @@ class EvalRun(Base):
         CheckConstraint("status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text])", name='eval_runs_status_check'),
         CheckConstraint("suite ~ '^E(10|[1-9])$'::text", name='eval_runs_suite_check'),
         PrimaryKeyConstraint('id', name='eval_runs_pkey'),
-        Index('eval_runs_suite_idx', 'suite', 'started_at')
+        Index('eval_runs_suite_idx', 'suite', 'started_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -55,7 +56,8 @@ class Org(Base):
         CheckConstraint("kind = ANY (ARRAY['broker'::text, 'law_firm'::text, 'audit_firm'::text, 'bank'::text, 'payment'::text, 'pe_vc'::text, 'other'::text])", name='orgs_kind_check'),
         CheckConstraint('length(name) >= 1 AND length(name) <= 200', name='orgs_name_check'),
         PrimaryKeyConstraint('id', name='orgs_pkey'),
-        Index('orgs_code_uq', 'code', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('orgs_code_uq', 'code', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -80,6 +82,7 @@ class Org(Base):
     pages: Mapped[list['Page']] = relationship('Page', back_populates='org')
     project_group_members: Mapped[list['ProjectGroupMember']] = relationship('ProjectGroupMember', back_populates='org')
     projects: Mapped[list['Project']] = relationship('Project', back_populates='org')
+    registry_facts: Mapped[list['RegistryFact']] = relationship('RegistryFact', back_populates='org')
     sections: Mapped[list['Section']] = relationship('Section', back_populates='org')
     bank_accounts: Mapped[list['BankAccount']] = relationship('BankAccount', back_populates='org')
     chunks: Mapped[list['Chunk']] = relationship('Chunk', back_populates='org')
@@ -89,6 +92,7 @@ class Org(Base):
     pipeline_tasks: Mapped[list['PipelineTask']] = relationship('PipelineTask', back_populates='org')
     project_documents: Mapped[list['ProjectDocument']] = relationship('ProjectDocument', back_populates='org')
     project_members: Mapped[list['ProjectMember']] = relationship('ProjectMember', back_populates='org')
+    project_runs: Mapped[list['ProjectRun']] = relationship('ProjectRun', back_populates='org')
     project_status_history: Mapped[list['ProjectStatusChange']] = relationship('ProjectStatusChange', back_populates='org')
     provider_calls: Mapped[list['ProviderCall']] = relationship('ProviderCall', back_populates='org')
     reviews: Mapped[list['Review']] = relationship('Review', back_populates='org')
@@ -111,7 +115,8 @@ class RuleSet(Base):
         CheckConstraint("version ~ '^[0-9]+\\.[0-9]+\\.[0-9]+$'::text", name='rule_sets_version_check'),
         PrimaryKeyConstraint('id', name='rule_sets_pkey'),
         Index('rule_sets_active_uq', 'code', postgresql_where='(is_active AND (is_deleted = 0))', unique=True),
-        Index('rule_sets_ver_uq', 'code', 'version', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('rule_sets_ver_uq', 'code', 'version', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -129,14 +134,16 @@ class RuleSet(Base):
     rule_runs: Mapped[list['RuleRun']] = relationship('RuleRun', back_populates='rule_set')
 
 
+
 class AuditLog(Base):
     __tablename__ = 'audit_logs'
     __table_args__ = (
         CheckConstraint("result = ANY (ARRAY['ok'::text, 'denied'::text, 'error'::text])", name='audit_logs_result_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='audit_logs_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='audit_logs_org_id_fkey'),
         PrimaryKeyConstraint('id', name='audit_logs_pkey'),
         Index('audit_logs_org_idx', 'org_id', 'created_at'),
-        Index('audit_logs_target_idx', 'target_type', 'target_id')
+        Index('audit_logs_target_idx', 'target_type', 'target_id'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -160,10 +167,11 @@ class BankStatementMapping(Base):
         CheckConstraint("bank_code ~ '^[a-z0-9_]{2,40}$'::text", name='bank_statement_mappings_bank_code_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='bank_statement_mappings_is_deleted_check'),
         CheckConstraint('version >= 1', name='bank_statement_mappings_version_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='bank_statement_mappings_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='bank_statement_mappings_org_id_fkey'),
         PrimaryKeyConstraint('id', name='bank_statement_mappings_pkey'),
         Index('bsm_builtin_uq', 'bank_code', 'version', postgresql_where='((org_id IS NULL) AND (is_deleted = 0))', unique=True),
-        Index('bsm_org_uq', 'org_id', 'bank_code', 'version', postgresql_where='((org_id IS NOT NULL) AND (is_deleted = 0))', unique=True)
+        Index('bsm_org_uq', 'org_id', 'bank_code', 'version', postgresql_where='((org_id IS NOT NULL) AND (is_deleted = 0))', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -189,10 +197,11 @@ class DdTemplate(Base):
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='dd_templates_is_deleted_check'),
         CheckConstraint("kind = ANY (ARRAY['sac_ipo'::text, 'cicpa_1323'::text, 'kyb_ubo'::text, 'generic_dd'::text, 'custom'::text])", name='dd_templates_kind_check'),
         CheckConstraint('version >= 1', name='dd_templates_version_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='dd_templates_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='dd_templates_org_id_fkey'),
         PrimaryKeyConstraint('id', name='dd_templates_pkey'),
         Index('dd_templates_builtin_uq', 'code', 'version', postgresql_where='((org_id IS NULL) AND (is_deleted = 0))', unique=True),
-        Index('dd_templates_org_uq', 'org_id', 'code', 'version', postgresql_where='((org_id IS NOT NULL) AND (is_deleted = 0))', unique=True)
+        Index('dd_templates_org_uq', 'org_id', 'code', 'version', postgresql_where='((org_id IS NOT NULL) AND (is_deleted = 0))', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -226,11 +235,12 @@ class Document(Base):
         CheckConstraint("source <> 'upload'::text OR org_id IS NOT NULL", name='documents_check'),
         CheckConstraint("source = 'upload'::text OR org_id IS NULL", name='documents_check1'),
         CheckConstraint("source = ANY (ARRAY['sse'::text, 'szse'::text, 'bse'::text, 'hkex'::text, 'upload'::text])", name='documents_source_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='documents_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='documents_org_id_fkey'),
         PrimaryKeyConstraint('id', name='documents_pkey'),
         Index('documents_parse_idx', 'parse_status', postgresql_where='(is_deleted = 0)'),
         Index('documents_private_sha_uq', 'org_id', 'sha256', postgresql_where='((org_id IS NOT NULL) AND (is_deleted = 0))', unique=True),
-        Index('documents_public_sha_uq', 'sha256', postgresql_where='((org_id IS NULL) AND (is_deleted = 0))', unique=True)
+        Index('documents_public_sha_uq', 'sha256', postgresql_where='((org_id IS NULL) AND (is_deleted = 0))', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -260,6 +270,7 @@ class Document(Base):
     chunks: Mapped[list['Chunk']] = relationship('Chunk', back_populates='document')
     doc_tables: Mapped[list['DocTable']] = relationship('DocTable', back_populates='document')
     extraction_runs: Mapped[list['ExtractionRun']] = relationship('ExtractionRun', back_populates='document')
+    pipeline_tasks: Mapped[list['PipelineTask']] = relationship('PipelineTask', back_populates='document')
     project_documents: Mapped[list['ProjectDocument']] = relationship('ProjectDocument', back_populates='document')
     bank_imports: Mapped[list['BankImport']] = relationship('BankImport', back_populates='document')
     facts: Mapped[list['Fact']] = relationship('Fact', back_populates='document')
@@ -276,14 +287,15 @@ class Entity(Base):
         CheckConstraint("lei ~ '^[A-Z0-9]{18}[0-9]{2}$'::text", name='entities_lei_check'),
         CheckConstraint('length(name) >= 1 AND length(name) <= 300', name='entities_name_check'),
         CheckConstraint("uscc ~ '^[0-9A-HJ-NPQRTUWXY]{2}[0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}$'::text", name='entities_uscc_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='entities_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='entities_org_id_fkey'),
         PrimaryKeyConstraint('id', name='entities_pkey'),
         Index('entities_hkcr_uq', 'hk_cr_no', postgresql_where='((hk_cr_no IS NOT NULL) AND (is_deleted = 0))', unique=True),
         Index('entities_lei_uq', 'lei', postgresql_where='((lei IS NOT NULL) AND (is_deleted = 0))', unique=True),
         Index('entities_name_idx', 'name'),
         Index('entities_org_idx', 'org_id'),
         Index('entities_person_uq', 'person_scope_key', 'name', postgresql_where="((kind = 'person'::text) AND (is_deleted = 0))", unique=True),
-        Index('entities_uscc_uq', 'uscc', postgresql_where='((uscc IS NOT NULL) AND (is_deleted = 0))', unique=True)
+        Index('entities_uscc_uq', 'uscc', postgresql_where='((uscc IS NOT NULL) AND (is_deleted = 0))', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -320,9 +332,10 @@ class Entity(Base):
 class EvalCase(Base):
     __tablename__ = 'eval_cases'
     __table_args__ = (
-        ForeignKeyConstraint(['run_id'], ['eval_runs.id'], ondelete='CASCADE', name='eval_cases_run_id_fkey'),
+        ForeignKeyConstraint(['run_id'], ['public.eval_runs.id'], ondelete='CASCADE', name='eval_cases_run_id_fkey'),
         PrimaryKeyConstraint('id', name='eval_cases_pkey'),
-        Index('eval_cases_uq', 'run_id', 'case_key', unique=True)
+        Index('eval_cases_uq', 'run_id', 'case_key', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -343,8 +356,9 @@ class OrgSetting(Base):
     __table_args__ = (
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='org_settings_is_deleted_check'),
         CheckConstraint('private_retention_days >= 1 AND private_retention_days <= 3650', name='org_settings_private_retention_days_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='CASCADE', name='org_settings_org_id_fkey'),
-        PrimaryKeyConstraint('org_id', name='org_settings_pkey')
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='CASCADE', name='org_settings_org_id_fkey'),
+        PrimaryKeyConstraint('org_id', name='org_settings_pkey'),
+        {'schema': 'public'}
     )
 
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
@@ -364,9 +378,10 @@ class ProjectGroup(Base):
         CheckConstraint("code ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text", name='project_groups_code_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='project_groups_is_deleted_check'),
         CheckConstraint('length(name) >= 1 AND length(name) <= 100', name='project_groups_name_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='project_groups_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='project_groups_org_id_fkey'),
         PrimaryKeyConstraint('id', name='project_groups_pkey'),
-        Index('project_groups_code_uq', 'org_id', 'code', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('project_groups_code_uq', 'org_id', 'code', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -390,11 +405,12 @@ class User(Base):
         CheckConstraint('email = lower(email)', name='users_email_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='users_is_deleted_check'),
         CheckConstraint('length(display_name) >= 1 AND length(display_name) <= 100', name='users_display_name_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='users_org_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='users_org_id_fkey'),
         PrimaryKeyConstraint('id', name='users_pkey'),
         Index('users_email_uq', 'org_id', 'email', postgresql_where='(is_deleted = 0)', unique=True),
         Index('users_org_idx', 'org_id'),
-        Index('users_sub_uq', 'keycloak_sub', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('users_sub_uq', 'keycloak_sub', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -423,11 +439,12 @@ class EntityCandidate(Base):
         CheckConstraint('entity_a_id < entity_b_id', name='entity_candidates_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='entity_candidates_is_deleted_check'),
         CheckConstraint("kind = ANY (ARRAY['possibly_same_person'::text, 'possibly_same_company'::text])", name='entity_candidates_kind_check'),
-        ForeignKeyConstraint(['entity_a_id'], ['entities.id'], ondelete='CASCADE', name='entity_candidates_entity_a_id_fkey'),
-        ForeignKeyConstraint(['entity_b_id'], ['entities.id'], ondelete='CASCADE', name='entity_candidates_entity_b_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='entity_candidates_org_id_fkey'),
+        ForeignKeyConstraint(['entity_a_id'], ['public.entities.id'], ondelete='CASCADE', name='entity_candidates_entity_a_id_fkey'),
+        ForeignKeyConstraint(['entity_b_id'], ['public.entities.id'], ondelete='CASCADE', name='entity_candidates_entity_b_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='entity_candidates_org_id_fkey'),
         PrimaryKeyConstraint('id', name='entity_candidates_pkey'),
-        Index('entity_candidates_uq', 'entity_a_id', 'entity_b_id', 'kind', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('entity_candidates_uq', 'entity_a_id', 'entity_b_id', 'kind', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -457,13 +474,14 @@ class GraphEdge(Base):
         CheckConstraint("rel_type = ANY (ARRAY['HOLDS'::text, 'DIRECTOR_OF'::text, 'SUPERVISOR_OF'::text, 'EXECUTIVE_OF'::text, 'LEGAL_REP_OF'::text, 'CUSTOMER_OF'::text, 'SUPPLIER_OF'::text, 'ACTS_IN_CONCERT'::text, 'VOTING_PROXY'::text, 'FAMILY_OF'::text, 'CONTROLS'::text, 'SAME_ADDRESS'::text, 'SAME_CONTACT'::text, 'POSSIBLY_SAME_PERSON'::text, 'POSSIBLY_SAME_COMPANY'::text, 'SAME_PERSON'::text, 'SAME_COMPANY'::text])", name='graph_edges_rel_type_check'),
         CheckConstraint('src_entity_id <> dst_entity_id', name='graph_edges_check'),
         CheckConstraint("strength = ANY (ARRAY['strong'::text, 'weak'::text])", name='graph_edges_strength_check'),
-        ForeignKeyConstraint(['dst_entity_id'], ['entities.id'], ondelete='CASCADE', name='graph_edges_dst_entity_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='graph_edges_org_id_fkey'),
-        ForeignKeyConstraint(['src_entity_id'], ['entities.id'], ondelete='CASCADE', name='graph_edges_src_entity_id_fkey'),
+        ForeignKeyConstraint(['dst_entity_id'], ['public.entities.id'], ondelete='CASCADE', name='graph_edges_dst_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='graph_edges_org_id_fkey'),
+        ForeignKeyConstraint(['src_entity_id'], ['public.entities.id'], ondelete='CASCADE', name='graph_edges_src_entity_id_fkey'),
         PrimaryKeyConstraint('id', name='graph_edges_pkey'),
         Index('graph_edges_dst_idx', 'dst_entity_id', postgresql_where='(is_deleted = 0)'),
         Index('graph_edges_key_uq', 'edge_key', postgresql_where='(is_deleted = 0)', unique=True),
-        Index('graph_edges_src_idx', 'src_entity_id', postgresql_where='(is_deleted = 0)')
+        Index('graph_edges_src_idx', 'src_entity_id', postgresql_where='(is_deleted = 0)'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -499,10 +517,11 @@ class Page(Base):
         CheckConstraint("parser = ANY (ARRAY['mineru'::text, 'docling'::text, 'pymupdf'::text, 'none'::text])", name='pages_parser_check'),
         CheckConstraint("status = ANY (ARRAY['ok'::text, 'low_confidence'::text, 'needs_manual'::text])", name='pages_status_check'),
         CheckConstraint("text_source = ANY (ARRAY['text_layer'::text, 'ocr'::text, 'none'::text])", name='pages_text_source_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='CASCADE', name='pages_document_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='pages_org_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='CASCADE', name='pages_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='pages_org_id_fkey'),
         PrimaryKeyConstraint('id', name='pages_pkey'),
-        Index('pages_uq', 'document_id', 'page_no', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('pages_uq', 'document_id', 'page_no', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -531,12 +550,13 @@ class ProjectGroupMember(Base):
     __tablename__ = 'project_group_members'
     __table_args__ = (
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='project_group_members_is_deleted_check'),
-        ForeignKeyConstraint(['group_id'], ['project_groups.id'], ondelete='CASCADE', name='project_group_members_group_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='project_group_members_org_id_fkey'),
-        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE', name='project_group_members_user_id_fkey'),
+        ForeignKeyConstraint(['group_id'], ['public.project_groups.id'], ondelete='CASCADE', name='project_group_members_group_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='project_group_members_org_id_fkey'),
+        ForeignKeyConstraint(['user_id'], ['public.users.id'], ondelete='CASCADE', name='project_group_members_user_id_fkey'),
         PrimaryKeyConstraint('id', name='project_group_members_pkey'),
         Index('pgm_uq', 'group_id', 'user_id', postgresql_where='(is_deleted = 0)', unique=True),
-        Index('pgm_user_idx', 'user_id')
+        Index('pgm_user_idx', 'user_id'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -559,7 +579,9 @@ class Project(Base):
     __table_args__ = (
         CheckConstraint("(scenario = 'kyb'::text) = (exchange IS NULL)", name='projects_check'),
         CheckConstraint("board = ANY (ARRAY['star'::text, 'main'::text, 'chinext'::text, 'bse'::text, 'hk_main'::text])", name='projects_board_check'),
+        CheckConstraint("completeness = ANY (ARRAY['complete'::text, 'incomplete'::text])", name='projects_completeness_check'),
         CheckConstraint("confidentiality = ANY (ARRAY['normal'::text, 'restricted'::text])", name='projects_confidentiality_check'),
+        CheckConstraint('current_run_no >= 0', name='projects_current_run_no_check'),
         CheckConstraint('degraded_level >= 0 AND degraded_level <= 4', name='projects_degraded_level_check'),
         CheckConstraint("exchange = ANY (ARRAY['sse'::text, 'szse'::text, 'bse'::text, 'hkex'::text])", name='projects_exchange_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='projects_is_deleted_check'),
@@ -567,12 +589,13 @@ class Project(Base):
         CheckConstraint('length(title) >= 1 AND length(title) <= 200', name='projects_title_check'),
         CheckConstraint("scenario = ANY (ARRAY['cn_ipo'::text, 'hk_ipo'::text, 'kyb'::text])", name='projects_scenario_check'),
         CheckConstraint("status = ANY (ARRAY['created'::text, 'ingesting'::text, 'parsing'::text, 'extracting'::text, 'enriching'::text, 'graphing'::text, 'ruling'::text, 'reviewing'::text, 'drafting'::text, 'done'::text, 'partial'::text, 'failed'::text])", name='projects_status_check'),
-        ForeignKeyConstraint(['group_id'], ['project_groups.id'], ondelete='RESTRICT', name='projects_group_id_fkey'),
-        ForeignKeyConstraint(['issuer_entity_id'], ['entities.id'], ondelete='RESTRICT', name='projects_issuer_entity_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='projects_org_id_fkey'),
+        ForeignKeyConstraint(['group_id'], ['public.project_groups.id'], ondelete='RESTRICT', name='projects_group_id_fkey'),
+        ForeignKeyConstraint(['issuer_entity_id'], ['public.entities.id'], ondelete='RESTRICT', name='projects_issuer_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='projects_org_id_fkey'),
         PrimaryKeyConstraint('id', name='projects_pkey'),
         Index('projects_group_idx', 'org_id', 'group_id', 'updated_at', postgresql_where='(is_deleted = 0)'),
-        Index('projects_issuer_uq', 'org_id', 'issuer_key', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('projects_issuer_uq', 'org_id', 'issuer_key', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -584,6 +607,8 @@ class Project(Base):
     confidentiality: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'normal'::text"))
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'created'::text"))
     degraded_level: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    completeness: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'complete'::text"))
+    current_run_no: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
@@ -604,6 +629,7 @@ class Project(Base):
     pipeline_tasks: Mapped[list['PipelineTask']] = relationship('PipelineTask', back_populates='project')
     project_documents: Mapped[list['ProjectDocument']] = relationship('ProjectDocument', back_populates='project')
     project_members: Mapped[list['ProjectMember']] = relationship('ProjectMember', back_populates='project')
+    project_runs: Mapped[list['ProjectRun']] = relationship('ProjectRun', back_populates='project')
     project_status_history: Mapped[list['ProjectStatusChange']] = relationship('ProjectStatusChange', back_populates='project')
     provider_calls: Mapped[list['ProviderCall']] = relationship('ProviderCall', back_populates='project')
     reviews: Mapped[list['Review']] = relationship('Review', back_populates='project')
@@ -622,9 +648,11 @@ class RegistryFact(Base):
         CheckConstraint("provider = ANY (ARRAY['qcc_mcp'::text, 'akshare'::text, 'gleif'::text, 'document'::text, 'fixture'::text])", name='registry_facts_provider_check'),
         CheckConstraint("raw_digest ~ '^[0-9a-f]{64}$'::text", name='registry_facts_raw_digest_check'),
         CheckConstraint('valid_until > queried_at', name='registry_facts_check'),
-        ForeignKeyConstraint(['entity_id'], ['entities.id'], ondelete='CASCADE', name='registry_facts_entity_id_fkey'),
+        ForeignKeyConstraint(['entity_id'], ['public.entities.id'], ondelete='CASCADE', name='registry_facts_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='registry_facts_org_id_fkey'),
         PrimaryKeyConstraint('id', name='registry_facts_pkey'),
-        Index('registry_facts_lookup_idx', 'entity_id', 'fact_kind', 'provider', 'queried_at', postgresql_where='(is_deleted = 0)')
+        Index('registry_facts_lookup_idx', 'entity_id', 'fact_kind', 'provider', 'queried_at', postgresql_where='(is_deleted = 0)'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -640,8 +668,10 @@ class RegistryFact(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     entity: Mapped['Entity'] = relationship('Entity', back_populates='registry_facts')
+    org: Mapped[Optional['Org']] = relationship('Org', back_populates='registry_facts')
 
 
 class Section(Base):
@@ -653,12 +683,13 @@ class Section(Base):
         CheckConstraint('level >= 1 AND level <= 6', name='sections_level_check'),
         CheckConstraint('ordinal >= 0', name='sections_ordinal_check'),
         CheckConstraint('start_page >= 1', name='sections_start_page_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='CASCADE', name='sections_document_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='sections_org_id_fkey'),
-        ForeignKeyConstraint(['parent_id'], ['sections.id'], ondelete='CASCADE', name='sections_parent_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='CASCADE', name='sections_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='sections_org_id_fkey'),
+        ForeignKeyConstraint(['parent_id'], ['public.sections.id'], ondelete='CASCADE', name='sections_parent_id_fkey'),
         PrimaryKeyConstraint('id', name='sections_pkey'),
         Index('sections_kind_idx', 'document_id', 'kind'),
-        Index('sections_uq', 'document_id', 'ordinal', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('sections_uq', 'document_id', 'ordinal', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -693,11 +724,12 @@ class BankAccount(Base):
         CheckConstraint("account_type = ANY (ARRAY['corporate'::text, 'personal'::text])", name='bank_accounts_account_type_check'),
         CheckConstraint("currency ~ '^[A-Z]{3}$'::text", name='bank_accounts_currency_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='bank_accounts_is_deleted_check'),
-        ForeignKeyConstraint(['holder_entity_id'], ['entities.id'], ondelete='SET NULL', name='bank_accounts_holder_entity_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='bank_accounts_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='bank_accounts_project_id_fkey'),
+        ForeignKeyConstraint(['holder_entity_id'], ['public.entities.id'], ondelete='SET NULL', name='bank_accounts_holder_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='bank_accounts_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='bank_accounts_project_id_fkey'),
         PrimaryKeyConstraint('id', name='bank_accounts_pkey'),
-        Index('bank_accounts_uq', 'project_id', 'account_no_hash', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('bank_accounts_uq', 'project_id', 'account_no_hash', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -732,13 +764,14 @@ class Chunk(Base):
         CheckConstraint('page_end >= page_start', name='chunks_check'),
         CheckConstraint('page_start >= 1', name='chunks_page_start_check'),
         CheckConstraint('token_count > 0', name='chunks_token_count_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='CASCADE', name='chunks_document_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='chunks_org_id_fkey'),
-        ForeignKeyConstraint(['section_id'], ['sections.id'], ondelete='SET NULL', name='chunks_section_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='CASCADE', name='chunks_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='chunks_org_id_fkey'),
+        ForeignKeyConstraint(['section_id'], ['public.sections.id'], ondelete='SET NULL', name='chunks_section_id_fkey'),
         PrimaryKeyConstraint('id', name='chunks_pkey'),
         Index('chunks_emb_idx', 'embedding', postgresql_ops={'embedding': 'vector_cosine_ops'}, postgresql_using='hnsw'),
         Index('chunks_tsv_idx', 'tsv', postgresql_using='gin'),
-        Index('chunks_uq', 'document_id', 'ordinal', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('chunks_uq', 'document_id', 'ordinal', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -774,11 +807,12 @@ class DocTable(Base):
         CheckConstraint('ordinal >= 0', name='doc_tables_ordinal_check'),
         CheckConstraint('page_end >= page_start', name='doc_tables_check'),
         CheckConstraint('page_start >= 1', name='doc_tables_page_start_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='CASCADE', name='doc_tables_document_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='doc_tables_org_id_fkey'),
-        ForeignKeyConstraint(['section_id'], ['sections.id'], ondelete='SET NULL', name='doc_tables_section_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='CASCADE', name='doc_tables_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='doc_tables_org_id_fkey'),
+        ForeignKeyConstraint(['section_id'], ['public.sections.id'], ondelete='SET NULL', name='doc_tables_section_id_fkey'),
         PrimaryKeyConstraint('id', name='doc_tables_pkey'),
-        Index('doc_tables_uq', 'document_id', 'ordinal', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('doc_tables_uq', 'document_id', 'ordinal', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -810,11 +844,12 @@ class Export(Base):
         CheckConstraint('degraded_level >= 0 AND degraded_level <= 4', name='exports_degraded_level_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='exports_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['pending'::text, 'building'::text, 'awaiting_approval'::text, 'approved'::text, 'failed'::text])", name='exports_status_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='exports_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='RESTRICT', name='exports_project_id_fkey'),
-        ForeignKeyConstraint(['template_id'], ['dd_templates.id'], ondelete='RESTRICT', name='exports_template_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='exports_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='RESTRICT', name='exports_project_id_fkey'),
+        ForeignKeyConstraint(['template_id'], ['public.dd_templates.id'], ondelete='RESTRICT', name='exports_template_id_fkey'),
         PrimaryKeyConstraint('id', name='exports_pkey'),
-        Index('exports_project_idx', 'project_id', 'created_at')
+        Index('exports_project_idx', 'project_id', 'created_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -845,11 +880,12 @@ class ExtractionRun(Base):
         CheckConstraint('degraded_level >= 0 AND degraded_level <= 4', name='extraction_runs_degraded_level_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='extraction_runs_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text])", name='extraction_runs_status_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='RESTRICT', name='extraction_runs_document_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='extraction_runs_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='extraction_runs_project_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='RESTRICT', name='extraction_runs_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='extraction_runs_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='extraction_runs_project_id_fkey'),
         PrimaryKeyConstraint('id', name='extraction_runs_pkey'),
-        Index('extraction_runs_doc_idx', 'document_id', 'fact_kind', 'started_at')
+        Index('extraction_runs_doc_idx', 'document_id', 'fact_kind', 'started_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -881,19 +917,24 @@ class PipelineTask(Base):
     __tablename__ = 'pipeline_tasks'
     __table_args__ = (
         CheckConstraint('attempts >= 0', name='pipeline_tasks_attempts_check'),
+        CheckConstraint("error_code = ANY (ARRAY['http_error'::text, 'timeout'::text, 'circuit_open'::text, 'parse_failed'::text, 'llm_output_invalid'::text, 'local_model_unavailable'::text, 'upstream_unavailable'::text, 'oom'::text, 'internal'::text])", name='pipeline_tasks_error_code_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='pipeline_tasks_is_deleted_check'),
-        CheckConstraint("status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'dead'::text])", name='pipeline_tasks_status_check'),
+        CheckConstraint('run_no >= 1', name='pipeline_tasks_run_no_check'),
+        CheckConstraint("status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'dead'::text, 'skipped'::text, 'cancelled'::text])", name='pipeline_tasks_status_check'),
         CheckConstraint("step = ANY (ARRAY['ingest'::text, 'parse'::text, 'extract'::text, 'resolve'::text, 'enrich'::text, 'graph'::text, 'rules'::text, 'draft'::text, 'vault_import'::text])", name='pipeline_tasks_step_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='pipeline_tasks_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='pipeline_tasks_project_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='SET NULL', name='pipeline_tasks_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='pipeline_tasks_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='pipeline_tasks_project_id_fkey'),
         PrimaryKeyConstraint('id', name='pipeline_tasks_pkey'),
         Index('pipeline_tasks_key_uq', 'task_key', postgresql_where='(is_deleted = 0)', unique=True),
-        Index('pipeline_tasks_project_idx', 'project_id', 'status')
+        Index('pipeline_tasks_project_idx', 'project_id', 'status'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    run_no: Mapped[int] = mapped_column(Integer, nullable=False)
     step: Mapped[str] = mapped_column(Text, nullable=False)
     task_key: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'queued'::text"))
@@ -903,11 +944,15 @@ class PipelineTask(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    document_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    error_code: Mapped[Optional[str]] = mapped_column(Text)
+    result: Mapped[Optional[object]] = mapped_column(JSONB)
     celery_id: Mapped[Optional[str]] = mapped_column(Text)
     last_error: Mapped[Optional[str]] = mapped_column(Text)
     started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
     finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
+    document: Mapped[Optional['Document']] = relationship('Document', back_populates='pipeline_tasks')
     org: Mapped['Org'] = relationship('Org', back_populates='pipeline_tasks')
     project: Mapped['Project'] = relationship('Project', back_populates='pipeline_tasks')
 
@@ -917,12 +962,13 @@ class ProjectDocument(Base):
     __table_args__ = (
         CheckConstraint('inquiry_round >= 1 AND inquiry_round <= 9', name='project_documents_inquiry_round_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='project_documents_is_deleted_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='RESTRICT', name='project_documents_document_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='project_documents_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='project_documents_project_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='RESTRICT', name='project_documents_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='project_documents_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='project_documents_project_id_fkey'),
         PrimaryKeyConstraint('id', name='project_documents_pkey'),
         Index('project_documents_doc_idx', 'document_id'),
-        Index('project_documents_uq', 'project_id', 'document_id', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('project_documents_uq', 'project_id', 'document_id', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -946,12 +992,13 @@ class ProjectMember(Base):
     __table_args__ = (
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='project_members_is_deleted_check'),
         CheckConstraint("member_role = ANY (ARRAY['analyst'::text, 'reviewer'::text])", name='project_members_member_role_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='project_members_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='project_members_project_id_fkey'),
-        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE', name='project_members_user_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='project_members_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='project_members_project_id_fkey'),
+        ForeignKeyConstraint(['user_id'], ['public.users.id'], ondelete='CASCADE', name='project_members_user_id_fkey'),
         PrimaryKeyConstraint('id', name='project_members_pkey'),
         Index('project_members_uq', 'project_id', 'user_id', 'member_role', postgresql_where='(is_deleted = 0)', unique=True),
-        Index('project_members_user_idx', 'user_id')
+        Index('project_members_user_idx', 'user_id'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -970,13 +1017,47 @@ class ProjectMember(Base):
     user: Mapped['User'] = relationship('User', back_populates='project_members')
 
 
+class ProjectRun(Base):
+    __tablename__ = 'project_runs'
+    __table_args__ = (
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='project_runs_is_deleted_check'),
+        CheckConstraint('run_no >= 1', name='project_runs_run_no_check'),
+        CheckConstraint("status = ANY (ARRAY['running'::text, 'interrupted'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])", name='project_runs_status_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='project_runs_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='project_runs_project_id_fkey'),
+        PrimaryKeyConstraint('id', name='project_runs_pkey'),
+        Index('project_runs_active_uq', 'project_id', postgresql_where="((status = ANY (ARRAY['running'::text, 'interrupted'::text])) AND (is_deleted = 0))", unique=True),
+        Index('project_runs_uq', 'project_id', 'run_no', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    run_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'running'::text"))
+    degrade_reasons: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    started_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    celery_id: Mapped[Optional[str]] = mapped_column(Text)
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+
+    org: Mapped['Org'] = relationship('Org', back_populates='project_runs')
+    project: Mapped['Project'] = relationship('Project', back_populates='project_runs')
+
+
 class ProjectStatusChange(Base):
     __tablename__ = 'project_status_history'
     __table_args__ = (
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='project_status_history_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='project_status_history_project_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='project_status_history_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='project_status_history_project_id_fkey'),
         PrimaryKeyConstraint('id', name='project_status_history_pkey'),
-        Index('psh_project_idx', 'project_id', 'created_at')
+        Index('psh_project_idx', 'project_id', 'created_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -999,11 +1080,12 @@ class ProviderCall(Base):
         CheckConstraint('latency_ms >= 0', name='provider_calls_latency_ms_check'),
         CheckConstraint("outcome = ANY (ARRAY['ok'::text, 'error'::text, 'rate_limited'::text, 'quota_exhausted'::text, 'circuit_open'::text])", name='provider_calls_outcome_check'),
         CheckConstraint("provider = ANY (ARRAY['qcc_mcp'::text, 'akshare'::text, 'gleif'::text, 'deepseek'::text, 'vllm'::text, 'sse'::text, 'szse'::text, 'bse'::text, 'hkex'::text])", name='provider_calls_provider_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='provider_calls_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='SET NULL', name='provider_calls_project_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='provider_calls_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='SET NULL', name='provider_calls_project_id_fkey'),
         PrimaryKeyConstraint('id', name='provider_calls_pkey'),
         Index('provider_calls_day_idx', 'provider', 'created_at'),
-        Index('provider_calls_org_idx', 'org_id', 'created_at')
+        Index('provider_calls_org_idx', 'org_id', 'created_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1024,15 +1106,18 @@ class ProviderCall(Base):
 class Review(Base):
     __tablename__ = 'reviews'
     __table_args__ = (
-        CheckConstraint("decision = ANY (ARRAY['confirm'::text, 'dismiss'::text, 'comment'::text, 'approve_export'::text])", name='reviews_decision_check'),
+        CheckConstraint("(decision = 'dismiss'::text) = (dismiss_category IS NOT NULL)", name='reviews_check'),
+        CheckConstraint("decision = ANY (ARRAY['confirm'::text, 'dismiss'::text, 'comment'::text, 'acknowledge'::text, 'approve_export'::text, 'complete_review'::text])", name='reviews_decision_check'),
+        CheckConstraint("dismiss_category = ANY (ARRAY['already_disclosed'::text, 'different_person'::text, 'registry_no_relation'::text, 'extraction_error'::text, 'other'::text])", name='reviews_dismiss_category_check'),
         CheckConstraint('length(reason) >= 1 AND length(reason) <= 4000', name='reviews_reason_check'),
-        CheckConstraint("target_type = ANY (ARRAY['flag'::text, 'entity_candidate'::text, 'export'::text])", name='reviews_target_type_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='reviews_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='RESTRICT', name='reviews_project_id_fkey'),
-        ForeignKeyConstraint(['reviewer_id'], ['users.id'], ondelete='RESTRICT', name='reviews_reviewer_id_fkey'),
+        CheckConstraint("target_type = ANY (ARRAY['flag'::text, 'entity_candidate'::text, 'export'::text, 'project'::text])", name='reviews_target_type_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='reviews_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='RESTRICT', name='reviews_project_id_fkey'),
+        ForeignKeyConstraint(['reviewer_id'], ['public.users.id'], ondelete='RESTRICT', name='reviews_reviewer_id_fkey'),
         PrimaryKeyConstraint('id', name='reviews_pkey'),
         Index('reviews_project_idx', 'project_id', 'created_at'),
-        Index('reviews_target_idx', 'target_type', 'target_id', 'created_at')
+        Index('reviews_target_idx', 'target_type', 'target_id', 'created_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1045,6 +1130,7 @@ class Review(Base):
     reviewer_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    dismiss_category: Mapped[Optional[str]] = mapped_column(Text)
 
     org: Mapped['Org'] = relationship('Org', back_populates='reviews')
     project: Mapped['Project'] = relationship('Project', back_populates='reviews')
@@ -1059,11 +1145,12 @@ class RuleRun(Base):
         CheckConstraint("graph_backend = ANY (ARRAY['neo4j'::text, 'pg_snapshot'::text])", name='rule_runs_graph_backend_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='rule_runs_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text])", name='rule_runs_status_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='rule_runs_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='rule_runs_project_id_fkey'),
-        ForeignKeyConstraint(['rule_set_id'], ['rule_sets.id'], ondelete='RESTRICT', name='rule_runs_rule_set_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='rule_runs_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='rule_runs_project_id_fkey'),
+        ForeignKeyConstraint(['rule_set_id'], ['public.rule_sets.id'], ondelete='RESTRICT', name='rule_runs_rule_set_id_fkey'),
         PrimaryKeyConstraint('id', name='rule_runs_pkey'),
-        Index('rule_runs_project_idx', 'project_id', 'started_at')
+        Index('rule_runs_project_idx', 'project_id', 'started_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1073,6 +1160,7 @@ class RuleRun(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'running'::text"))
     degraded_level: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     graph_backend: Mapped[str] = mapped_column(Text, nullable=False)
+    coverage: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     started_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
@@ -1095,14 +1183,15 @@ class BankImport(Base):
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='bank_imports_is_deleted_check'),
         CheckConstraint('row_count >= 0', name='bank_imports_row_count_check'),
         CheckConstraint("status = ANY (ARRAY['proposed'::text, 'confirmed'::text, 'imported'::text, 'failed'::text])", name='bank_imports_status_check'),
-        ForeignKeyConstraint(['account_id'], ['bank_accounts.id'], ondelete='RESTRICT', name='bank_imports_account_id_fkey'),
-        ForeignKeyConstraint(['confirmed_by'], ['users.id'], ondelete='RESTRICT', name='bank_imports_confirmed_by_fkey'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='RESTRICT', name='bank_imports_document_id_fkey'),
-        ForeignKeyConstraint(['mapping_id'], ['bank_statement_mappings.id'], ondelete='RESTRICT', name='bank_imports_mapping_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='bank_imports_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='bank_imports_project_id_fkey'),
+        ForeignKeyConstraint(['account_id'], ['public.bank_accounts.id'], ondelete='RESTRICT', name='bank_imports_account_id_fkey'),
+        ForeignKeyConstraint(['confirmed_by'], ['public.users.id'], ondelete='RESTRICT', name='bank_imports_confirmed_by_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='RESTRICT', name='bank_imports_document_id_fkey'),
+        ForeignKeyConstraint(['mapping_id'], ['public.bank_statement_mappings.id'], ondelete='RESTRICT', name='bank_imports_mapping_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='bank_imports_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='bank_imports_project_id_fkey'),
         PrimaryKeyConstraint('id', name='bank_imports_pkey'),
-        Index('bank_imports_doc_uq', 'document_id', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('bank_imports_doc_uq', 'document_id', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1137,11 +1226,12 @@ class EntityLink(Base):
     __table_args__ = (
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='entity_links_is_deleted_check'),
         CheckConstraint("link_type = ANY (ARRAY['same_person'::text, 'same_company'::text])", name='entity_links_link_type_check'),
-        ForeignKeyConstraint(['candidate_id'], ['entity_candidates.id'], ondelete='RESTRICT', name='entity_links_candidate_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='entity_links_org_id_fkey'),
-        ForeignKeyConstraint(['review_id'], ['reviews.id'], ondelete='RESTRICT', name='entity_links_review_fk'),
+        ForeignKeyConstraint(['candidate_id'], ['public.entity_candidates.id'], ondelete='RESTRICT', name='entity_links_candidate_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='entity_links_org_id_fkey'),
+        ForeignKeyConstraint(['review_id'], ['public.reviews.id'], ondelete='RESTRICT', name='entity_links_review_fk'),
         PrimaryKeyConstraint('id', name='entity_links_pkey'),
-        Index('entity_links_uq', 'org_id', 'candidate_id', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('entity_links_uq', 'org_id', 'candidate_id', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1170,16 +1260,17 @@ class Fact(Base):
         CheckConstraint('page_start >= 1', name='facts_page_start_check'),
         CheckConstraint('similarity >= 0::numeric AND similarity <= 1::numeric', name='facts_similarity_check'),
         CheckConstraint("verify_status = ANY (ARRAY['verified'::text, 'verified_fuzzy'::text, 'unverified'::text])", name='facts_verify_status_check'),
-        ForeignKeyConstraint(['document_id'], ['documents.id'], ondelete='CASCADE', name='facts_document_id_fkey'),
-        ForeignKeyConstraint(['extraction_run_id'], ['extraction_runs.id'], ondelete='RESTRICT', name='facts_extraction_run_id_fkey'),
-        ForeignKeyConstraint(['object_entity_id'], ['entities.id'], ondelete='SET NULL', name='facts_object_entity_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='facts_org_id_fkey'),
-        ForeignKeyConstraint(['subject_entity_id'], ['entities.id'], ondelete='SET NULL', name='facts_subject_entity_id_fkey'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='CASCADE', name='facts_document_id_fkey'),
+        ForeignKeyConstraint(['extraction_run_id'], ['public.extraction_runs.id'], ondelete='RESTRICT', name='facts_extraction_run_id_fkey'),
+        ForeignKeyConstraint(['object_entity_id'], ['public.entities.id'], ondelete='SET NULL', name='facts_object_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='facts_org_id_fkey'),
+        ForeignKeyConstraint(['subject_entity_id'], ['public.entities.id'], ondelete='SET NULL', name='facts_subject_entity_id_fkey'),
         PrimaryKeyConstraint('id', name='facts_pkey'),
         Index('facts_doc_kind_idx', 'document_id', 'kind', postgresql_where='(is_deleted = 0)'),
         Index('facts_merge_idx', 'document_id', 'merge_key'),
         Index('facts_object_idx', 'object_entity_id'),
-        Index('facts_subject_idx', 'subject_entity_id')
+        Index('facts_subject_idx', 'subject_entity_id'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1220,14 +1311,15 @@ class Flag(Base):
         CheckConstraint("review_status = ANY (ARRAY['open'::text, 'confirmed'::text, 'dismissed'::text])", name='flags_review_status_check'),
         CheckConstraint("rule_id ~ '^[A-Z]{2,4}-[0-9]{2}$'::text", name='flags_rule_id_check'),
         CheckConstraint("severity = ANY (ARRAY['high'::text, 'medium'::text, 'low'::text, 'info'::text])", name='flags_severity_check'),
-        ForeignKeyConstraint(['object_entity_id'], ['entities.id'], ondelete='RESTRICT', name='flags_object_entity_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='flags_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='flags_project_id_fkey'),
-        ForeignKeyConstraint(['rule_run_id'], ['rule_runs.id'], ondelete='RESTRICT', name='flags_rule_run_id_fkey'),
-        ForeignKeyConstraint(['subject_entity_id'], ['entities.id'], ondelete='RESTRICT', name='flags_subject_entity_id_fkey'),
+        ForeignKeyConstraint(['object_entity_id'], ['public.entities.id'], ondelete='RESTRICT', name='flags_object_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='flags_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='flags_project_id_fkey'),
+        ForeignKeyConstraint(['rule_run_id'], ['public.rule_runs.id'], ondelete='RESTRICT', name='flags_rule_run_id_fkey'),
+        ForeignKeyConstraint(['subject_entity_id'], ['public.entities.id'], ondelete='RESTRICT', name='flags_subject_entity_id_fkey'),
         PrimaryKeyConstraint('id', name='flags_pkey'),
         Index('flags_dedupe_uq', 'project_id', 'dedupe_key', postgresql_where='(is_deleted = 0)', unique=True),
-        Index('flags_list_idx', 'project_id', 'review_status', 'severity', postgresql_where='(is_deleted = 0)')
+        Index('flags_list_idx', 'project_id', 'review_status', 'severity', postgresql_where='(is_deleted = 0)'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1241,6 +1333,7 @@ class Flag(Base):
     path: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     evidence: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     sac_refs: Mapped[list[str]] = mapped_column(ARRAY(Text()), nullable=False, server_default=text("'{}'::text[]"))
+    missing_requirements: Mapped[list[str]] = mapped_column(ARRAY(Text()), nullable=False, server_default=text("'{}'::text[]"))
     review_status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'open'::text"))
     degraded_level: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     dedupe_key: Mapped[str] = mapped_column(Text, nullable=False)
@@ -1268,17 +1361,18 @@ class BankTransaction(Base):
         CheckConstraint("direction = ANY (ARRAY['in'::text, 'out'::text])", name='bank_transactions_direction_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='bank_transactions_is_deleted_check'),
         CheckConstraint('source_row >= 1', name='bank_transactions_source_row_check'),
-        ForeignKeyConstraint(['account_id'], ['bank_accounts.id'], ondelete='CASCADE', name='bank_transactions_account_id_fkey'),
-        ForeignKeyConstraint(['counterparty_entity_id'], ['entities.id'], ondelete='SET NULL', name='bank_transactions_counterparty_entity_id_fkey'),
-        ForeignKeyConstraint(['import_id'], ['bank_imports.id'], ondelete='CASCADE', name='bank_transactions_import_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='bank_transactions_org_id_fkey'),
-        ForeignKeyConstraint(['paired_txn_id'], ['bank_transactions.id'], ondelete='SET NULL', name='bank_transactions_paired_txn_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='bank_transactions_project_id_fkey'),
+        ForeignKeyConstraint(['account_id'], ['public.bank_accounts.id'], ondelete='CASCADE', name='bank_transactions_account_id_fkey'),
+        ForeignKeyConstraint(['counterparty_entity_id'], ['public.entities.id'], ondelete='SET NULL', name='bank_transactions_counterparty_entity_id_fkey'),
+        ForeignKeyConstraint(['import_id'], ['public.bank_imports.id'], ondelete='CASCADE', name='bank_transactions_import_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='bank_transactions_org_id_fkey'),
+        ForeignKeyConstraint(['paired_txn_id'], ['public.bank_transactions.id'], ondelete='SET NULL', name='bank_transactions_paired_txn_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='bank_transactions_project_id_fkey'),
         PrimaryKeyConstraint('id', name='bank_transactions_pkey'),
         Index('bank_txn_cp_entity_idx', 'counterparty_entity_id', postgresql_where='(is_deleted = 0)'),
         Index('bank_txn_cp_hash_idx', 'counterparty_acct_hash', postgresql_where='(is_deleted = 0)'),
         Index('bank_txn_project_time_idx', 'project_id', 'txn_at', postgresql_where='(is_deleted = 0)'),
-        Index('bank_txn_row_uq', 'import_id', 'source_row', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('bank_txn_row_uq', 'import_id', 'source_row', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1321,12 +1415,13 @@ class EntityAlias(Base):
         CheckConstraint("alias_type = ANY (ARRAY['full'::text, 'short'::text, 'former'::text, 'english'::text])", name='entity_aliases_alias_type_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='entity_aliases_is_deleted_check'),
         CheckConstraint('length(alias) >= 1 AND length(alias) <= 300', name='entity_aliases_alias_check'),
-        ForeignKeyConstraint(['entity_id'], ['entities.id'], ondelete='CASCADE', name='entity_aliases_entity_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='entity_aliases_org_id_fkey'),
-        ForeignKeyConstraint(['source_fact_id'], ['facts.id'], ondelete='SET NULL', name='entity_aliases_fact_fk'),
+        ForeignKeyConstraint(['entity_id'], ['public.entities.id'], ondelete='CASCADE', name='entity_aliases_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='entity_aliases_org_id_fkey'),
+        ForeignKeyConstraint(['source_fact_id'], ['public.facts.id'], ondelete='SET NULL', name='entity_aliases_fact_fk'),
         PrimaryKeyConstraint('id', name='entity_aliases_pkey'),
         Index('entity_aliases_alias_idx', 'alias'),
-        Index('entity_aliases_uq', 'entity_id', 'alias', postgresql_where='(is_deleted = 0)', unique=True)
+        Index('entity_aliases_uq', 'entity_id', 'alias', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1350,12 +1445,13 @@ class QaSession(Base):
     __tablename__ = 'qa_sessions'
     __table_args__ = (
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='qa_sessions_is_deleted_check'),
-        ForeignKeyConstraint(['flag_id'], ['flags.id'], ondelete='SET NULL', name='qa_sessions_flag_id_fkey'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='qa_sessions_org_id_fkey'),
-        ForeignKeyConstraint(['project_id'], ['projects.id'], ondelete='CASCADE', name='qa_sessions_project_id_fkey'),
-        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='RESTRICT', name='qa_sessions_user_id_fkey'),
+        ForeignKeyConstraint(['flag_id'], ['public.flags.id'], ondelete='SET NULL', name='qa_sessions_flag_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='qa_sessions_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='qa_sessions_project_id_fkey'),
+        ForeignKeyConstraint(['user_id'], ['public.users.id'], ondelete='RESTRICT', name='qa_sessions_user_id_fkey'),
         PrimaryKeyConstraint('id', name='qa_sessions_pkey'),
-        Index('qa_sessions_user_idx', 'project_id', 'user_id', 'updated_at', postgresql_where='(is_deleted = 0)')
+        Index('qa_sessions_user_idx', 'project_id', 'user_id', 'updated_at', postgresql_where='(is_deleted = 0)'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
@@ -1383,10 +1479,11 @@ class QaMessage(Base):
         CheckConstraint('degraded_level >= 0 AND degraded_level <= 4', name='qa_messages_degraded_level_check'),
         CheckConstraint('dropped_sentences >= 0', name='qa_messages_dropped_sentences_check'),
         CheckConstraint("role = ANY (ARRAY['user'::text, 'assistant'::text])", name='qa_messages_role_check'),
-        ForeignKeyConstraint(['org_id'], ['orgs.id'], ondelete='RESTRICT', name='qa_messages_org_id_fkey'),
-        ForeignKeyConstraint(['session_id'], ['qa_sessions.id'], ondelete='RESTRICT', name='qa_messages_session_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='qa_messages_org_id_fkey'),
+        ForeignKeyConstraint(['session_id'], ['public.qa_sessions.id'], ondelete='RESTRICT', name='qa_messages_session_id_fkey'),
         PrimaryKeyConstraint('id', name='qa_messages_pkey'),
-        Index('qa_messages_session_idx', 'session_id', 'created_at')
+        Index('qa_messages_session_idx', 'session_id', 'created_at'),
+        {'schema': 'public'}
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))

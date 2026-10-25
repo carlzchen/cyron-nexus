@@ -1,5 +1,5 @@
 # Planner-owned. Worker gate = `make ci` (pipeline/pipe.py). Needs Docker for integration tests (testcontainers).
-.PHONY: test lint ci ci-unit test-py test-web lint-py lint-web web-deps contracts migrate dev-token up down logs model-server
+.PHONY: test lint ci ci-unit test-py test-web lint-py lint-web web-deps contracts env bootstrap migrate dev-token up down logs model-server
 
 UV := uv run --all-packages --frozen
 PY_DIRS := packages services native
@@ -45,22 +45,31 @@ DMCG_OPTS := --output-model-type pydantic_v2.BaseModel --target-python-version 3
   --use-union-operator --field-constraints --use-double-quotes --disable-timestamp --enum-field-as-literal all \
   --use-schema-description
 
-migrate:
-	$(UV) python -m nexus_common.db.migrate --app-password "$${NEXUS_APP_DB_PASSWORD:-nexus_app}"
+COMPOSE := docker compose --env-file .env -f deploy/compose/docker-compose.yml
+PROFILES ?= core
+PROFILE_FLAGS := $(foreach p,$(PROFILES),--profile $(p))
+
+# Generate a .env with random secrets (only if missing).
+env:
+	@test -f .env && echo ".env exists, not overwriting" || $(UV) python scripts/gen_env.py > .env
+
+# One-shot bootstrap: roles, migrations, LangGraph schema, rule sets, Neo4j constraints, MinIO buckets.
+bootstrap migrate:
+	$(COMPOSE) --profile core run --rm migrate
 
 # Usage: make dev-token ORG=broker-a ROLES=analyst,reviewer GROUPS=g1 SUB=alice
 dev-token:
 	@$(UV) python -c "from nexus_common.auth import make_dev_token as m; print(m(sub='$(or $(SUB),dev-user)', org_code='$(or $(ORG),dev-org)', roles='$(or $(ROLES),analyst,reviewer)'.split(','), groups='$(or $(GROUPS),g1)'.split(',')))"
 
-PROFILE ?= core
+# make up PROFILES="core ops"
 up:
-	docker compose -f deploy/compose/docker-compose.yml --profile $(PROFILE) up -d --build
+	$(COMPOSE) $(PROFILE_FLAGS) up -d --build
 
 down:
-	docker compose -f deploy/compose/docker-compose.yml --profile '*' down
+	$(COMPOSE) --profile '*' down
 
 logs:
-	docker compose -f deploy/compose/docker-compose.yml logs -f --tail=100
+	$(COMPOSE) logs -f --tail=100
 
 model-server:
-	cd native/model_server && uv run --extra models uvicorn nexus_model_server.app:app --port 8100
+	uv run --frozen --package nexus-model-server --extra models uvicorn nexus_model_server.app:app --host 127.0.0.1 --port 8100

@@ -6,7 +6,7 @@ from nexus_common.celery_app import app
 
 
 @app.task(name="agent.run_project", bind=True, acks_late=True)
-def run_project(self: Task, *, org_id: str, actor: str, project_id: str, trace_id: str, run_no: int) -> dict:
+def run_project(self: Task, *, org_id: str, actor: str, project_id: str, run_no: int, trace_id: str) -> dict:
     """Contract: contracts/tasks.yaml#agent.run_project."""
     raise NotImplementedError("agent.run_project")
 

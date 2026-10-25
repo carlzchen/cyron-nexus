@@ -4,3 +4,7 @@
 web/node_modules
 .pipeline
 *.worktrees
+.env
+**/.env
+.env.*
+!.env.example

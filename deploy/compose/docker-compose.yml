@@ -1,141 +1,290 @@
+# Run via the Makefile (it passes --env-file .env so ${...} secrets come from the repo-root .env).
 # Profiles: core (infra + services + web), ops (Langfuse). auth (Keycloak, OPA) arrives in M2; Nacos/Prometheus/Grafana in M3.
+# Memory budget (Docker VM ~7.75 GiB on the dev Mac): see docs/dev-setup.md#内存预算.
 name: nexus
 
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-app-env: &app-env
+  NEXUS_DATABASE_URL: postgresql+psycopg://nexus_app:${NEXUS_APP_DB_PASSWORD:?set in .env}@postgres:5432/nexus
+  NEXUS_REDIS_URL: redis://:${REDIS_PASSWORD:?set in .env}@redis:6379/0
+  NEXUS_BROKER_URL: amqp://nexus:${RABBITMQ_PASSWORD:?set in .env}@rabbitmq:5672//
+  NEXUS_NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+  NEXUS_MINIO_ACCESS_KEY: nexus
+  NEXUS_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+
 x-svc: &svc
-  build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile }
-  env_file: [env/common.env]
+  env_file:
+    - env/common.env
+    - { path: ../../.env, required: false }
+  environment: *app-env
   extra_hosts: ["host.docker.internal:host-gateway"]
-  depends_on:
-    postgres: { condition: service_healthy }
-    redis: { condition: service_started }
-    rabbitmq: { condition: service_healthy }
-    minio: { condition: service_started }
-    neo4j: { condition: service_started }
+  networks: [backend]
+  logging: *logging
   restart: unless-stopped
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
   profiles: [core, full]
 
+x-http-health: &http-health
+  test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+__import__('os').environ['PORT']+'/readyz',timeout=3).status==200 else 1)"]
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 30s
+
+networks:
+  backend: {}
+  edge: {}
+
 services:
+  # ------------------------------------------------------------------ infra
   postgres:
     image: pgvector/pgvector:pg16
-    environment: { POSTGRES_USER: nexus_owner, POSTGRES_PASSWORD: nexus_owner, POSTGRES_DB: nexus }
-    ports: ["5432:5432"]
+    environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: "${PG_SUPERUSER_PASSWORD:?set in .env}", POSTGRES_DB: postgres }
+    ports: ["127.0.0.1:${NEXUS_PG_PORT:-5432}:5432"]
     volumes: [pg:/var/lib/postgresql/data]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U nexus_owner -d nexus"], interval: 5s, retries: 20 }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 5s, retries: 20 }
+    mem_limit: 768m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [core, ops, full]
   redis:
-    image: redis:7-alpine
-    ports: ["6379:6379"]
+    image: redis:7.4-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set in .env}", "--maxmemory", "256mb"]
+    ports: ["127.0.0.1:${NEXUS_REDIS_PORT:-6379}:6379"]
+    healthcheck: { test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"], interval: 5s, retries: 20 }
+    environment: { REDIS_PASSWORD: "${REDIS_PASSWORD}" }
+    mem_limit: 320m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [core, ops, full]
   rabbitmq:
-    image: rabbitmq:3-management-alpine
-    environment: { RABBITMQ_DEFAULT_USER: nexus, RABBITMQ_DEFAULT_PASS: nexus }
-    ports: ["5672:5672", "15672:15672"]
+    image: rabbitmq:3.13-management-alpine
+    environment: { RABBITMQ_DEFAULT_USER: nexus, RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?set in .env}" }
+    ports: ["127.0.0.1:${NEXUS_AMQP_PORT:-5672}:5672", "127.0.0.1:15672:15672"]
     healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, retries: 20 }
+    mem_limit: 512m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [core, full]
   minio:
     image: minio/minio:latest
     command: server /data --console-address ":9001"
-    environment: { MINIO_ROOT_USER: nexus, MINIO_ROOT_PASSWORD: nexus-minio }
-    ports: ["9000:9000", "9001:9001"]
+    environment:
+      MINIO_ROOT_USER: nexus
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?set in .env}"
+      MINIO_KMS_SECRET_KEY: "nexus-key:${MINIO_KMS_KEY:?set in .env}"
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [minio:/data]
+    healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 10s, retries: 20 }
+    mem_limit: 384m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [core, ops, full]
   neo4j:
-    image: neo4j:5-community
+    image: neo4j:5.26-community
     environment:
-      NEO4J_AUTH: neo4j/nexus-neo4j
-      NEO4J_server_memory_heap_max__size: 1G
-      NEO4J_server_memory_pagecache_size: 512M
-    ports: ["7474:7474", "7687:7687"]
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?set in .env}"
+      NEO4J_server_memory_heap_max__size: 512M
+      NEO4J_server_memory_pagecache_size: 256M
+    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
     volumes: [neo4j:/data]
+    healthcheck: { test: ["CMD-SHELL", "wget -qO- http://localhost:7474 >/dev/null || exit 1"], interval: 10s, retries: 30, start_period: 20s }
+    mem_limit: 1280m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [core, full]
 
+  # ------------------------------------------------------------------ one-shot bootstrap (only place with superuser/owner credentials)
+  migrate:
+    image: nexus/agent:dev
+    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-agent } }
+    command: python -m nexus_common.bootstrap
+    env_file:
+      - env/common.env
+      - { path: ../../.env, required: false }
+    environment:
+      <<: *app-env
+      NEXUS_DATABASE_SUPERUSER_URL: postgresql+psycopg://postgres:${PG_SUPERUSER_PASSWORD}@postgres:5432/postgres
+      NEXUS_DATABASE_OWNER_URL: postgresql+psycopg://nexus_owner:${NEXUS_OWNER_DB_PASSWORD:?set in .env}@postgres:5432/nexus
+      NEXUS_OWNER_DB_PASSWORD: ${NEXUS_OWNER_DB_PASSWORD}
+      NEXUS_LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      neo4j: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    networks: [backend]
+    logging: *logging
+    restart: "no"
+    profiles: [core, full]
+
+  # ------------------------------------------------------------------ services (one image per package: nexus/<pkg>:dev)
   gateway:
     <<: *svc
+    image: nexus/gateway:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-gateway } }
-    command: uvicorn nexus_gateway.app:app --host 0.0.0.0 --port 8000
-    environment: { NEXUS_SERVICE_NAME: gateway }
-    ports: ["8000:8000"]
+    command: uvicorn nexus_gateway.app:app --host 0.0.0.0 --port 8000 --no-access-log
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: gateway, PORT: "8000" }
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [backend, edge]
+    healthcheck: *http-health
+    mem_limit: 320m
   ingest:
     <<: *svc
+    image: nexus/ingest:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-ingest } }
-    command: uvicorn nexus_ingest.app:app --host 0.0.0.0 --port 8001
-    environment: { NEXUS_SERVICE_NAME: ingest }
+    command: uvicorn nexus_ingest.app:app --host 0.0.0.0 --port 8001 --no-access-log
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: ingest, PORT: "8001" }
+    healthcheck: *http-health
+    mem_limit: 256m
   ingest-worker:
     <<: *svc
-    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-ingest } }
-    command: celery -A nexus_ingest.tasks worker -Q ingest -c 2 -n ingest@%h
-    environment: { NEXUS_SERVICE_NAME: ingest-worker }
+    image: nexus/ingest:dev
+    command: celery -A nexus_ingest.tasks worker -Q ingest -c 2 --max-tasks-per-child 50 -n ingest@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: ingest-worker }
+    mem_limit: 384m
   parse-worker:
     <<: *svc
+    image: nexus/parse_worker:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-parse-worker } }
-    command: celery -A nexus_parse_worker.tasks worker -Q parse -c 2 -n parse@%h
-    environment: { NEXUS_SERVICE_NAME: parse-worker }
+    command: celery -A nexus_parse_worker.tasks worker -Q parse -c 1 --max-tasks-per-child 10 --max-memory-per-child 1800000 -n parse@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: parse-worker, HF_HOME: /cache/hf }
+    volumes: [hf-cache:/cache/hf]
+    mem_limit: 2304m
   extract-worker:
     <<: *svc
+    image: nexus/extract_worker:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-extract-worker } }
-    command: celery -A nexus_extract_worker.tasks worker -Q extract,resolve -c 2 -n extract@%h
-    environment: { NEXUS_SERVICE_NAME: extract-worker }
+    command: celery -A nexus_extract_worker.tasks worker -Q extract,resolve -P threads -c 4 -n extract@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: extract-worker }
+    mem_limit: 448m
   registry:
     <<: *svc
+    image: nexus/registry:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-registry } }
-    command: uvicorn nexus_registry.app:app --host 0.0.0.0 --port 8002
-    environment: { NEXUS_SERVICE_NAME: registry }
+    command: uvicorn nexus_registry.app:app --host 0.0.0.0 --port 8002 --no-access-log
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: registry, PORT: "8002" }
+    healthcheck: *http-health
+    mem_limit: 256m
   registry-worker:
     <<: *svc
-    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-registry } }
-    command: celery -A nexus_registry.tasks worker -Q registry -c 2 -n registry@%h
-    environment: { NEXUS_SERVICE_NAME: registry-worker }
+    image: nexus/registry:dev
+    command: celery -A nexus_registry.tasks worker -Q registry -P threads -c 4 -n registry@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: registry-worker }
+    mem_limit: 320m
   graph:
     <<: *svc
+    image: nexus/graph:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-graph } }
-    command: uvicorn nexus_graph.app:app --host 0.0.0.0 --port 8003
-    environment: { NEXUS_SERVICE_NAME: graph }
+    command: uvicorn nexus_graph.app:app --host 0.0.0.0 --port 8003 --no-access-log
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: graph, PORT: "8003" }
+    healthcheck: *http-health
+    mem_limit: 256m
   graph-worker:
     <<: *svc
-    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-graph } }
-    command: celery -A nexus_graph.tasks worker -Q graph -c 1 -n graph@%h
-    environment: { NEXUS_SERVICE_NAME: graph-worker }
+    image: nexus/graph:dev
+    command: celery -A nexus_graph.tasks worker -Q graph -c 1 --max-tasks-per-child 50 -n graph@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: graph-worker }
+    mem_limit: 320m
   rules:
     <<: *svc
+    image: nexus/rules:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-rules } }
-    command: uvicorn nexus_rules.app:app --host 0.0.0.0 --port 8004
-    environment: { NEXUS_SERVICE_NAME: rules }
+    command: uvicorn nexus_rules.app:app --host 0.0.0.0 --port 8004 --no-access-log
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: rules, PORT: "8004" }
+    healthcheck: *http-health
+    mem_limit: 256m
   agent:
     <<: *svc
-    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-agent } }
-    command: uvicorn nexus_agent.app:app --host 0.0.0.0 --port 8005
-    environment: { NEXUS_SERVICE_NAME: agent }
-  agent-worker:
+    image: nexus/agent:dev
+    command: uvicorn nexus_agent.app:app --host 0.0.0.0 --port 8005 --no-access-log
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent, PORT: "8005" }
+    healthcheck: *http-health
+    mem_limit: 320m
+  agent-run-worker:
     <<: *svc
-    build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-agent } }
-    command: celery -A nexus_agent.tasks worker -Q agent -c 2 -n agent@%h
-    environment: { NEXUS_SERVICE_NAME: agent-worker }
+    image: nexus/agent:dev
+    command: celery -A nexus_agent.tasks worker -Q agent_run -P threads -c 4 -n agent-run@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent-run-worker }
+    mem_limit: 448m
+  agent-control-worker:
+    <<: *svc
+    image: nexus/agent:dev
+    command: celery -A nexus_agent.tasks worker -Q agent_control -P threads -c 2 -n agent-control@%h
+    environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent-control-worker }
+    mem_limit: 320m
 
   web:
     image: node:22-alpine
     working_dir: /app/web
-    command: sh -c "npm ci --silent && npx vite --host 0.0.0.0 --port 5173"
+    command: sh -c "[ -f node_modules/.package-lock.json ] && cmp -s package-lock.json node_modules/.lock.copy || (npm ci --silent && cp package-lock.json node_modules/.lock.copy); npx vite --host 0.0.0.0 --port 5173"
     environment: { NEXUS_GATEWAY_URL: "http://gateway:8000" }
-    volumes: ["../../web:/app/web", "../../contracts:/app/contracts:ro", "/app/web/node_modules"]
-    ports: ["5173:5173"]
+    volumes: ["../../web:/app/web", "../../contracts:/app/contracts:ro", "web-node-modules:/app/web/node_modules"]
+    ports: ["127.0.0.1:5173:5173"]
+    networks: [edge]
+    logging: *logging
+    mem_limit: 512m
     profiles: [core, full]
 
+  # ------------------------------------------------------------------ ops (Langfuse v3)
   clickhouse:
     image: clickhouse/clickhouse-server:24.8
-    environment: { CLICKHOUSE_DB: default, CLICKHOUSE_USER: clickhouse, CLICKHOUSE_PASSWORD: clickhouse }
-    volumes: [clickhouse:/var/lib/clickhouse]
+    environment: { CLICKHOUSE_DB: default, CLICKHOUSE_USER: clickhouse, CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?set in .env}" }
+    volumes: [clickhouse:/var/lib/clickhouse, ./clickhouse/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro]
     ulimits: { nofile: { soft: 262144, hard: 262144 } }
+    healthcheck: { test: ["CMD-SHELL", "clickhouse-client -q 'SELECT 1'"], interval: 10s, retries: 30 }
+    mem_limit: 1536m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [ops, full]
   langfuse-worker:
     image: langfuse/langfuse-worker:3
     env_file: [env/langfuse.env]
-    depends_on: [postgres, clickhouse, redis, minio]
+    environment: &langfuse-env
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?set in .env}@postgres:5432/langfuse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      REDIS_AUTH: ${REDIS_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?set in .env}
+      SALT: ${LANGFUSE_SALT:?set in .env}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?set in .env}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${NEXUS_LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${NEXUS_LANGFUSE_SECRET_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    mem_limit: 512m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [ops, full]
   langfuse-web:
     image: langfuse/langfuse:3
     env_file: [env/langfuse.env]
-    depends_on: [postgres, clickhouse, redis, minio]
-    ports: ["3000:3000"]
+    environment: *langfuse-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports: ["127.0.0.1:3000:3000"]
+    mem_limit: 768m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
     profiles: [ops, full]
 
-volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {} }
+volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {} }

@@ -40,6 +40,18 @@
       "items": {
         "$ref": "#/$defs/rule"
       }
+    },
+    "thresholds": {
+      "type": "object",
+      "description": "规则集级阈值，可被 org_settings.rule_threshold_overrides 覆盖",
+      "properties": {
+        "shareholder_min_ratio": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   },
   "$defs": {
@@ -55,7 +67,7 @@
         "disclosed_related_parties",
         "controlled_by_controller"
       ],
-      "description": "实体集合，定义见 services/rules/README.md#实体集合"
+      "description": "实体集合，定义见 services/rules/README.md#实体集合；shareholders 受规则集 thresholds.shareholder_min_ratio 约束"
     },
     "rel_type": {
       "enum": [
@@ -87,9 +99,9 @@
         "explanation",
         "severity",
         "sac_refs",
-        "requires",
         "executor",
-        "params"
+        "params",
+        "requires_all"
       ],
       "properties": {
         "id": {
@@ -118,13 +130,6 @@
             "type": "string"
           }
         },
-        "requires": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "description": "事实 kind，或 registry:<fact_kind>，或 bank_transactions"
-          }
-        },
         "executor": {
           "enum": [
             "path",
@@ -136,6 +141,27 @@
         },
         "params": {
           "type": "object"
+        },
+        "requires_all": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "都必须有数据才可判定（事实 kind、registry:<fact_kind>、bank_transactions、counterparty_side_data）"
+        },
+        "requires_any": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "至少一种有数据即可判定"
+        },
+        "allow_empty": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "这些 kind 缺失视为'确实没有'（合法），不产生 data_insufficient，规则直接视为未命中"
         }
       },
       "allOf": [
@@ -268,6 +294,17 @@
         "target_min_share": {
           "type": "string",
           "description": "目标客户/供应商最低收入/采购占比（十进制字符串）"
+        },
+        "exclude_if_hit_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "同一 (subject, object) 已被这些规则命中时本规则不再报（跨规则去重）"
+        },
+        "per_target_data_check": {
+          "type": "boolean",
+          "description": "true 时，target 一侧没有任何股权/任职数据的计为该 target 的 data_insufficient（计入 coverage），不当作未命中"
         }
       }
     },

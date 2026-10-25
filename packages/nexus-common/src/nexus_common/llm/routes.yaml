@@ -1,4 +1,6 @@
 # LLM routing table (architecture.md 4.7). Planner-owned; M3 moves overrides to Nacos.
+# The local model served by vllm-metal is the BASE Qwen3-1.7B from M3 (needed for private data) and the
+# fine-tuned LoRA adapter from M4; the served model name stays nexus-qwen3-1.7b-extract.
 purposes:
   extract:
     primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }

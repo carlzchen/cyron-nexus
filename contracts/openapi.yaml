@@ -9,6 +9,13 @@ info:
     - 对无权访问或不存在的项目统一返回 404 `PROJECT_NOT_FOUND`。
     - 分页：`page` 从 1 开始，`size` 默认 20、最大 100；超出范围返回空 `items`，不报错。
     - 所有 id 为 uuid；所有时间为 RFC 3339 UTC；金额和比例在 JSON 中为十进制**字符串**。
+    - **子资源归属**：路径或查询参数中的 document_id、page、flag_id、candidate_id、task_id、edge_key、entity_id
+      必须属于路径中的 project（文档经 project_documents，红旗/任务按 project_id，边和实体属于该项目子图，
+      候选至少一端属于该项目实体）。不属于时返回对应的 *_NOT_FOUND，与"不存在"不可区分（review S6）。
+    - **复核人访问**：项目复核人名单（project_members.member_role = reviewer）中的用户可以访问该项目，
+      不要求属于项目组（spec P3 的 M1 部分）。
+    - **角色**：comment 允许 analyst 和 reviewer；confirm / dismiss / acknowledge / 复核完成只允许名单内的 reviewer，
+      且该用户不能同时是本项目的创建者或 analyst 成员（SELF_REVIEW_FORBIDDEN，四眼原则）。
 servers:
   - url: /api/v1
 security:
@@ -45,7 +52,7 @@ paths:
       operationId: searchIssuers
       summary: 在交易所审核项目列表中搜索发行人（转发 ingest）
       parameters:
-        - { name: exchange, in: query, required: true, schema: { $ref: "#/components/schemas/Exchange" } }
+        - { name: exchange, in: query, required: false, description: 缺省时同时搜索 M1 支持的交易所（sse、szse）, schema: { $ref: "#/components/schemas/Exchange" } }
         - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/Size"
@@ -55,6 +62,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/IssuerCandidatePage" }
+        "501":
+          description: NOT_IMPLEMENTED（M1 指定 bse 或 hkex）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationError" }
         "502": { $ref: "#/components/responses/UpstreamError" }
@@ -78,7 +90,7 @@ paths:
     post:
       tags: [projects]
       operationId: createProject
-      summary: 新建尽调项目（需要 analyst；group 必须是用户所属项目组）
+      summary: 新建尽调项目并自动发起第 1 次运行（需要 analyst；group 必须是用户所属项目组；创建者自动成为 analyst 成员）
       requestBody:
         required: true
         content:
@@ -93,11 +105,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: 同一机构已有该发行人的项目（code=PROJECT_EXISTS）
+          description: PROJECT_EXISTS。只有调用者有权访问已有项目时才返回 existing_project_id（review S7）
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/ProjectExistsProblem" }
         "422": { $ref: "#/components/responses/ValidationError" }
+        "501":
+          description: NOT_IMPLEMENTED（M1 的 confidentiality=restricted，或 exchange 为 bse/hkex）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "502": { $ref: "#/components/responses/UpstreamError" }
 
   /projects/{project_id}:
@@ -113,13 +130,27 @@ paths:
               schema: { $ref: "#/components/schemas/ProjectDetail" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/ProjectNotFound" }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      summary: 软删除项目（需要 org_admin 或项目创建者；没有运行中的流程；已有复核记录的项目不能删除）
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+        "409":
+          description: PIPELINE_RUNNING / PROJECT_HAS_REVIEWS
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 
   /projects/{project_id}/runs:
     parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
     post:
       tags: [projects]
       operationId: startRun
-      summary: 发起（或继续）核查流程；需要 analyst；状态必须为 created / partial / done
+      summary: 发起（或继续）核查流程；需要 analyst；状态必须为 created / partial / done / failed（failed 从失败步骤重新开始）
       responses:
         "202":
           description: Accepted
@@ -135,12 +166,12 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
-  /projects/{project_id}/review:complete:
+  /projects/{project_id}/runs/current:cancel:
     parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
     post:
       tags: [projects]
-      operationId: completeReview
-      summary: 复核完成（需要 reviewer 且在项目复核人名单内；所有 outcome=hit 的红旗必须已复核）
+      operationId: cancelRun
+      summary: 取消当前运行（需要 analyst；写审计）。已完成的步骤结果保留，项目状态回到 partial
       responses:
         "202":
           description: Accepted
@@ -151,7 +182,30 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/ProjectNotFound" }
         "409":
-          description: INVALID_PROJECT_STATE（状态不是 reviewing）或 OPEN_FLAGS_REMAIN（detail 给出数量）
+          description: NO_ACTIVE_RUN
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /projects/{project_id}/review:complete:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    post:
+      tags: [projects]
+      operationId: completeReview
+      summary: |
+        复核完成（名单内 reviewer）。前提：所有 outcome=hit 的红旗已 confirm/dismiss；所有 outcome=data_insufficient
+        的红旗已 acknowledge；没有 pending 的疑似同一人候选。成功时写一条 target_type=project、decision=complete_review 的复核记录
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+        "409":
+          description: INVALID_PROJECT_STATE / OPEN_FLAGS_REMAIN / PENDING_CANDIDATES_REMAIN / RULES_RERUNNING（detail 给出数量）
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -174,7 +228,9 @@ paths:
     post:
       tags: [projects]
       operationId: addProjectMember
-      summary: 添加成员（需要 org_admin，或该项目的创建者）；被添加用户必须属于同一机构
+      summary: |
+        添加成员（需要 org_admin，或该项目的创建者）。被添加用户必须属于同一机构；member_role=reviewer 时该用户必须有
+        reviewer 角色，且不能是本项目创建者或 analyst 成员（SELF_REVIEW_FORBIDDEN）。写审计
       requestBody:
         required: true
         content:
@@ -194,11 +250,48 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: MEMBER_EXISTS
+          description: MEMBER_EXISTS / SELF_REVIEW_FORBIDDEN
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "422": { $ref: "#/components/responses/ValidationError" }
+
+  /projects/{project_id}/members/{member_id}:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: member_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [projects]
+      operationId: removeProjectMember
+      summary: 移除成员（需要 org_admin 或项目创建者；不能移除创建者；写审计）
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: PROJECT_NOT_FOUND / MEMBER_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /org/users:
+    get:
+      tags: [me]
+      operationId: listOrgUsers
+      summary: 本机构用户（用于选择项目成员）；需要 analyst 或 org_admin
+      parameters:
+        - { name: role, in: query, required: false, schema: { $ref: "#/components/schemas/Role" } }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrgUserPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /projects/{project_id}/history:
     parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
@@ -261,6 +354,73 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
+  /projects/{project_id}/tasks/{task_id}:skip:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: task_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [projects]
+      operationId: skipPipelineTask
+      summary: 接受某个 failed/dead 任务的缺失（需要 analyst，必须填理由，写审计）；项目 completeness 保持 incomplete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReasonBody" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PipelineTask" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: PROJECT_NOT_FOUND / TASK_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: INVALID_TASK_STATE
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /projects/{project_id}/issues:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [projects]
+      operationId: getProjectIssues
+      summary: 数据完整性问题汇总：缺失文件、失败/跳过的任务、需人工处理的页面、最近一次运行的降级原因
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectIssues" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+
+  /projects/{project_id}/rule-runs/latest:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [flags]
+      operationId: getLatestRuleRun
+      summary: 最近一次规则运行及每条规则的数据覆盖率（红旗为空时前端必须展示覆盖率，不能只显示"无红旗"）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleRunSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / RULE_RUN_NOT_FOUND（还没有运行过规则）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
   /projects/{project_id}/documents:
     parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
     get:
@@ -306,7 +466,9 @@ paths:
     get:
       tags: [documents]
       operationId: getDocumentFile
-      summary: 原文件预签名下载地址（有效 10 分钟）
+      summary: 原文件预签名下载地址（公开文档 10 分钟，私有资料 60 秒，签发写审计）；page 参数会附加 #page=N
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1 } }
       responses:
         "200":
           description: OK
@@ -456,7 +618,9 @@ paths:
     post:
       tags: [flags]
       operationId: reviewFlag
-      summary: 复核红旗（需要 reviewer 且在项目复核人名单内；项目状态必须是 reviewing）
+      summary: |
+        复核红旗。comment：analyst 或 reviewer；confirm / dismiss（必须带 dismiss_category）/ acknowledge（用于 data_insufficient）：
+        名单内 reviewer。项目状态必须是 reviewing；规则重跑期间返回 RULES_RERUNNING
       requestBody:
         required: true
         content:
@@ -476,7 +640,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: INVALID_PROJECT_STATE
+          description: INVALID_PROJECT_STATE / RULES_RERUNNING / SELF_REVIEW_FORBIDDEN
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -508,7 +672,7 @@ paths:
     post:
       tags: [candidates]
       operationId: reviewCandidate
-      summary: 确认或驳回候选（需要 reviewer；项目状态必须是 reviewing）；confirm 后重跑受影响规则
+      summary: 确认或驳回候选（名单内 reviewer；项目状态 reviewing）。confirm 后同步重跑规则，响应附带红旗变化
       requestBody:
         required: true
         content:
@@ -519,7 +683,7 @@ paths:
           description: Created
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Review" }
+              schema: { $ref: "#/components/schemas/CandidateReviewResult" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404":
@@ -528,7 +692,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: INVALID_PROJECT_STATE
+          description: INVALID_PROJECT_STATE / RULES_RERUNNING / SELF_REVIEW_FORBIDDEN
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -617,6 +781,13 @@ components:
         - LLM_OUTPUT_INVALID
         - NOT_IMPLEMENTED
         - INTERNAL_ERROR
+        - SELF_REVIEW_FORBIDDEN
+        - PENDING_CANDIDATES_REMAIN
+        - RULES_RERUNNING
+        - PROJECT_HAS_REVIEWS
+        - MEMBER_NOT_FOUND
+        - NO_ACTIVE_RUN
+        - RULE_RUN_NOT_FOUND
 
     Problem:
       type: object
@@ -643,7 +814,6 @@ components:
       allOf:
         - $ref: "#/components/schemas/Problem"
         - type: object
-          required: [existing_project_id]
           properties:
             existing_project_id: { type: string, format: uuid }
 
@@ -732,14 +902,14 @@ components:
       required: [exchange, external_ref, group_id]
       properties:
         exchange: { $ref: "#/components/schemas/Exchange" }
-        external_ref: { type: string, minLength: 1, maxLength: 64 }
+        external_ref: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
         group_id: { type: string, format: uuid }
         title: { type: string, minLength: 1, maxLength: 200, description: 缺省为发行人全称 }
         confidentiality: { $ref: "#/components/schemas/Confidentiality" }
 
     Project:
       type: object
-      required: [id, scenario, issuer_key, title, group_id, confidentiality, status, degraded_level, created_at, updated_at]
+      required: [id, scenario, issuer_key, title, group_id, confidentiality, status, degraded_level, completeness, current_run_no, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         scenario: { $ref: "#/components/schemas/Scenario" }
@@ -753,14 +923,19 @@ components:
         status: { $ref: "#/components/schemas/ProjectStatus" }
         status_reason: { type: [string, "null"] }
         degraded_level: { type: integer, minimum: 0, maximum: 4 }
+        completeness: { type: string, enum: [complete, incomplete], description: "incomplete 时见 GET /projects/{id}/issues" }
+        current_run_no: { type: integer, minimum: 0 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
     ProjectCounts:
       type: object
-      required: [documents, facts, flags_open, flags_total, candidates_pending, tasks_failed]
+      required: [documents, documents_parsed, documents_extracted, facts, flags_open, flags_total, flags_unacknowledged, candidates_pending, tasks_failed]
       properties:
         documents: { type: integer }
+        documents_parsed: { type: integer }
+        documents_extracted: { type: integer }
+        flags_unacknowledged: { type: integer, description: 未 acknowledge 的 data_insufficient 红旗 }
         facts: { type: integer }
         flags_open: { type: integer }
         flags_total: { type: integer }
@@ -831,22 +1006,131 @@ components:
 
     PipelineTaskStatus:
       type: string
-      enum: [queued, running, succeeded, failed, dead]
+      enum: [queued, running, succeeded, failed, dead, skipped, cancelled]
+
+    TaskErrorCode:
+      type: string
+      enum: [http_error, timeout, circuit_open, parse_failed, llm_output_invalid, local_model_unavailable, upstream_unavailable, oom, internal]
 
     PipelineTask:
       type: object
-      required: [id, step, task_key, status, attempts, created_at, updated_at]
+      required: [id, run_no, step, task_key, status, attempts, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
+        run_no: { type: integer }
         step: { $ref: "#/components/schemas/PipelineStep" }
+        document: { anyOf: [ { $ref: "#/components/schemas/DocumentRef" }, { type: "null" } ] }
+        error_code: { anyOf: [ { $ref: "#/components/schemas/TaskErrorCode" }, { type: "null" } ] }
         task_key: { type: string }
         status: { $ref: "#/components/schemas/PipelineTaskStatus" }
         attempts: { type: integer }
-        last_error: { type: [string, "null"] }
+        last_error: { type: [string, "null"], description: 面向用户的错误摘要（已脱敏）；原始异常只在日志中 }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    DocumentRef:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+
+    ReasonBody:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 4000 }
+
+    OrgUser:
+      type: object
+      required: [user_id, display_name, email, roles]
+      properties:
+        user_id: { type: string, format: uuid }
+        display_name: { type: string }
+        email: { type: string }
+        roles: { type: array, items: { $ref: "#/components/schemas/Role" } }
+
+    OrgUserPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/OrgUser" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    DegradeReason:
+      type: object
+      required: [level, component, reason, at]
+      properties:
+        level: { type: integer, minimum: 1, maximum: 4 }
+        component: { type: string, description: "熔断器名或组件名：deepseek、neo4j、model_server、mineru、qcc_mcp……" }
+        reason: { type: string }
+        at: { type: string, format: date-time }
+
+    MissingDocument:
+      type: object
+      required: [title, reason, run_no]
+      properties:
+        title: { type: string }
+        url: { type: [string, "null"] }
+        reason: { type: string, enum: [http_error, timeout, circuit_open, unsupported_type, too_large] }
+        run_no: { type: integer }
+
+    ProjectIssues:
+      type: object
+      required: [completeness, missing_documents, failed_tasks, skipped_tasks, pages_needing_attention, degrade_reasons]
+      properties:
+        completeness: { type: string, enum: [complete, incomplete] }
+        missing_documents: { type: array, items: { $ref: "#/components/schemas/MissingDocument" } }
+        failed_tasks: { type: array, items: { $ref: "#/components/schemas/PipelineTask" } }
+        skipped_tasks: { type: array, items: { $ref: "#/components/schemas/PipelineTask" } }
+        pages_needing_attention:
+          type: array
+          items:
+            type: object
+            required: [document, count]
+            properties:
+              document: { $ref: "#/components/schemas/DocumentRef" }
+              count: { type: integer }
+        degrade_reasons: { type: array, items: { $ref: "#/components/schemas/DegradeReason" } }
+
+    RuleCoverage:
+      type: object
+      required: [rule_id, title, targets, targets_with_data, hits, data_insufficient, layers]
+      properties:
+        rule_id: { type: string }
+        title: { type: string }
+        targets: { type: integer, description: 被检查的对象数（如交易对手数） }
+        targets_with_data: { type: integer, description: 其中有足够数据可判断的对象数（交易对手一侧有股权或任职数据） }
+        hits: { type: integer }
+        data_insufficient: { type: integer }
+        layers: { type: object, additionalProperties: { type: integer }, description: "provider → 使用次数" }
+
+    RuleRunSummary:
+      type: object
+      required: [rule_run_id, rule_set_code, rule_set_version, status, backend, degraded_level, started_at, coverage]
+      properties:
+        rule_run_id: { type: string, format: uuid }
+        rule_set_code: { type: string }
+        rule_set_version: { type: string }
+        status: { type: string, enum: [running, succeeded, failed] }
+        backend: { $ref: "#/components/schemas/GraphBackend" }
+        degraded_level: { type: integer }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        coverage: { type: array, items: { $ref: "#/components/schemas/RuleCoverage" } }
+
+    CandidateReviewResult:
+      type: object
+      required: [review, flags_created, flags_retired]
+      properties:
+        review: { $ref: "#/components/schemas/Review" }
+        flags_created: { type: integer }
+        flags_retired: { type: integer }
 
     DocSource:
       type: string
@@ -945,6 +1229,10 @@ components:
         page_end: { type: integer }
         printed_page: { type: [string, "null"] }
         text: { type: string }
+        bboxes:
+          type: array
+          description: 可选：引用在页面图像上的坐标框 [x0, y0, x1, y1]（PDF 点坐标），解析器能给出时填写
+          items: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
 
     Fact:
       type: object
@@ -1069,14 +1357,17 @@ components:
 
     PathStep:
       type: object
-      required: [edge_key, rel_type, src, dst, provider, fact_ids]
+      required: [edge_key, rel_type, src, dst, src_ref, dst_ref, provider, fact_ids, props]
       properties:
         edge_key: { type: string }
         rel_type: { $ref: "#/components/schemas/RelType" }
         src: { type: string, format: uuid }
         dst: { type: string, format: uuid }
+        src_ref: { $ref: "#/components/schemas/EntityRef" }
+        dst_ref: { $ref: "#/components/schemas/EntityRef" }
         provider: { $ref: "#/components/schemas/Provider" }
         fact_ids: { type: array, items: { type: string, format: uuid } }
+        props: { type: object, additionalProperties: true, description: 同 GraphEdge.props（持股比例、年度、职务等） }
 
     EvidenceItem:
       type: object
@@ -1086,11 +1377,13 @@ components:
         fact_id: { type: [string, "null"], format: uuid }
         txn_id: { type: [string, "null"], format: uuid }
         quote: { anyOf: [ { $ref: "#/components/schemas/Quote" }, { type: "null" } ] }
+        provider: { anyOf: [ { $ref: "#/components/schemas/Provider" }, { type: "null" } ] }
+        queried_at: { type: [string, "null"], format: date-time }
         note: { type: [string, "null"] }
 
     Flag:
       type: object
-      required: [id, rule_id, rule_version, title, severity, outcome, review_status, sac_refs, degraded_level, still_hit, created_at, updated_at]
+      required: [id, rule_id, rule_version, title, severity, outcome, review_status, sac_refs, degraded_level, still_hit, missing_requirements, paths_count, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         rule_id: { type: string, pattern: "^[A-Z]{2,4}-[0-9]{2}$" }
@@ -1104,6 +1397,8 @@ components:
         sac_refs: { type: array, items: { type: string } }
         degraded_level: { type: integer, minimum: 0, maximum: 4 }
         still_hit: { type: boolean, description: 最近一次规则运行是否仍命中 }
+        missing_requirements: { type: array, items: { type: string }, description: outcome=data_insufficient 时缺失的数据类型 }
+        paths_count: { type: integer, description: 命中的路径总数（详情只返回最短的前 5 条） }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -1111,10 +1406,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/Flag"
         - type: object
-          required: [path, evidence, reviews, explanation]
+          required: [path, alt_paths, evidence, reviews, explanation]
           properties:
             explanation: { type: string, description: 规则 YAML 的 explanation 模板，填入命中实体名称 }
-            path: { type: array, items: { $ref: "#/components/schemas/PathStep" } }
+            path: { type: array, items: { $ref: "#/components/schemas/PathStep" }, description: 最短路径 }
+            alt_paths:
+              type: array
+              description: 其他路径（最多 4 条）
+              items: { type: array, items: { $ref: "#/components/schemas/PathStep" } }
             evidence: { type: array, items: { $ref: "#/components/schemas/EvidenceItem" } }
             reviews: { type: array, items: { $ref: "#/components/schemas/Review" } }
 
@@ -1129,22 +1428,28 @@ components:
 
     ReviewDecisionInput:
       type: string
-      enum: [confirm, dismiss, comment]
+      enum: [confirm, dismiss, comment, acknowledge]
+
+    DismissCategory:
+      type: string
+      enum: [already_disclosed, different_person, registry_no_relation, extraction_error, other]
 
     FlagReviewCreate:
       type: object
       additionalProperties: false
       required: [decision, reason]
+      description: dismiss 必须带 dismiss_category，其他 decision 不得带；acknowledge 只用于 outcome=data_insufficient
       properties:
         decision: { $ref: "#/components/schemas/ReviewDecisionInput" }
         reason: { type: string, minLength: 1, maxLength: 4000 }
+        dismiss_category: { $ref: "#/components/schemas/DismissCategory" }
 
     CandidateReviewCreate:
       type: object
       additionalProperties: false
       required: [decision, reason]
       properties:
-        decision: { $ref: "#/components/schemas/ReviewDecisionInput" }
+        decision: { type: string, enum: [confirm, dismiss, comment] }
         reason: { type: string, minLength: 1, maxLength: 4000 }
 
     UserRef:
@@ -1159,9 +1464,10 @@ components:
       required: [id, target_type, target_id, decision, reason, reviewer, created_at]
       properties:
         id: { type: string, format: uuid }
-        target_type: { type: string, enum: [flag, entity_candidate, export] }
+        target_type: { type: string, enum: [flag, entity_candidate, export, project] }
         target_id: { type: string, format: uuid }
-        decision: { type: string, enum: [confirm, dismiss, comment, approve_export] }
+        decision: { type: string, enum: [confirm, dismiss, comment, acknowledge, approve_export, complete_review] }
+        dismiss_category: { anyOf: [ { $ref: "#/components/schemas/DismissCategory" }, { type: "null" } ] }
         reason: { type: string }
         reviewer: { $ref: "#/components/schemas/UserRef" }
         created_at: { type: string, format: date-time }

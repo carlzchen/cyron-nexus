@@ -40,6 +40,13 @@ class ErrorCode(
             "LLM_OUTPUT_INVALID",
             "NOT_IMPLEMENTED",
             "INTERNAL_ERROR",
+            "SELF_REVIEW_FORBIDDEN",
+            "PENDING_CANDIDATES_REMAIN",
+            "RULES_RERUNNING",
+            "PROJECT_HAS_REVIEWS",
+            "MEMBER_NOT_FOUND",
+            "NO_ACTIVE_RUN",
+            "RULE_RUN_NOT_FOUND",
         ]
     ]
 ):
@@ -71,6 +78,13 @@ class ErrorCode(
         "LLM_OUTPUT_INVALID",
         "NOT_IMPLEMENTED",
         "INTERNAL_ERROR",
+        "SELF_REVIEW_FORBIDDEN",
+        "PENDING_CANDIDATES_REMAIN",
+        "RULES_RERUNNING",
+        "PROJECT_HAS_REVIEWS",
+        "MEMBER_NOT_FOUND",
+        "NO_ACTIVE_RUN",
+        "RULE_RUN_NOT_FOUND",
     ]
 
 
@@ -181,7 +195,7 @@ class ProjectCreate(BaseModel):
         extra="forbid",
     )
     exchange: Exchange
-    external_ref: str = Field(..., max_length=64, min_length=1)
+    external_ref: str = Field(..., pattern="^[A-Za-z0-9_-]{1,64}$")
     group_id: UUID
     title: str | None = Field(
         None, description="缺省为发行人全称", max_length=200, min_length=1
@@ -202,12 +216,21 @@ class Project(BaseModel):
     status: ProjectStatus
     status_reason: str | None = None
     degraded_level: int = Field(..., ge=0, le=4)
+    completeness: Literal["complete", "incomplete"] = Field(
+        ..., description="incomplete 时见 GET /projects/{id}/issues"
+    )
+    current_run_no: int = Field(..., ge=0)
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
 
 class ProjectCounts(BaseModel):
     documents: int
+    documents_parsed: int
+    documents_extracted: int
+    flags_unacknowledged: int = Field(
+        ..., description="未 acknowledge 的 data_insufficient 红旗"
+    )
     facts: int
     flags_open: int
     flags_total: int
@@ -290,22 +313,105 @@ class PipelineStep(
 
 
 class PipelineTaskStatus(
-    RootModel[Literal["queued", "running", "succeeded", "failed", "dead"]]
+    RootModel[
+        Literal[
+            "queued", "running", "succeeded", "failed", "dead", "skipped", "cancelled"
+        ]
+    ]
 ):
-    root: Literal["queued", "running", "succeeded", "failed", "dead"]
+    root: Literal[
+        "queued", "running", "succeeded", "failed", "dead", "skipped", "cancelled"
+    ]
 
 
-class PipelineTask(BaseModel):
+class TaskErrorCode(
+    RootModel[
+        Literal[
+            "http_error",
+            "timeout",
+            "circuit_open",
+            "parse_failed",
+            "llm_output_invalid",
+            "local_model_unavailable",
+            "upstream_unavailable",
+            "oom",
+            "internal",
+        ]
+    ]
+):
+    root: Literal[
+        "http_error",
+        "timeout",
+        "circuit_open",
+        "parse_failed",
+        "llm_output_invalid",
+        "local_model_unavailable",
+        "upstream_unavailable",
+        "oom",
+        "internal",
+    ]
+
+
+class DocumentRef(BaseModel):
     id: UUID
-    step: PipelineStep
-    task_key: str
-    status: PipelineTaskStatus
-    attempts: int
-    last_error: str | None = None
-    started_at: AwareDatetime | None = None
-    finished_at: AwareDatetime | None = None
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
+    title: str
+
+
+class ReasonBody(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    reason: str = Field(..., max_length=4000, min_length=1)
+
+
+class OrgUser(BaseModel):
+    user_id: UUID
+    display_name: str
+    email: str
+    roles: list[Role]
+
+
+class OrgUserPage(BaseModel):
+    items: list[OrgUser]
+    page: int
+    size: int
+    total: int
+
+
+class DegradeReason(BaseModel):
+    level: int = Field(..., ge=1, le=4)
+    component: str = Field(
+        ...,
+        description="熔断器名或组件名：deepseek、neo4j、model_server、mineru、qcc_mcp……",
+    )
+    reason: str
+    at: AwareDatetime
+
+
+class MissingDocument(BaseModel):
+    title: str
+    url: str | None = None
+    reason: Literal[
+        "http_error", "timeout", "circuit_open", "unsupported_type", "too_large"
+    ]
+    run_no: int
+
+
+class PagesNeedingAttentionItem(BaseModel):
+    document: DocumentRef
+    count: int
+
+
+class RuleCoverage(BaseModel):
+    rule_id: str
+    title: str
+    targets: int = Field(..., description="被检查的对象数（如交易对手数）")
+    targets_with_data: int = Field(
+        ..., description="其中有足够数据可判断的对象数（交易对手一侧有股权或任职数据）"
+    )
+    hits: int
+    data_insufficient: int
+    layers: dict[str, int] = Field(..., description="provider → 使用次数")
 
 
 class DocSource(RootModel[Literal["sse", "szse", "bse", "hkex", "upload"]]):
@@ -455,6 +561,10 @@ class EntityRef(BaseModel):
     uscc: str | None = None
 
 
+class Bbox(RootModel[list[float]]):
+    root: list[float] = Field(..., max_length=4, min_length=4)
+
+
 class Quote(BaseModel):
     document_id: UUID
     document_title: str | None = None
@@ -462,6 +572,10 @@ class Quote(BaseModel):
     page_end: int
     printed_page: str | None = None
     text: str
+    bboxes: list[Bbox] | None = Field(
+        None,
+        description="可选：引用在页面图像上的坐标框 [x0, y0, x1, y1]（PDF 点坐标），解析器能给出时填写",
+    )
 
 
 class Fact(BaseModel):
@@ -615,8 +729,13 @@ class PathStep(BaseModel):
     rel_type: RelType
     src: UUID
     dst: UUID
+    src_ref: EntityRef
+    dst_ref: EntityRef
     provider: Provider
     fact_ids: list[UUID]
+    props: dict[str, Any] = Field(
+        ..., description="同 GraphEdge.props（持股比例、年度、职务等）"
+    )
 
 
 class EvidenceItem(BaseModel):
@@ -624,6 +743,8 @@ class EvidenceItem(BaseModel):
     fact_id: UUID | None = None
     txn_id: UUID | None = None
     quote: Quote | None = None
+    provider: Provider | None = None
+    queried_at: AwareDatetime | None = None
     note: str | None = None
 
 
@@ -640,6 +761,12 @@ class Flag(BaseModel):
     sac_refs: list[str]
     degraded_level: int = Field(..., ge=0, le=4)
     still_hit: bool = Field(..., description="最近一次规则运行是否仍命中")
+    missing_requirements: list[str] = Field(
+        ..., description="outcome=data_insufficient 时缺失的数据类型"
+    )
+    paths_count: int = Field(
+        ..., description="命中的路径总数（详情只返回最短的前 5 条）"
+    )
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
@@ -651,23 +778,50 @@ class FlagPage(BaseModel):
     total: int
 
 
-class ReviewDecisionInput(RootModel[Literal["confirm", "dismiss", "comment"]]):
-    root: Literal["confirm", "dismiss", "comment"]
+class ReviewDecisionInput(
+    RootModel[Literal["confirm", "dismiss", "comment", "acknowledge"]]
+):
+    root: Literal["confirm", "dismiss", "comment", "acknowledge"]
+
+
+class DismissCategory(
+    RootModel[
+        Literal[
+            "already_disclosed",
+            "different_person",
+            "registry_no_relation",
+            "extraction_error",
+            "other",
+        ]
+    ]
+):
+    root: Literal[
+        "already_disclosed",
+        "different_person",
+        "registry_no_relation",
+        "extraction_error",
+        "other",
+    ]
 
 
 class FlagReviewCreate(BaseModel):
+    """
+    dismiss 必须带 dismiss_category，其他 decision 不得带；acknowledge 只用于 outcome=data_insufficient
+    """
+
     model_config = ConfigDict(
         extra="forbid",
     )
     decision: ReviewDecisionInput
     reason: str = Field(..., max_length=4000, min_length=1)
+    dismiss_category: DismissCategory | None = None
 
 
 class CandidateReviewCreate(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    decision: ReviewDecisionInput
+    decision: Literal["confirm", "dismiss", "comment"]
     reason: str = Field(..., max_length=4000, min_length=1)
 
 
@@ -678,9 +832,17 @@ class UserRef(BaseModel):
 
 class Review(BaseModel):
     id: UUID
-    target_type: Literal["flag", "entity_candidate", "export"]
+    target_type: Literal["flag", "entity_candidate", "export", "project"]
     target_id: UUID
-    decision: Literal["confirm", "dismiss", "comment", "approve_export"]
+    decision: Literal[
+        "confirm",
+        "dismiss",
+        "comment",
+        "acknowledge",
+        "approve_export",
+        "complete_review",
+    ]
+    dismiss_category: DismissCategory | None = None
     reason: str
     reviewer: UserRef
     created_at: AwareDatetime
@@ -730,13 +892,59 @@ class Problem(BaseModel):
 
 
 class ProjectExistsProblem(Problem):
-    existing_project_id: UUID
+    existing_project_id: UUID | None = None
+
+
+class PipelineTask(BaseModel):
+    id: UUID
+    run_no: int
+    step: PipelineStep
+    document: DocumentRef | None = None
+    error_code: TaskErrorCode | None = None
+    task_key: str
+    status: PipelineTaskStatus
+    attempts: int
+    last_error: str | None = Field(
+        None, description="面向用户的错误摘要（已脱敏）；原始异常只在日志中"
+    )
+    started_at: AwareDatetime | None = None
+    finished_at: AwareDatetime | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class ProjectIssues(BaseModel):
+    completeness: Literal["complete", "incomplete"]
+    missing_documents: list[MissingDocument]
+    failed_tasks: list[PipelineTask]
+    skipped_tasks: list[PipelineTask]
+    pages_needing_attention: list[PagesNeedingAttentionItem]
+    degrade_reasons: list[DegradeReason]
+
+
+class RuleRunSummary(BaseModel):
+    rule_run_id: UUID
+    rule_set_code: str
+    rule_set_version: str
+    status: Literal["running", "succeeded", "failed"]
+    backend: GraphBackend
+    degraded_level: int
+    started_at: AwareDatetime
+    finished_at: AwareDatetime | None = None
+    coverage: list[RuleCoverage]
+
+
+class CandidateReviewResult(BaseModel):
+    review: Review
+    flags_created: int
+    flags_retired: int
 
 
 class FlagDetail(Flag):
     explanation: str = Field(
         ..., description="规则 YAML 的 explanation 模板，填入命中实体名称"
     )
-    path: list[PathStep]
+    path: list[PathStep] = Field(..., description="最短路径")
+    alt_paths: list[list[PathStep]] = Field(..., description="其他路径（最多 4 条）")
     evidence: list[EvidenceItem]
     reviews: list[Review]

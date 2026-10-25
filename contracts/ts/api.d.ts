@@ -48,7 +48,7 @@ export interface paths {
         /** 当前用户可见的项目（按 updated_at 倒序） */
         get: operations["listProjects"];
         put?: never;
-        /** 新建尽调项目（需要 analyst；group 必须是用户所属项目组） */
+        /** 新建尽调项目并自动发起第 1 次运行（需要 analyst；group 必须是用户所属项目组；创建者自动成为 analyst 成员） */
         post: operations["createProject"];
         delete?: never;
         options?: never;
@@ -68,7 +68,8 @@ export interface paths {
         get: operations["getProject"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** 软删除项目（需要 org_admin 或项目创建者；没有运行中的流程；已有复核记录的项目不能删除） */
+        delete: operations["deleteProject"];
         options?: never;
         head?: never;
         patch?: never;
@@ -85,8 +86,27 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 发起（或继续）核查流程；需要 analyst；状态必须为 created / partial / done */
+        /** 发起（或继续）核查流程；需要 analyst；状态必须为 created / partial / done / failed（failed 从失败步骤重新开始） */
         post: operations["startRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/runs/current:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消当前运行（需要 analyst；写审计）。已完成的步骤结果保留，项目状态回到 partial */
+        post: operations["cancelRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -104,7 +124,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 复核完成（需要 reviewer 且在项目复核人名单内；所有 outcome=hit 的红旗必须已复核） */
+        /**
+         * 复核完成（名单内 reviewer）。前提：所有 outcome=hit 的红旗已 confirm/dismiss；所有 outcome=data_insufficient
+         *     的红旗已 acknowledge；没有 pending 的疑似同一人候选。成功时写一条 target_type=project、decision=complete_review 的复核记录
+         */
         post: operations["completeReview"];
         delete?: never;
         options?: never;
@@ -123,8 +146,48 @@ export interface paths {
         };
         get: operations["listProjectMembers"];
         put?: never;
-        /** 添加成员（需要 org_admin，或该项目的创建者）；被添加用户必须属于同一机构 */
+        /**
+         * 添加成员（需要 org_admin，或该项目的创建者）。被添加用户必须属于同一机构；member_role=reviewer 时该用户必须有
+         *     reviewer 角色，且不能是本项目创建者或 analyst 成员（SELF_REVIEW_FORBIDDEN）。写审计
+         */
         post: operations["addProjectMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/members/{member_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 移除成员（需要 org_admin 或项目创建者；不能移除创建者；写审计） */
+        delete: operations["removeProjectMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/org/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本机构用户（用于选择项目成员）；需要 analyst 或 org_admin */
+        get: operations["listOrgUsers"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -187,6 +250,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/tasks/{task_id}:skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接受某个 failed/dead 任务的缺失（需要 analyst，必须填理由，写审计）；项目 completeness 保持 incomplete */
+        post: operations["skipPipelineTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 数据完整性问题汇总：缺失文件、失败/跳过的任务、需人工处理的页面、最近一次运行的降级原因 */
+        get: operations["getProjectIssues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/rule-runs/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 最近一次规则运行及每条规则的数据覆盖率（红旗为空时前端必须展示覆盖率，不能只显示"无红旗"） */
+        get: operations["getLatestRuleRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/documents": {
         parameters: {
             query?: never;
@@ -236,7 +357,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 原文件预签名下载地址（有效 10 分钟） */
+        /** 原文件预签名下载地址（公开文档 10 分钟，私有资料 60 秒，签发写审计）；page 参数会附加 */
         get: operations["getDocumentFile"];
         put?: never;
         post?: never;
@@ -371,7 +492,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 复核红旗（需要 reviewer 且在项目复核人名单内；项目状态必须是 reviewing） */
+        /**
+         * 复核红旗。comment：analyst 或 reviewer；confirm / dismiss（必须带 dismiss_category）/ acknowledge（用于 data_insufficient）：
+         *     名单内 reviewer。项目状态必须是 reviewing；规则重跑期间返回 RULES_RERUNNING
+         */
         post: operations["reviewFlag"];
         delete?: never;
         options?: never;
@@ -410,7 +534,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 确认或驳回候选（需要 reviewer；项目状态必须是 reviewing）；confirm 后重跑受影响规则 */
+        /** 确认或驳回候选（名单内 reviewer；项目状态 reviewing）。confirm 后同步重跑规则，响应附带红旗变化 */
         post: operations["reviewCandidate"];
         delete?: never;
         options?: never;
@@ -439,7 +563,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ErrorCode: "UNAUTHORIZED" | "TOKEN_EXPIRED" | "FORBIDDEN" | "VALIDATION_ERROR" | "RATE_LIMITED" | "PROJECT_NOT_FOUND" | "PROJECT_EXISTS" | "INVALID_PROJECT_STATE" | "PIPELINE_RUNNING" | "OPEN_FLAGS_REMAIN" | "MEMBER_EXISTS" | "USER_NOT_FOUND" | "GROUP_NOT_FOUND" | "DOCUMENT_NOT_FOUND" | "PAGE_NOT_FOUND" | "TASK_NOT_FOUND" | "INVALID_TASK_STATE" | "FLAG_NOT_FOUND" | "CANDIDATE_NOT_FOUND" | "EDGE_NOT_FOUND" | "ENTITY_NOT_FOUND" | "ISSUER_NOT_FOUND" | "UPSTREAM_UNAVAILABLE" | "LOCAL_MODEL_UNAVAILABLE" | "LLM_OUTPUT_INVALID" | "NOT_IMPLEMENTED" | "INTERNAL_ERROR";
+        ErrorCode: "UNAUTHORIZED" | "TOKEN_EXPIRED" | "FORBIDDEN" | "VALIDATION_ERROR" | "RATE_LIMITED" | "PROJECT_NOT_FOUND" | "PROJECT_EXISTS" | "INVALID_PROJECT_STATE" | "PIPELINE_RUNNING" | "OPEN_FLAGS_REMAIN" | "MEMBER_EXISTS" | "USER_NOT_FOUND" | "GROUP_NOT_FOUND" | "DOCUMENT_NOT_FOUND" | "PAGE_NOT_FOUND" | "TASK_NOT_FOUND" | "INVALID_TASK_STATE" | "FLAG_NOT_FOUND" | "CANDIDATE_NOT_FOUND" | "EDGE_NOT_FOUND" | "ENTITY_NOT_FOUND" | "ISSUER_NOT_FOUND" | "UPSTREAM_UNAVAILABLE" | "LOCAL_MODEL_UNAVAILABLE" | "LLM_OUTPUT_INVALID" | "NOT_IMPLEMENTED" | "INTERNAL_ERROR" | "SELF_REVIEW_FORBIDDEN" | "PENDING_CANDIDATES_REMAIN" | "RULES_RERUNNING" | "PROJECT_HAS_REVIEWS" | "MEMBER_NOT_FOUND" | "NO_ACTIVE_RUN" | "RULE_RUN_NOT_FOUND";
         Problem: {
             /** @description 固定为 https://nexus.local/errors/<code 小写> */
             type: string;
@@ -456,7 +580,7 @@ export interface components {
         };
         ProjectExistsProblem: components["schemas"]["Problem"] & {
             /** Format: uuid */
-            existing_project_id: string;
+            existing_project_id?: string;
         };
         Health: {
             /** @enum {string} */
@@ -541,6 +665,12 @@ export interface components {
             status: components["schemas"]["ProjectStatus"];
             status_reason?: string | null;
             degraded_level: number;
+            /**
+             * @description incomplete 时见 GET /projects/{id}/issues
+             * @enum {string}
+             */
+            completeness: "complete" | "incomplete";
+            current_run_no: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -548,6 +678,10 @@ export interface components {
         };
         ProjectCounts: {
             documents: number;
+            documents_parsed: number;
+            documents_extracted: number;
+            /** @description 未 acknowledge 的 data_insufficient 红旗 */
+            flags_unacknowledged: number;
             facts: number;
             flags_open: number;
             flags_total: number;
@@ -599,14 +733,20 @@ export interface components {
         /** @enum {string} */
         PipelineStep: "ingest" | "parse" | "extract" | "resolve" | "enrich" | "graph" | "rules" | "draft" | "vault_import";
         /** @enum {string} */
-        PipelineTaskStatus: "queued" | "running" | "succeeded" | "failed" | "dead";
+        PipelineTaskStatus: "queued" | "running" | "succeeded" | "failed" | "dead" | "skipped" | "cancelled";
+        /** @enum {string} */
+        TaskErrorCode: "http_error" | "timeout" | "circuit_open" | "parse_failed" | "llm_output_invalid" | "local_model_unavailable" | "upstream_unavailable" | "oom" | "internal";
         PipelineTask: {
             /** Format: uuid */
             id: string;
+            run_no: number;
             step: components["schemas"]["PipelineStep"];
+            document?: components["schemas"]["DocumentRef"] | null;
+            error_code?: components["schemas"]["TaskErrorCode"] | null;
             task_key: string;
             status: components["schemas"]["PipelineTaskStatus"];
             attempts: number;
+            /** @description 面向用户的错误摘要（已脱敏）；原始异常只在日志中 */
             last_error?: string | null;
             /** Format: date-time */
             started_at?: string | null;
@@ -616,6 +756,88 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        DocumentRef: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        ReasonBody: {
+            reason: string;
+        };
+        OrgUser: {
+            /** Format: uuid */
+            user_id: string;
+            display_name: string;
+            email: string;
+            roles: components["schemas"]["Role"][];
+        };
+        OrgUserPage: {
+            items: components["schemas"]["OrgUser"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        DegradeReason: {
+            level: number;
+            /** @description 熔断器名或组件名：deepseek、neo4j、model_server、mineru、qcc_mcp…… */
+            component: string;
+            reason: string;
+            /** Format: date-time */
+            at: string;
+        };
+        MissingDocument: {
+            title: string;
+            url?: string | null;
+            /** @enum {string} */
+            reason: "http_error" | "timeout" | "circuit_open" | "unsupported_type" | "too_large";
+            run_no: number;
+        };
+        ProjectIssues: {
+            /** @enum {string} */
+            completeness: "complete" | "incomplete";
+            missing_documents: components["schemas"]["MissingDocument"][];
+            failed_tasks: components["schemas"]["PipelineTask"][];
+            skipped_tasks: components["schemas"]["PipelineTask"][];
+            pages_needing_attention: {
+                document: components["schemas"]["DocumentRef"];
+                count: number;
+            }[];
+            degrade_reasons: components["schemas"]["DegradeReason"][];
+        };
+        RuleCoverage: {
+            rule_id: string;
+            title: string;
+            /** @description 被检查的对象数（如交易对手数） */
+            targets: number;
+            /** @description 其中有足够数据可判断的对象数（交易对手一侧有股权或任职数据） */
+            targets_with_data: number;
+            hits: number;
+            data_insufficient: number;
+            /** @description provider → 使用次数 */
+            layers: {
+                [key: string]: number;
+            };
+        };
+        RuleRunSummary: {
+            /** Format: uuid */
+            rule_run_id: string;
+            rule_set_code: string;
+            rule_set_version: string;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            backend: components["schemas"]["GraphBackend"];
+            degraded_level: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            coverage: components["schemas"]["RuleCoverage"][];
+        };
+        CandidateReviewResult: {
+            review: components["schemas"]["Review"];
+            flags_created: number;
+            flags_retired: number;
         };
         /** @enum {string} */
         DocSource: "sse" | "szse" | "bse" | "hkex" | "upload";
@@ -687,6 +909,8 @@ export interface components {
             page_end: number;
             printed_page?: string | null;
             text: string;
+            /** @description 可选：引用在页面图像上的坐标框 [x0, y0, x1, y1]（PDF 点坐标），解析器能给出时填写 */
+            bboxes?: number[][];
         };
         Fact: {
             /** Format: uuid */
@@ -788,8 +1012,14 @@ export interface components {
             src: string;
             /** Format: uuid */
             dst: string;
+            src_ref: components["schemas"]["EntityRef"];
+            dst_ref: components["schemas"]["EntityRef"];
             provider: components["schemas"]["Provider"];
             fact_ids: string[];
+            /** @description 同 GraphEdge.props（持股比例、年度、职务等） */
+            props: {
+                [key: string]: unknown;
+            };
         };
         EvidenceItem: {
             /** @enum {string} */
@@ -799,6 +1029,9 @@ export interface components {
             /** Format: uuid */
             txn_id?: string | null;
             quote?: components["schemas"]["Quote"] | null;
+            provider?: components["schemas"]["Provider"] | null;
+            /** Format: date-time */
+            queried_at?: string | null;
             note?: string | null;
         };
         Flag: {
@@ -817,6 +1050,10 @@ export interface components {
             degraded_level: number;
             /** @description 最近一次规则运行是否仍命中 */
             still_hit: boolean;
+            /** @description outcome=data_insufficient 时缺失的数据类型 */
+            missing_requirements: string[];
+            /** @description 命中的路径总数（详情只返回最短的前 5 条） */
+            paths_count: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -825,7 +1062,10 @@ export interface components {
         FlagDetail: components["schemas"]["Flag"] & {
             /** @description 规则 YAML 的 explanation 模板，填入命中实体名称 */
             explanation: string;
+            /** @description 最短路径 */
             path: components["schemas"]["PathStep"][];
+            /** @description 其他路径（最多 4 条） */
+            alt_paths: components["schemas"]["PathStep"][][];
             evidence: components["schemas"]["EvidenceItem"][];
             reviews: components["schemas"]["Review"][];
         };
@@ -836,13 +1076,18 @@ export interface components {
             total: number;
         };
         /** @enum {string} */
-        ReviewDecisionInput: "confirm" | "dismiss" | "comment";
+        ReviewDecisionInput: "confirm" | "dismiss" | "comment" | "acknowledge";
+        /** @enum {string} */
+        DismissCategory: "already_disclosed" | "different_person" | "registry_no_relation" | "extraction_error" | "other";
+        /** @description dismiss 必须带 dismiss_category，其他 decision 不得带；acknowledge 只用于 outcome=data_insufficient */
         FlagReviewCreate: {
             decision: components["schemas"]["ReviewDecisionInput"];
             reason: string;
+            dismiss_category?: components["schemas"]["DismissCategory"];
         };
         CandidateReviewCreate: {
-            decision: components["schemas"]["ReviewDecisionInput"];
+            /** @enum {string} */
+            decision: "confirm" | "dismiss" | "comment";
             reason: string;
         };
         UserRef: {
@@ -854,11 +1099,12 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            target_type: "flag" | "entity_candidate" | "export";
+            target_type: "flag" | "entity_candidate" | "export" | "project";
             /** Format: uuid */
             target_id: string;
             /** @enum {string} */
-            decision: "confirm" | "dismiss" | "comment" | "approve_export";
+            decision: "confirm" | "dismiss" | "comment" | "acknowledge" | "approve_export" | "complete_review";
+            dismiss_category?: components["schemas"]["DismissCategory"] | null;
             reason: string;
             reviewer: components["schemas"]["UserRef"];
             /** Format: date-time */
@@ -975,7 +1221,8 @@ export interface operations {
     searchIssuers: {
         parameters: {
             query: {
-                exchange: components["schemas"]["Exchange"];
+                /** @description 缺省时同时搜索 M1 支持的交易所（sse、szse） */
+                exchange?: components["schemas"]["Exchange"];
                 q: string;
                 page?: components["parameters"]["Page"];
                 size?: components["parameters"]["Size"];
@@ -997,6 +1244,15 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             422: components["responses"]["ValidationError"];
+            /** @description NOT_IMPLEMENTED（M1 指定 bse 或 hkex） */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             502: components["responses"]["UpstreamError"];
         };
     };
@@ -1049,7 +1305,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description 同一机构已有该发行人的项目（code=PROJECT_EXISTS） */
+            /** @description PROJECT_EXISTS。只有调用者有权访问已有项目时才返回 existing_project_id（review S7） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1059,6 +1315,15 @@ export interface operations {
                 };
             };
             422: components["responses"]["ValidationError"];
+            /** @description NOT_IMPLEMENTED（M1 的 confidentiality=restricted，或 exchange 为 bse/hkex） */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             502: components["responses"]["UpstreamError"];
         };
     };
@@ -1084,6 +1349,38 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ProjectNotFound"];
+            /** @description PIPELINE_RUNNING / PROJECT_HAS_REVIEWS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     startRun: {
@@ -1120,6 +1417,40 @@ export interface operations {
             };
         };
     };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunAccepted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ProjectNotFound"];
+            /** @description NO_ACTIVE_RUN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     completeReview: {
         parameters: {
             query?: never;
@@ -1143,7 +1474,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ProjectNotFound"];
-            /** @description INVALID_PROJECT_STATE（状态不是 reviewing）或 OPEN_FLAGS_REMAIN（detail 给出数量） */
+            /** @description INVALID_PROJECT_STATE / OPEN_FLAGS_REMAIN / PENDING_CANDIDATES_REMAIN / RULES_RERUNNING（detail 给出数量） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1213,7 +1544,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description MEMBER_EXISTS */
+            /** @description MEMBER_EXISTS / SELF_REVIEW_FORBIDDEN */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1223,6 +1554,65 @@ export interface operations {
                 };
             };
             422: components["responses"]["ValidationError"];
+        };
+    };
+    removeProjectMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description PROJECT_NOT_FOUND / MEMBER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOrgUsers: {
+        parameters: {
+            query?: {
+                role?: components["schemas"]["Role"];
+                q?: string;
+                page?: components["parameters"]["Page"];
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgUserPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getProjectHistory: {
@@ -1318,6 +1708,110 @@ export interface operations {
             };
         };
     };
+    skipPipelineTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineTask"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description PROJECT_NOT_FOUND / TASK_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description INVALID_TASK_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    getProjectIssues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectIssues"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    getLatestRuleRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleRunSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / RULE_RUN_NOT_FOUND（还没有运行过规则） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listProjectDocuments: {
         parameters: {
             query?: never;
@@ -1378,7 +1872,9 @@ export interface operations {
     };
     getDocumentFile: {
         parameters: {
-            query?: never;
+            query?: {
+                page?: number;
+            };
             header?: never;
             path: {
                 project_id: components["parameters"]["ProjectId"];
@@ -1643,7 +2139,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description INVALID_PROJECT_STATE */
+            /** @description INVALID_PROJECT_STATE / RULES_RERUNNING / SELF_REVIEW_FORBIDDEN */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1705,7 +2201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Review"];
+                    "application/json": components["schemas"]["CandidateReviewResult"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1719,7 +2215,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description INVALID_PROJECT_STATE */
+            /** @description INVALID_PROJECT_STATE / RULES_RERUNNING / SELF_REVIEW_FORBIDDEN */
             409: {
                 headers: {
                     [name: string]: unknown;

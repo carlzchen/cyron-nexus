@@ -17,19 +17,25 @@ os.environ.setdefault("NEXUS_LLM_FAKE", "true")
 
 @pytest.fixture(scope="session")
 def pg_urls() -> Iterator[dict[str, str]]:
-    """Start pgvector/pgvector:pg16, apply all migrations, create role nexus_app.
-    Yields {"owner": ..., "app": ...} SQLAlchemy URLs and exports NEXUS_DATABASE_URL / NEXUS_DATABASE_OWNER_URL."""
+    """Start pgvector/pgvector:pg16 as superuser, run nexus_common.bootstrap.bootstrap_cluster (non-superuser
+    owner), apply migrations, load rule sets. Yields SQLAlchemy URLs {"owner", "app"} and exports
+    NEXUS_DATABASE_URL / NEXUS_DATABASE_OWNER_URL. "owner" is subject to FORCE RLS like the app role."""
     from testcontainers.postgres import PostgresContainer
 
+    from nexus_common.bootstrap import bootstrap_cluster, load_rulesets
     from nexus_common.config import get_settings
     from nexus_common.db.migrate import apply_all
 
     with PostgresContainer(
-        "pgvector/pgvector:pg16", username="nexus_owner", password="owner", dbname="nexus", driver="psycopg"
+        "pgvector/pgvector:pg16", username="postgres", password="su", dbname="postgres", driver="psycopg"
     ) as c:
-        owner = c.get_connection_url()
+        su = c.get_connection_url()
+        bootstrap_cluster(su, owner_password="owner")
+        base = su.rsplit("@", 1)[1].rsplit("/", 1)[0]
+        owner = f"postgresql+psycopg://nexus_owner:owner@{base}/nexus"
+        app_url = f"postgresql+psycopg://nexus_app:app@{base}/nexus"
         apply_all(owner, app_role_password="app")
-        app_url = owner.replace("nexus_owner:owner@", "nexus_app:app@")
+        load_rulesets(owner)
         os.environ["NEXUS_DATABASE_OWNER_URL"] = owner
         os.environ["NEXUS_DATABASE_URL"] = app_url
         get_settings.cache_clear()

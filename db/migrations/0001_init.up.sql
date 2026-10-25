@@ -98,10 +98,10 @@ CREATE TABLE entities (
   CHECK (kind = 'person' OR person_scope_key IS NULL),
   CHECK (kind <> 'person' OR (uscc IS NULL AND hk_cr_no IS NULL AND lei IS NULL))
 );
-CREATE UNIQUE INDEX entities_uscc_uq  ON entities (uscc)     WHERE uscc IS NOT NULL AND is_deleted = 0;
-CREATE UNIQUE INDEX entities_hkcr_uq  ON entities (hk_cr_no) WHERE hk_cr_no IS NOT NULL AND is_deleted = 0;
-CREATE UNIQUE INDEX entities_lei_uq   ON entities (lei)      WHERE lei IS NOT NULL AND is_deleted = 0;
-CREATE UNIQUE INDEX entities_person_uq ON entities (person_scope_key, name)
+CREATE UNIQUE INDEX entities_uscc_uq  ON entities (COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid), uscc)     WHERE uscc IS NOT NULL AND is_deleted = 0;
+CREATE UNIQUE INDEX entities_hkcr_uq  ON entities (COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid), hk_cr_no) WHERE hk_cr_no IS NOT NULL AND is_deleted = 0;
+CREATE UNIQUE INDEX entities_lei_uq   ON entities (COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid), lei)      WHERE lei IS NOT NULL AND is_deleted = 0;
+CREATE UNIQUE INDEX entities_person_uq ON entities (COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid), person_scope_key, name)
   WHERE kind = 'person' AND is_deleted = 0;
 CREATE INDEX entities_name_idx ON entities (name);
 CREATE INDEX entities_org_idx  ON entities (org_id);
@@ -137,6 +137,8 @@ CREATE TABLE projects (
                    ('created','ingesting','parsing','extracting','enriching','graphing','ruling',
                     'reviewing','drafting','done','partial','failed')),
   degraded_level   smallint NOT NULL DEFAULT 0 CHECK (degraded_level BETWEEN 0 AND 4),
+  completeness     text NOT NULL DEFAULT 'complete' CHECK (completeness IN ('complete','incomplete')),
+  current_run_no   integer NOT NULL DEFAULT 0 CHECK (current_run_no >= 0),
   status_reason    text,
   created_by text NOT NULL, updated_by text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
@@ -145,6 +147,23 @@ CREATE TABLE projects (
 );
 CREATE UNIQUE INDEX projects_issuer_uq ON projects (org_id, issuer_key) WHERE is_deleted = 0;
 CREATE INDEX projects_group_idx ON projects (org_id, group_id, updated_at DESC) WHERE is_deleted = 0;
+
+CREATE TABLE project_runs (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id        uuid NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
+  project_id    uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  run_no        integer NOT NULL CHECK (run_no >= 1),
+  status        text NOT NULL DEFAULT 'running' CHECK (status IN ('running','interrupted','succeeded','failed','cancelled')),
+  celery_id     text,
+  degrade_reasons jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{level, component, reason, at}]
+  started_at    timestamptz NOT NULL DEFAULT now(),
+  finished_at   timestamptz,
+  created_by text NOT NULL, updated_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  is_deleted smallint NOT NULL DEFAULT 0 CHECK (is_deleted IN (0,1))
+);
+CREATE UNIQUE INDEX project_runs_uq ON project_runs (project_id, run_no) WHERE is_deleted = 0;
+CREATE UNIQUE INDEX project_runs_active_uq ON project_runs (project_id) WHERE status IN ('running','interrupted') AND is_deleted = 0;
 
 CREATE TABLE project_members (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -304,9 +323,14 @@ CREATE TABLE pipeline_tasks (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id       uuid NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
   project_id   uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  run_no       integer NOT NULL CHECK (run_no >= 1),
   step         text NOT NULL CHECK (step IN ('ingest','parse','extract','resolve','enrich','graph','rules','draft','vault_import')),
-  task_key     text NOT NULL,       -- '<project_id>:<step>:<input_hash>:<version>'
-  status       text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','dead')),
+  document_id  uuid REFERENCES documents(id) ON DELETE SET NULL,   -- 按文档的步骤（parse/extract）必填
+  task_key     text NOT NULL,       -- 见 contracts/tasks.yaml
+  status       text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','dead','skipped','cancelled')),
+  error_code   text CHECK (error_code IN ('http_error','timeout','circuit_open','parse_failed','llm_output_invalid',
+                                          'local_model_unavailable','upstream_unavailable','oom','internal')),
+  result       jsonb,               -- succeeded 时保存返回值（幂等直接返回）
   attempts     smallint NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   celery_id    text,
   last_error   text,
@@ -403,6 +427,7 @@ CREATE UNIQUE INDEX entity_links_uq ON entity_links (org_id, candidate_id) WHERE
 -- ---------------------------------------------------------------- registry
 CREATE TABLE registry_facts (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id      uuid REFERENCES orgs(id) ON DELETE RESTRICT,   -- 实体为私有时必须等于实体的 org_id
   entity_id   uuid NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
   provider    text NOT NULL CHECK (provider IN ('qcc_mcp','akshare','gleif','document','fixture')),
   fact_kind   text NOT NULL CHECK (fact_kind IN ('basic','shareholder','officer','investment','ubo','parent','change_record')),
@@ -480,6 +505,7 @@ CREATE TABLE rule_runs (
   status         text NOT NULL DEFAULT 'running' CHECK (status IN ('running','succeeded','failed')),
   degraded_level smallint NOT NULL DEFAULT 0 CHECK (degraded_level BETWEEN 0 AND 4),
   graph_backend  text NOT NULL CHECK (graph_backend IN ('neo4j','pg_snapshot')),
+  coverage       jsonb NOT NULL DEFAULT '{}'::jsonb,   -- {<rule_id>: {targets, targets_with_data, layers:{provider:n}, data_insufficient}}
   started_at     timestamptz NOT NULL DEFAULT now(),
   finished_at    timestamptz,
   created_by text NOT NULL, updated_by text NOT NULL,
@@ -502,6 +528,7 @@ CREATE TABLE flags (
   path              jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{edge_key, rel_type, src, dst, fact_ids, provider}]
   evidence          jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{fact_id | txn_id, document_id, page, quote}]
   sac_refs          text[] NOT NULL DEFAULT '{}',
+  missing_requirements text[] NOT NULL DEFAULT '{}',  -- outcome = data_insufficient 时缺失的事实类型
   review_status     text NOT NULL DEFAULT 'open' CHECK (review_status IN ('open','confirmed','dismissed')),
   degraded_level    smallint NOT NULL DEFAULT 0 CHECK (degraded_level BETWEEN 0 AND 4),
   dedupe_key        text NOT NULL,    -- '<rule_id>:<subject>:<object>'
@@ -516,12 +543,14 @@ CREATE TABLE reviews (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
   project_id  uuid NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-  target_type text NOT NULL CHECK (target_type IN ('flag','entity_candidate','export')),
+  target_type text NOT NULL CHECK (target_type IN ('flag','entity_candidate','export','project')),
   target_id   uuid NOT NULL,
-  decision    text NOT NULL CHECK (decision IN ('confirm','dismiss','comment','approve_export')),
+  decision    text NOT NULL CHECK (decision IN ('confirm','dismiss','comment','acknowledge','approve_export','complete_review')),
+  dismiss_category text CHECK (dismiss_category IN ('already_disclosed','different_person','registry_no_relation','extraction_error','other')),
   reason      text NOT NULL CHECK (length(reason) BETWEEN 1 AND 4000),
   reviewer_id uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
   created_by  text NOT NULL,
+  CHECK ((decision = 'dismiss') = (dismiss_category IS NOT NULL)),
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX reviews_target_idx ON reviews (target_type, target_id, created_at);
@@ -730,7 +759,7 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'orgs','org_settings','users','project_groups','project_group_members','entities','entity_aliases',
-    'projects','project_members','documents','project_documents','pages','sections','doc_tables','chunks',
+    'projects','project_runs','project_members','documents','project_documents','pages','sections','doc_tables','chunks',
     'pipeline_tasks','extraction_runs','facts','entity_candidates','entity_links','registry_facts',
     'graph_edges','rule_sets','rule_runs','flags','dd_templates','exports','qa_sessions',
     'bank_statement_mappings','bank_accounts','bank_imports','bank_transactions','eval_runs']
@@ -743,28 +772,100 @@ BEGIN
   END LOOP;
 END $$;
 
--- ---------------------------------------------------------------- row level security
--- 应用连接角色不得是表 owner / superuser；迁移由 owner 角色执行。
--- 严格机构表：只能看本机构
+-- ---------------------------------------------------------------- org consistency triggers
+-- 派生行的 org_id 必须等于父文档的 org_id（防止私有派生数据被写成公开）
+CREATE OR REPLACE FUNCTION enforce_doc_org() RETURNS trigger AS $$
+DECLARE d uuid;
+BEGIN
+  SELECT org_id INTO d FROM documents WHERE id = NEW.document_id;
+  IF NEW.org_id IS DISTINCT FROM d THEN
+    RAISE EXCEPTION '%.org_id must equal documents.org_id', TG_TABLE_NAME USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+-- 涉及私有实体的边/候选/工商事实必须带 org_id，且只能是该实体所属机构
+CREATE OR REPLACE FUNCTION enforce_entity_org() RETURNS trigger AS $$
+DECLARE ids uuid[]; bad int;
+BEGIN
+  IF TG_TABLE_NAME = 'graph_edges' THEN ids := ARRAY[NEW.src_entity_id, NEW.dst_entity_id];
+  ELSIF TG_TABLE_NAME = 'entity_candidates' THEN ids := ARRAY[NEW.entity_a_id, NEW.entity_b_id];
+  ELSE ids := ARRAY[NEW.entity_id];
+  END IF;
+  SELECT count(*) INTO bad FROM entities e
+   WHERE e.id = ANY(ids) AND e.org_id IS NOT NULL AND e.org_id IS DISTINCT FROM NEW.org_id;
+  IF bad > 0 THEN
+    RAISE EXCEPTION '%.org_id must equal the owning org of private entities', TG_TABLE_NAME USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
 DO $$
 DECLARE t text;
 BEGIN
+  FOREACH t IN ARRAY ARRAY['pages','sections','doc_tables','chunks','facts'] LOOP
+    EXECUTE format('CREATE TRIGGER %I_doc_org BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION enforce_doc_org()', t, t);
+  END LOOP;
+  FOREACH t IN ARRAY ARRAY['graph_edges','entity_candidates','registry_facts'] LOOP
+    EXECUTE format('CREATE TRIGGER %I_entity_org BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION enforce_entity_org()', t, t);
+  END LOOP;
+END $$;
+
+-- ---------------------------------------------------------------- row level security
+-- 应用连接角色 nexus_app（非 owner、非 superuser）。表 owner 为 nexus_owner（非 superuser），并 FORCE RLS。
+-- 机构会话：SET LOCAL app.org_id = '<uuid>'；平台会话：不设置（app_org_id() IS NULL）。
+DO $$
+DECLARE t text;
+BEGIN
+  -- 严格机构表：只能读写本机构
   FOREACH t IN ARRAY ARRAY[
-    'org_settings','users','project_groups','project_group_members','projects','project_members',
+    'org_settings','users','project_groups','project_group_members','projects','project_runs','project_members',
     'project_status_history','project_documents','pipeline_tasks','extraction_runs','entity_links',
     'rule_runs','flags','reviews','exports','qa_sessions','qa_messages',
     'bank_accounts','bank_imports','bank_transactions']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('CREATE POLICY %I_org ON %I USING (org_id = app_org_id()) WITH CHECK (org_id = app_org_id())', t, t);
   END LOOP;
-  -- 公开 + 本机构
+  -- 公开 + 本机构：读公开和本机构；写只能写"与会话同类"的行
+  --   机构会话只能写本机构私有行；平台会话（无 app.org_id）只能写公开行（org_id IS NULL）
   FOREACH t IN ARRAY ARRAY['documents','pages','sections','doc_tables','chunks','facts','entities','entity_aliases',
-                           'entity_candidates','graph_edges','dd_templates','bank_statement_mappings']
+                           'entity_candidates','graph_edges','registry_facts','dd_templates','bank_statement_mappings']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('CREATE POLICY %I_org ON %I USING (org_id IS NULL OR org_id = app_org_id()) WITH CHECK (org_id IS NULL OR org_id = app_org_id())', t, t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('CREATE POLICY %I_read ON %I FOR SELECT USING (org_id IS NULL OR org_id = app_org_id())', t, t);
+    EXECUTE format('CREATE POLICY %I_ins ON %I FOR INSERT WITH CHECK (org_id IS NOT DISTINCT FROM app_org_id())', t, t);
+    EXECUTE format('CREATE POLICY %I_upd ON %I FOR UPDATE USING (org_id IS NOT DISTINCT FROM app_org_id()) WITH CHECK (org_id IS NOT DISTINCT FROM app_org_id())', t, t);
+    EXECUTE format('CREATE POLICY %I_del ON %I FOR DELETE USING (org_id IS NOT DISTINCT FROM app_org_id())', t, t);
+  END LOOP;
+  -- 计量和审计：本机构行；平台会话只看到平台行
+  FOREACH t IN ARRAY ARRAY['provider_calls','audit_logs'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('CREATE POLICY %I_org ON %I USING (org_id IS NOT DISTINCT FROM app_org_id()) WITH CHECK (org_id IS NOT DISTINCT FROM app_org_id())', t, t);
   END LOOP;
 END $$;
--- 不启用 RLS 的表：orgs（平台管理）、registry_facts（工商公开信息）、provider_calls（平台计量）、rule_sets（全局配置）、
--- audit_logs（只经 gateway 审计接口按 org_id 显式过滤读取）、eval_runs、eval_cases（平台评测）。
+-- 不启用 RLS：orgs、rule_sets（应用只读）、eval_runs、eval_cases（平台评测）。
+
+-- ---------------------------------------------------------------- LangGraph checkpoint schema
+CREATE SCHEMA IF NOT EXISTS langgraph;
+
+-- ---------------------------------------------------------------- grants（nexus_app 由 nexus_common.db.migrate 在执行迁移前创建）
+GRANT USAGE ON SCHEMA public, langgraph TO nexus_app;
+GRANT SELECT ON orgs, rule_sets TO nexus_app;
+GRANT SELECT, INSERT ON audit_logs, project_status_history, provider_calls, reviews, qa_messages, eval_cases TO nexus_app;
+DO $$
+DECLARE t text;
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+           AND tablename NOT IN ('orgs','rule_sets','audit_logs','project_status_history','provider_calls','reviews',
+                                 'qa_messages','eval_cases','schema_migrations')
+  LOOP
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO nexus_app', t);
+  END LOOP;
+END $$;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA langgraph TO nexus_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA langgraph GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nexus_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA langgraph GRANT USAGE, SELECT ON SEQUENCES TO nexus_app;

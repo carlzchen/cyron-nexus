@@ -2,6 +2,7 @@
 
 from fastapi import FastAPI
 
+from nexus_common.health import standard_checks
 from nexus_common.http import create_service_app
 from nexus_gateway.routers import candidates, documents, facts, flags, graph, issuers, me, projects
 
@@ -9,6 +10,7 @@ from nexus_gateway.routers import candidates, documents, facts, flags, graph, is
 def create_app() -> FastAPI:
     return create_service_app(
         "gateway",
+        readiness_checks=standard_checks(),
         routers=[
             (me.router, "/api/v1"),
             (issuers.router, "/api/v1"),

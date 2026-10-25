@@ -1,6 +1,8 @@
 """Hand-maintained constants mirrored from contracts/tasks.yaml and architecture.md. Planner-owned."""
 
-QUEUES: tuple[str, ...] = ("ingest", "parse", "extract", "resolve", "registry", "graph", "agent", "vault")
+QUEUES: tuple[str, ...] = (
+    "ingest", "parse", "extract", "resolve", "registry", "graph", "agent_run", "agent_control", "vault",
+)
 
 TASK_NAMES: dict[str, str] = {
     "ingest.collect_project": "ingest",
@@ -9,8 +11,8 @@ TASK_NAMES: dict[str, str] = {
     "extract.resolve_project": "resolve",
     "registry.enrich_project": "registry",
     "graph.build_project": "graph",
-    "agent.run_project": "agent",
-    "agent.resume_project": "agent",
+    "agent.run_project": "agent_run",
+    "agent.resume_project": "agent_control",
 }
 
 BREAKER_NAMES: tuple[str, ...] = (

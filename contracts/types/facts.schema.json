@@ -297,7 +297,8 @@
           "$ref": "#/$defs/ratio"
         },
         "is_natural_person": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "自然人或个体工商户为 true"
         },
         "merged_group": {
           "type": "boolean",

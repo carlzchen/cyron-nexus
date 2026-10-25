@@ -12,6 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from nexus_common.context import new_trace_id, trace_id_var
 from nexus_common.errors import NexusError
+from nexus_common.observability.logging import setup_logging
 
 ReadinessCheck = Callable[[], bool]
 PROBLEM = "application/problem+json"
@@ -58,6 +59,7 @@ def create_service_app(
 
     routers: (router, prefix) pairs. readiness_checks: name -> callable returning True when the dependency is up.
     """
+    setup_logging(name)
     app = FastAPI(title=name)
     checks = dict(readiness_checks or {})
 

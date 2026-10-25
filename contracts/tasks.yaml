@@ -2,7 +2,7 @@
 #
 # 通用约定
 # - 所有任务都是 kwargs 调用，参数都是 JSON 可序列化值；uuid 用字符串。
-# - 公共参数（每个任务都有）：org_id, actor, project_id, trace_id。
+# - 公共参数（每个任务都有）：org_id, actor, project_id, run_no, trace_id。
 # - 任务开头调用 nexus_common.tasks.begin(task_key=..., step=..., ...)：
 #     若 pipeline_tasks 中同 task_key 已 succeeded → 直接返回上次保存的结果（幂等）。
 # - 结束调用 nexus_common.tasks.finish(result)；结果同时作为 Celery 返回值。
@@ -16,6 +16,7 @@ common_args:
   org_id:    { type: string, format: uuid }
   actor:     { type: string, pattern: "^(user|svc):.+$" }
   project_id: { type: string, format: uuid }
+  run_no:    { type: integer, minimum: 1 }
   trace_id:  { type: string }
 
 retry_on_default: [nexus_common.errors.TransientError]
@@ -26,7 +27,7 @@ tasks:
     queue: ingest
     step: ingest
     version: 1
-    task_key: "{project_id}:ingest:{external_ref}:v{version}"
+    task_key: "{project_id}:ingest:run{run_no}:v{version}"
     args: {}
     returns:
       type: object
@@ -46,10 +47,12 @@ tasks:
     max_retries: 3
     behavior: |
       1. 读取 projects（exchange、external_ref）。
-      2. 用对应交易所采集器列出文件：招股书各版本、问询函、问询回复（含轮次）。
+      2. **每次运行都重新列出**交易所文件清单（招股书各版本、问询函、问询回复含轮次），已入库（同 sha256）的跳过，
+         只下载新增或上次失败的文件。这样新一轮问询回复和上次失败的文件都会在下一次运行中补齐（review P1）。
       3. 逐个下载（每所并发 ≤ 4，经熔断器 sse/szse），计算 SHA-256；公开文档已存在则复用；写 MinIO + documents + project_documents。
       4. 单个文件失败不让任务失败：记入 missing；全部失败才抛 TransientError。
-      5. missing 非空时调用 nexus_common.projects.mark_partial_reason(project_id, ...)，由 agent 决定状态。
+      5. missing 写入 project_runs.degrade_reasons 不合适——写入返回值，并由 agent 汇总进 GET /projects/{id}/issues。
+         missing 非空时项目 completeness = incomplete，流程继续。
 
   parse.parse_document:
     service: parse_worker
@@ -170,12 +173,11 @@ tasks:
 
   agent.run_project:
     service: agent
-    queue: agent
+    queue: agent_run
     step: rules
     version: 1
     task_key: "{project_id}:run:{run_no}:v{version}"
-    args:
-      run_no: { type: integer, minimum: 1 }
+    args: {}
     returns:
       type: object
       required: [final_status, interrupted]
@@ -184,16 +186,19 @@ tasks:
         interrupted: { type: boolean, description: 停在复核节点时为 true }
     timeout_s: 14400
     max_retries: 0
-    behavior: architecture.md 第 5 节。节点等待步骤任务用 nexus_common.tasks.run_step / run_steps。
+    behavior: |
+      architecture.md 第 5 节。节点等待步骤任务用 nexus_common.tasks.run_step / run_steps。
+      按文档的步骤（parse、extract）：单个文档的任务 dead 时不中断流程——该文档记为 issue，项目 completeness = incomplete，
+      其余文档继续；只有整步失败（全部文档失败、或 ingest/resolve/enrich/graph 失败）才把项目置为 partial（review P2）。
+      运行前检查 project_runs 中本 run 是否 cancelled，每个节点开始前再检查一次，已取消则结束运行（review P8）。
 
   agent.resume_project:
     service: agent
-    queue: agent
+    queue: agent_control
     step: rules
     version: 1
     task_key: "{project_id}:resume:{run_no}:{resume_seq}:v{version}"
     args:
-      run_no: { type: integer, minimum: 1 }
       resume_seq: { type: integer, minimum: 1 }
       resume: { type: object, required: [action], properties: { action: { type: string, enum: [review_complete] } } }
     returns:

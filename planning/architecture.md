@@ -102,15 +102,20 @@ services/<svc>/
 | registry | uvicorn + celery（队列 `registry`） | 8002 | |
 | graph | uvicorn + celery（队列 `graph`） | 8003 | |
 | rules | uvicorn | 8004 | |
-| agent | uvicorn + celery（队列 `agent`） | 8005 | LangGraph 运行在 agent 的 celery worker 中 |
+| agent | uvicorn + celery（队列 `agent_run`：threads 池跑 LangGraph；`agent_control`：resume、重跑规则） | 8005 | 两个队列分开，避免长运行占满槽位后 resume 饿死 |
 | vault | uvicorn + celery（队列 `vault`） | 8006 | M3 |
-| web | vite dev 5173；compose 中 nginx 8080 | | |
-| model_server | 本机 uvicorn | 8100 | `host.docker.internal:8100` |
+| web | vite dev 5173（compose 同样是 vite dev） | 5173 | 只在 edge 网络，访问不到内部服务 |
+| model_server | 本机 uvicorn，只监听 127.0.0.1 | 8100 | `host.docker.internal:8100`；需要服务令牌 |
 | vLLM | 本机 `vllm serve` | 8200 | M4 |
 | mineru-api | 本机 | 8300 | 可选；不可用时降级 |
 | postgres / neo4j / redis / rabbitmq / minio | 容器 | 5432 / 7687(7474) / 6379 / 5672(15672) / 9000(9001) | |
 
-服务地址通过环境变量注入（`NEXUS_<SVC>_URL`），**代码中不得写死**。
+服务地址通过环境变量注入（`NEXUS_<SVC>_URL`），**代码中不得写死**。宿主机只发布 127.0.0.1 端口；内部服务 8001–8006 不发布。
+
+**机密与启动（review O1/O3/S1/S2）**：所有密钥在仓库根目录 `.env`（`make env` 生成），compose 用 `--env-file .env` 插值并作为 env_file 注入。
+`Settings` 在 env≠test 时对缺失或过短的 JWT 密钥、服务令牌直接拒绝启动。数据库角色：`postgres`（superuser，只给一次性 `migrate` 服务）→
+`nexus_owner`（表 owner，非 superuser，FORCE RLS 对它同样生效）→ `nexus_app`（应用连接）。业务容器拿不到 superuser 和 owner 连接串。
+首次启动：`make env` → `make up`（`migrate` 服务先执行 `nexus_common.bootstrap`：角色、迁移、LangGraph schema、规则集、Neo4j 约束、MinIO 桶，完成后其他服务才启动）。
 
 ## 4. 横切机制（全部在 nexus-common，服务只调用，不自己实现）
 
@@ -120,6 +125,8 @@ services/<svc>/
 
 ### 4.2 鉴权与请求上下文
 
+- 子资源归属（review S6）：gateway 统一用 `load_in_project(project_id, kind, id)` 加载路径中的子资源，不属于该项目一律对应 *_NOT_FOUND。
+- 内部服务（review S5）：必须校验 project.org_id = principal.org_id，entity / edge 属于该项目子图。M2 起 Principal 改为 gateway 签发的短时 JWT。
 - 对外请求：gateway 校验 `Authorization: Bearer <JWT>`。
   - M1：`NEXUS_AUTH_MODE=dev`，JWT 用 HS256 + `NEXUS_DEV_JWT_SECRET` 签名，`make dev-token` 生成；claim 结构与 Keycloak 完全一致。
   - M2：`NEXUS_AUTH_MODE=oidc`，RS256 + Keycloak JWKS。切换只改 `nexus_common.auth.verifier`。
@@ -145,7 +152,7 @@ services/<svc>/
 
 ### 4.5 日志、trace、指标
 
-- `nexus_common.observability.setup_logging(service_name)`：loguru JSON 输出到 stdout，接管标准 logging（uvicorn、celery、httpx、langchain）；每行带 `service`、`trace_id`、`org_id`、`project_id`、`task_id`、`actor`；内置脱敏过滤器（身份证号、手机号、银行卡号正则）。
+- `nexus_common.observability.setup_logging(service_name)`（规划者已实现；`create_service_app` 和 Celery `setup_logging` 信号都会调用）：loguru JSON 输出到 stdout，接管标准 logging（uvicorn、celery、httpx、langchain）；每行带 `service`、`trace_id`、`org_id`、`project_id`、`task_id`、`actor`；内置脱敏过滤器（身份证号、手机号、银行卡号正则）。
 - trace_id：gateway 从 `X-Request-ID` 读取或生成（uuid4 hex），通过 `X-Request-ID` 头和 Celery 任务头传递；同一个 trace_id 作为 Langfuse trace id。
 - 指标：每个 HTTP 服务暴露 `/metrics`（Prometheus）；`nexus_common.observability.metrics` 预定义指标（`nexus_http_requests_total`、`nexus_http_request_seconds`、`nexus_breaker_state`、`nexus_degrade_events_total`、`nexus_provider_quota_remaining`、`nexus_celery_task_seconds`）。服务不得自定义同名指标。
 - 健康检查：`/healthz`（进程存活）、`/readyz`（依赖可用），骨架已实现框架，服务注册自己的 readiness 检查函数。
@@ -164,7 +171,7 @@ services/<svc>/
 
 - 唯一入口：`nexus_common.llm.complete_json(purpose, messages, schema, *, data_class, org_id) -> dict`。
   - `purpose`：`extract` / `qa` / `draft` / `map_columns`。
-  - `data_class`：`public` / `private`；`private` 且机构未开启云端模型时只能路由到本地 vLLM，本地不可用则抛 `NexusError(LOCAL_MODEL_UNAVAILABLE)`，**不得回退到云端**。
+  - `data_class` **由 complete_json 根据 `source_document_ids` 推导**（任一来源文档 org_id 非空或来源为空 → private），调用方不能声明。private 且机构未开启云端模型时只能路由到本地 vLLM，本地不可用则抛 `NexusError(LOCAL_MODEL_UNAVAILABLE)`，**不得回退到云端**；private 调用只向 Langfuse 上报元数据。
   - 路由表在 `nexus_common/llm/routes.yaml`：每个 purpose 的主模型、降级模型、切片预算（tokens）。
   - 输出用 JSON Schema 校验，失败最多修复重试 1 次（把校验错误发回模型），仍失败抛 `LLM_OUTPUT_INVALID`。
   - 每次调用自动上报 Langfuse（trace_id、purpose、模型、prompt 版本、token、成本）并经过熔断器。
@@ -175,12 +182,12 @@ services/<svc>/
 ### 4.8 存储与加密
 
 - `nexus_common.storage`：`put_object(bucket, key, data, sha256)`、`get_object`、`presigned_get(bucket, key, ttl)`；桶名常量：`docs-public`、`private-<org_id>`、`exports-<org_id>`、`page-images`。
-- 对象键规则：公开文档 `docs-public/<source>/<sha256[:2]>/<sha256>.<ext>`；页面图像 `page-images/<document_id>/<page_no>.png`。
+- 对象键规则：公开文档 `docs-public/<source>/<sha256[:2]>/<sha256>.<ext>`；页面图像用 `storage.page_image_location()`：公开文档在 `page-images`，私有文档在 `private-<org_id>/page-images/`。私有对象的预签名 URL 最长 60 秒，签发写 audit_logs。
 - `nexus_common.crypto`：`encrypt(plaintext) -> bytes`（AES-256-GCM，`NEXUS_DATA_KEY`）、`decrypt`、`hmac_hash(value) -> str`。
 
 ### 4.9 Celery
 
-- 应用：`nexus_common.celery_app.app`（broker = RabbitMQ，backend = Redis，`task_acks_late=True`，`worker_prefetch_multiplier=1`，`task_reject_on_worker_lost=True`）。
+- 应用：`nexus_common.celery_app.app`（broker = RabbitMQ，backend = Redis，`task_acks_late=True`，`worker_prefetch_multiplier=1`，`task_reject_on_worker_lost=True`）。队列为 quorum 队列，`x-delivery-limit=3`（worker 被 OOM 杀掉后最多重投 3 次再进死信，避免毒消息循环），`x-consumer-timeout=3h`；每个任务的 soft/hard time limit 取自 contracts/tasks.yaml。
 - 任务名、队列、参数、返回值、超时、重试次数全部以 `contracts/tasks.yaml` 为准；骨架已在各服务 `tasks.py` 里声明任务签名（函数体 `raise NotImplementedError`）。
 - 每个队列配置死信交换机 `nexus.dlx`，超过重试上限的消息进入 `<queue>.dead`；`pipeline_tasks.status` 同步置为 `dead`。
 - 任务开头统一调用 `nexus_common.tasks.begin(task_key, ...)`（写/更新 pipeline_tasks，重复执行时直接返回上次结果），结束调用 `finish(...)`。
@@ -206,7 +213,11 @@ gateway POST /projects/{id}/runs
 ```
 
 - 每个节点开始和结束都通过 `nexus_common.projects.transition(project_id, from, to)` 推进状态（条件更新）。
-- 节点失败：任务重试由 Celery 负责；超过上限后节点把项目置为 `partial`（已有结果可看）并结束运行；用户在界面重试失败任务或重新发起运行，LangGraph 从 checkpoint 继续，已成功的步骤因幂等直接跳过。
+- 节点失败（review P2）：按文档的步骤（parse、extract）里单个文档失败 → 记为 issue、项目 `completeness = incomplete`，**其余文档继续**，流程照常到 reviewing；整步失败才把项目置为 `partial`。用户可以重试（成功后需再次发起运行才会纳入）或 `:skip`（接受缺失，写理由）。
+- 每次发起运行 `projects.current_run_no + 1` 并插入 project_runs；采集任务每次运行都重新列文件，所以新一轮问询回复和上次失败的文件会自动补齐（review P1）。
+- 取消（review P8）：`runs/current:cancel` 把 project_runs.status 置为 cancelled；每个节点开始前检查，已取消则结束；项目回到 partial。
+- 复核完成的前提：hit 红旗都已 confirm/dismiss，data_insufficient 都已 acknowledge，没有 pending 候选；写一条 target_type=project 的复核记录。
+- LangGraph checkpoint 在 schema `langgraph`（bootstrap 用 owner 执行 `setup()`）；agent 连接时设置 `search_path=langgraph`。
 - 复核期间确认疑似同一人：gateway → agent `POST /internal/projects/{id}/rerun-rules` → 同步重跑 rules（状态 reviewing → ruling → reviewing）。
 
 ## 6. 各服务职责（M1 范围）
@@ -266,3 +277,5 @@ gateway POST /projects/{id}/runs
 | A5 | M1 用 dev JWT（与 Keycloak claim 同构），M2 切 OIDC | M1 不被 Keycloak 配置拖住，切换只改 verifier |
 | A6 | gateway 只读查询可直接读 PG，写操作必须走所属服务 | 减少只读接口的转发层，同时保持写入归属清晰 |
 | A7 | 契约按里程碑分批定义 | M1 先能派发；后续里程碑在派发前补契约，不改已合并部分 |
+| A8 | 一次性 `migrate` 服务执行 bootstrap，唯一拿到 superuser/owner 凭据 | 启动顺序可重复；业务容器最小权限（review O3、S2） |
+| A9 | 日志由规划者实现并在所有入口挂载 | 日志契约和脱敏必须在第一个 worker 任务之前就生效（review O10） |

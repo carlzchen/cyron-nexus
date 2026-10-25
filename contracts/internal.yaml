@@ -8,7 +8,10 @@ info:
     `/internal/rules/*` → rules，`/internal/agent/*` → agent，`/embed`、`/rerank` → model_server（本机，无服务令牌）。
     - 鉴权：`X-Nexus-Service-Token` 必填（model_server 除外）；`X-Nexus-Principal` 为调用方用户的 Principal JSON（base64url），
       系统任务调用时为 `{"actor":"svc:<name>","org_id":"<uuid>"}`。缺失或无效 → 401 UNAUTHORIZED。
-    - 内部服务**不再做 ABAC**（gateway 已做），但必须用 Principal 的 org_id 建立 DB 会话（RLS）。
+    - 内部服务不重复做项目组级 ABAC（gateway 已做），但**必须**：用 Principal 的 org_id 建立 DB 会话（RLS）；
+      校验请求中的 project_id 属于该 org；entity_id / edge_key 属于该项目的子图（否则 404）（review S5、S6）。
+      M2 起 X-Nexus-Principal 改为 gateway 签发的短时 JWT（aud=目标服务，exp ≤ 60s），内部服务验签。
+    - model_server 只监听宿主机 127.0.0.1:8100，同样要求 X-Nexus-Service-Token。
     - 错误格式与错误码同 `openapi.yaml#/components/schemas/Problem`。
 servers:
   - url: /
@@ -120,6 +123,7 @@ paths:
     get:
       operationId: graphGetEdge
       parameters:
+        - { name: project_id, in: query, required: true, schema: { type: string, format: uuid } }
         - { name: edge_key, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
       responses:
         "200":
@@ -205,7 +209,6 @@ paths:
   /embed:
     post:
       operationId: modelEmbed
-      security: []
       requestBody:
         required: true
         content:
@@ -222,7 +225,6 @@ paths:
   /rerank:
     post:
       operationId: modelRerank
-      security: []
       requestBody:
         required: true
         content:
@@ -289,7 +291,8 @@ components:
       required: [provider, reason]
       properties:
         provider: { $ref: "#/components/schemas/RegistryProvider" }
-        reason: { type: string, enum: [disabled, not_applicable, quota_exhausted, circuit_open, rate_limited, error, not_implemented] }
+        reason: { type: string, enum: [disabled, not_applicable, quota_exhausted, circuit_open, rate_limited, error, not_implemented, private_entity] }
+        # private_entity：实体 org_id 非空（来自私有资料）时，外部 provider（qcc_mcp、akshare、gleif）默认不查（review S9）
         detail: { type: [string, "null"] }
 
     RegistryLookupResult:
@@ -304,8 +307,9 @@ components:
     PathQuery:
       type: object
       additionalProperties: false
-      required: [sources, targets, max_hops]
+      required: [project_id, sources, targets, max_hops]
       properties:
+        project_id: { type: string, format: uuid, description: 所有 sources/targets 必须属于该项目子图 }
         sources: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
         targets: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
         max_hops: { type: integer, minimum: 1, maximum: 5 }
@@ -337,8 +341,9 @@ components:
     NeighborQuery:
       type: object
       additionalProperties: false
-      required: [entity_ids]
+      required: [project_id, entity_ids]
       properties:
+        project_id: { type: string, format: uuid }
         entity_ids: { type: array, minItems: 1, maxItems: 500, items: { type: string, format: uuid } }
         rel_types: { type: array, items: { $ref: "openapi.yaml#/components/schemas/RelType" } }
         include_weak: { type: boolean, default: true }
@@ -387,7 +392,7 @@ components:
 
     RuleRunResult:
       type: object
-      required: [rule_run_id, status, backend, degraded_level, counts]
+      required: [rule_run_id, status, backend, degraded_level, counts, coverage]
       properties:
         rule_run_id: { type: string, format: uuid }
         status: { type: string, enum: [succeeded, failed] }
@@ -402,6 +407,7 @@ components:
             created: { type: integer, description: 新建的红旗 }
             updated: { type: integer, description: 已存在、本次更新路径/证据的红旗 }
             retired: { type: integer, description: 本次不再命中（open 的软删除；已复核的标记 still_hit=false） }
+        coverage: { type: array, items: { $ref: "openapi.yaml#/components/schemas/RuleCoverage" } }
         errors:
           type: array
           items:
