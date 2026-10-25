@@ -1,0 +1,240 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import type { Schemas } from "@/api/client";
+import { server } from "@/test/msw/server";
+import FlagsPage from "./index";
+import {
+  FLAG_PROJECT_ID,
+  flagDetailHandler,
+  flagListHandler,
+  flagReviewHandler,
+  makeFlag,
+  makeFlagDetail,
+  makeProblem,
+  makeRuleRun,
+  ruleRunHandler,
+} from "./flags.msw";
+
+function renderFlagsPage(projectId: string = FLAG_PROJECT_ID) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[`/projects/${projectId}/flags`]}>
+        <Routes>
+          <Route path="/projects/:id/flags" element={<FlagsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const PATH_STEPS: Schemas["PathStep"][] = [
+  {
+    edge_key: "1".repeat(64),
+    rel_type: "HOLDS",
+    src: "e1111111-1111-4111-8111-111111111111",
+    dst: "e2222222-2222-4222-8222-222222222222",
+    src_ref: { id: "e1111111-1111-4111-8111-111111111111", kind: "person", name: "甲" },
+    dst_ref: { id: "e2222222-2222-4222-8222-222222222222", kind: "company", name: "乙" },
+    provider: "document",
+    fact_ids: [],
+    props: { ratio: "0.35" },
+  },
+  {
+    edge_key: "2".repeat(64),
+    rel_type: "DIRECTOR_OF",
+    src: "e2222222-2222-4222-8222-222222222222",
+    dst: "e3333333-3333-4333-8333-333333333333",
+    src_ref: { id: "e2222222-2222-4222-8222-222222222222", kind: "company", name: "乙" },
+    dst_ref: { id: "e3333333-3333-4333-8333-333333333333", kind: "company", name: "丙" },
+    provider: "document",
+    fact_ids: [],
+    props: {},
+  },
+];
+
+describe("FlagsPage", () => {
+  test("AC1: groups hits and data_insufficient; data_insufficient never enters severity ordering", async () => {
+    const medium = makeFlag({
+      id: "f2111111-1111-4111-8111-111111111111",
+      rule_id: "CN-02",
+      title: "弱关系路径命中",
+      severity: "medium",
+      created_at: "2026-10-24T08:00:00Z",
+    });
+    const high = makeFlag({
+      id: "f1111111-1111-4111-8111-111111111111",
+      rule_id: "CN-01",
+      title: "强关系路径命中",
+      severity: "high",
+      created_at: "2026-10-25T08:00:00Z",
+    });
+    // Deliberately give the data_insufficient flag a high severity: it must
+    // still be excluded from the hit severity ordering and shown on its own.
+    const insufficient = makeFlag({
+      id: "f3111111-1111-4111-8111-111111111111",
+      rule_id: "CN-04",
+      title: "客户同时为供应商",
+      severity: "high",
+      outcome: "data_insufficient",
+      subject: null,
+      object: null,
+      missing_requirements: ["counterparty_side_data"],
+    });
+
+    server.use(flagListHandler([medium, insufficient, high]));
+    renderFlagsPage();
+
+    const hitGroup = await screen.findByTestId("flags-hit-group");
+    const hitRows = within(hitGroup).getAllByTestId(/^flag-row-/);
+    expect(hitRows).toHaveLength(2);
+    expect(hitRows[0]).toHaveTextContent("CN-01");
+    expect(hitRows[1]).toHaveTextContent("CN-02");
+    expect(within(hitGroup).queryByTestId(`flag-row-${insufficient.id}`)).toBeNull();
+
+    const insufficientGroup = screen.getByTestId("flags-insufficient-group");
+    expect(within(insufficientGroup).getByTestId(`flag-row-${insufficient.id}`)).toBeInTheDocument();
+    expect(screen.getAllByTestId(`flag-row-${insufficient.id}`)).toHaveLength(1);
+  });
+
+  test("AC2: zero flags still shows every rule's coverage as targets_with_data/targets", async () => {
+    server.use(flagListHandler([], 0), ruleRunHandler(makeRuleRun()));
+    renderFlagsPage();
+
+    expect(await screen.findByTestId("flags-empty")).toBeInTheDocument();
+    expect(await screen.findByTestId("coverage-CN-01")).toHaveTextContent("3/5");
+    expect(screen.getByTestId("coverage-CN-04")).toHaveTextContent("0/2");
+    expect(screen.getByTestId("coverage-table")).toHaveTextContent("规则覆盖率");
+    expect(screen.getByTestId("flags-coverage")).toHaveTextContent("cn_ipo");
+  });
+
+  test("AC4: flag detail renders the path as chained text", async () => {
+    const user = userEvent.setup();
+    const flag = makeFlag({ id: "f4111111-1111-4111-8111-111111111111" });
+    const detail = makeFlagDetail({
+      id: flag.id,
+      rule_id: flag.rule_id,
+      title: flag.title,
+      path: PATH_STEPS,
+      paths_count: 1,
+    });
+
+    server.use(flagListHandler([flag]), flagDetailHandler(detail));
+    renderFlagsPage();
+
+    await user.click(await screen.findByTestId(`flag-row-${flag.id}`));
+
+    const path = await screen.findByTestId("flag-path");
+    expect(path.textContent).toBe("甲 —持股 35%→ 乙 —董事→ 丙");
+  });
+
+  test("AC3: dismissing requires a dismiss_category before the review is submitted", async () => {
+    const user = userEvent.setup();
+    const flag = makeFlag({ id: "f5111111-1111-4111-8111-111111111111" });
+    const detail = makeFlagDetail({ id: flag.id, rule_id: flag.rule_id, title: flag.title });
+    let posted: Schemas["FlagReviewCreate"] | null = null;
+
+    server.use(
+      flagListHandler([flag]),
+      flagDetailHandler(detail),
+      flagReviewHandler((body) => {
+        posted = body;
+      }),
+    );
+    renderFlagsPage();
+
+    await user.click(await screen.findByTestId(`flag-row-${flag.id}`));
+    await user.click(await screen.findByRole("radio", { name: "驳回" }));
+    await user.type(screen.getByTestId("review-reason"), "已在招股书中披露");
+    await user.click(screen.getByTestId("review-submit"));
+
+    expect(await screen.findByTestId("review-validation")).toHaveTextContent("驳回必须选择驳回原因");
+    expect(posted).toBeNull();
+
+    await user.selectOptions(screen.getByTestId("dismiss-category"), "already_disclosed");
+    await user.click(screen.getByTestId("review-submit"));
+
+    expect(await screen.findByTestId("review-success")).toBeInTheDocument();
+    expect(posted).toEqual({
+      decision: "dismiss",
+      reason: "已在招股书中披露",
+      dismiss_category: "already_disclosed",
+    });
+  });
+
+  test("edge case: RULES_RERUNNING is shown as a friendly message", async () => {
+    const user = userEvent.setup();
+    const flag = makeFlag({ id: "f6111111-1111-4111-8111-111111111111" });
+    const detail = makeFlagDetail({ id: flag.id, rule_id: flag.rule_id, title: flag.title });
+
+    server.use(
+      flagListHandler([flag]),
+      flagDetailHandler(detail),
+      http.post("/api/v1/projects/:project_id/flags/:flag_id/reviews", () =>
+        HttpResponse.json(makeProblem("RULES_RERUNNING", 409, "规则正在重跑"), { status: 409 }),
+      ),
+    );
+    renderFlagsPage();
+
+    await user.click(await screen.findByTestId(`flag-row-${flag.id}`));
+    await user.type(await screen.findByTestId("review-reason"), "确认关联");
+    await user.click(screen.getByTestId("review-submit"));
+
+    const alert = await screen.findByTestId("flag-review-rules-rerunning");
+    expect(alert).toHaveTextContent("规则重跑中，请稍后");
+  });
+
+  test("edge case: batch acknowledge only acknowledges open data_insufficient flags", async () => {
+    const user = userEvent.setup();
+    const openFlag = makeFlag({
+      id: "f7111111-1111-4111-8111-111111111111",
+      rule_id: "CN-04",
+      title: "客户同时为供应商",
+      outcome: "data_insufficient",
+      severity: "info",
+      subject: null,
+      object: null,
+      review_status: "open",
+      missing_requirements: ["counterparty_side_data"],
+    });
+    const alreadyAcknowledged = makeFlag({
+      id: "f8111111-1111-4111-8111-111111111111",
+      rule_id: "CN-08",
+      title: "一致行动人数据不足",
+      outcome: "data_insufficient",
+      severity: "info",
+      subject: null,
+      object: null,
+      review_status: "confirmed",
+      missing_requirements: ["concert_party"],
+    });
+    const bodies: Schemas["FlagReviewCreate"][] = [];
+    const reviewedIds: string[] = [];
+
+    server.use(
+      flagListHandler([openFlag, alreadyAcknowledged]),
+      http.post("/api/v1/projects/:project_id/flags/:flag_id/reviews", async ({ request, params }) => {
+        reviewedIds.push(String(params.flag_id));
+        bodies.push((await request.json()) as Schemas["FlagReviewCreate"]);
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    renderFlagsPage();
+
+    await user.click(await screen.findByTestId("batch-acknowledge"));
+
+    expect(await screen.findByTestId("batch-acknowledge-success")).toHaveTextContent(
+      "已确认 1 条数据不足红旗",
+    );
+    expect(reviewedIds).toEqual([openFlag.id]);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].decision).toBe("acknowledge");
+    expect(bodies[0].reason).not.toBe("");
+    expect(bodies[0]).not.toHaveProperty("dismiss_category");
+  });
+});
