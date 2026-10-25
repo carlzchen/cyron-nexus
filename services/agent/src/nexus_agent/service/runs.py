@@ -259,8 +259,9 @@ def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
         if run is None:
             raise NexusError("INVALID_PROJECT_STATE", "no interrupted run to resume")
 
-        # The project row lock above serialises concurrent double-clicks; the review record makes
-        # the second call a conflict instead of dispatching resume twice.
+        # The project row lock above serialises concurrent double-clicks; a completion review
+        # recorded after this run started makes the second call a conflict instead of dispatching
+        # resume twice.  reviews has no run_no, so started_at ties the record to this run.
         already_completed = session.execute(
             select(Review.id)
             .where(
@@ -268,6 +269,7 @@ def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
                 Review.target_type == "project",
                 Review.target_id == project_id,
                 Review.decision == "complete_review",
+                Review.created_at >= run.started_at,
             )
             .limit(1)
         ).first()
