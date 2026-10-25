@@ -72,3 +72,9 @@
 - 不再使用 DeepSeek V4 Pro（价格高）：worker 一律 DeepSeek Flash；PR 初审改用 Claude Haiku 子 agent；难任务第 3 次失败交给 Sonnet 子 agent；T20、T28 去掉 v4-pro
 - 并行拆成两个旋钮：`--parallel`（worker 数，3–20，worker 主要等 API）与 `--gate-parallel`（门禁 make ci 数，默认 3，受 CPU/Docker 限制）；worker 开发中只跑自己的测试
 - 第 3 波：parallel 4（只有 4 个任务）、gate-parallel 3
+
+### X13 · 2026-10-25 · 第 3 波审查（Haiku 初审 + Claude 复核权限）
+- 共性（在 main 上修）：`nexus_common.errors.ErrorCode` 补齐契约里 7 个码（各任务原先用 `type: ignore` 绕过），加"枚举 = 契约"回归测试；状态机加 `reviewing → partial`（复核等待中的项目可以被取消）
+- 退回 worker 修：T20 双击 review:complete 重复派发 resume、取消检查放在状态转移之前；T21 complete_review 缺四眼校验、创建项目时用 agent 返回值覆盖状态、cancel 绕过状态机；T22 listFacts 的 document_id/entity_id 未校验归属、补越权和私有页图测试；T23 证据按 fact_id 读取未限定项目、dismiss 不重跑规则、补 analyst 自审测试
+- T23 确认候选后重跑规则失败：决定"决策已保存 + 返回 502 UPSTREAM_UNAVAILABLE"，对已确认候选再次 confirm 不报 409，而是只重跑规则（幂等重试）。理由：复核记录是事实，不能因为下游失败回滚；用户重试即可同步红旗
+- 推迟：T20 begin 的 step 元数据、T21 start_run 失败后的补偿（可经 startRun 恢复）、T23 alt_paths（M1 不做，计划注明）
