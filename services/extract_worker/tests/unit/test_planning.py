@@ -182,6 +182,19 @@ def test_pages_can_be_given_as_page_objects() -> None:
     assert [chunk.text for chunk in chunks] == ["董事、监事、高级管理人员情况。"]
 
 
+def test_token_count_uses_cjk_per_char_and_other_chars_per_four() -> None:
+    """与 nexus_common.llm.count_tokens 的 M1 口径一致：CJK 1 token/字，其余 4 字符 1 token。"""
+    sections = [_Section(ordinal=1, kind="officers", start_page=1, end_page=1)]
+
+    chinese = plan_extraction_chunks(sections, {1: "董事任期"}, [], "officers", budget=100)
+    ascii_text = plan_extraction_chunks(sections, {1: "abcd"}, [], "officers", budget=100)
+    ascii_over = plan_extraction_chunks(sections, {1: "abcde"}, [], "officers", budget=100)
+
+    assert chinese[0].token_count == 4
+    assert ascii_text[0].token_count == 1
+    assert ascii_over[0].token_count == 2
+
+
 @pytest.mark.parametrize("budget", [0, -1])
 def test_budget_must_be_positive(budget: int) -> None:
     with pytest.raises(ValueError, match="budget"):

@@ -6,12 +6,11 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
-
-from nexus_common.llm import count_tokens
 
 __all__ = [
     "ExtractChunk",
@@ -25,6 +24,8 @@ __all__ = [
 _OVERLAP_DIVISOR = 10
 _SENTENCE_RE = re.compile(r"(?<=[。！？；;!?])|\n")
 _PARAGRAPH_RE = re.compile(r"\n\s*\n")
+#: 与 nexus_common.llm.count_tokens 的 M1 口径一致：CJK 一字 1 token，其余 4 字符 1 token 向上取整。
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 
 
 class PageLike(Protocol):
@@ -312,8 +313,12 @@ def _overlap_tail(blocks: Sequence[_Block], budget: int) -> list[_Block]:
 
 
 def _tokens(text: str) -> int:
-    # M1 没有真实 tokenizer：count_tokens 的 model 参数只为 M4 的签名固定而存在。
-    return count_tokens(text, "")
+    """M1 的估算口径（与 `nexus_common.llm.count_tokens` 相同）。
+
+    这里自己算而不是调 nexus-common：抽取核心必须是纯函数，且不依赖其它任务的模块是否已实现。
+    """
+    cjk = len(_CJK_RE.findall(text))
+    return cjk + math.ceil((len(text) - cjk) / 4)
 
 
 def _attr(obj: Any, name: str, default: Any) -> Any:
