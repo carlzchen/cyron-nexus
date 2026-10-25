@@ -26,6 +26,7 @@ from nexus_gateway.deps import (
     RateLimitState,
     RequestIdJSONResponse,
     gateway_principal,
+    load_in_project,
     load_project,
     rate_limited,
     rate_limited_response,
@@ -117,6 +118,10 @@ def list_facts(
     if limit.retry_after is not None:
         return rate_limited_response(limit.retry_after)
     project = load_project(project_id, current, "read")
+    if document_id is not None:
+        load_in_project(project, "document", document_id)
+    if entity_id is not None:
+        load_in_project(project, "entity", entity_id)
 
     with session_scope(project.org_id) as session:
         project_documents = select(ProjectDocument.document_id).where(

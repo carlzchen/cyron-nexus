@@ -265,6 +265,7 @@ def _seed(owner_engine: Engine) -> Seed:
             text_source="text_layer",
             parser="pymupdf",
             status="ok",
+            image_object_key=f"page-images/{private_doc.id}/1.png",
         )
         edge_key = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
         edge = _add(
@@ -416,7 +417,74 @@ def test_ac1_private_file_url_is_at_most_60s_and_is_audited(
     assert audit.detail["ttl_seconds"] == 60
 
 
-def test_ac2_list_facts_entity_from_another_project_returns_empty(owner_engine: Engine) -> None:
+@pytest.mark.parametrize("suffix", ["file", "pages/1"])
+def test_other_project_document_routes_are_not_found(owner_engine: Engine, suffix: str) -> None:
+    seed = _seed(owner_engine)
+
+    response = _get(
+        seed,
+        f"/api/v1/projects/{seed.project.id}/documents/{seed.other_doc.id}/{suffix}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "DOCUMENT_NOT_FOUND"
+
+
+def test_private_page_image_presign_is_at_most_60s_and_is_audited(
+    owner_engine: Engine, presign_spy: dict[str, Any]
+) -> None:
+    seed = _seed(owner_engine)
+
+    response = _get(
+        seed,
+        f"/api/v1/projects/{seed.project.id}/documents/{seed.private_doc.id}/pages/1",
+    )
+
+    assert response.status_code == 200
+    assert presign_spy["bucket"] == f"private-{seed.org.id}"
+    assert presign_spy["key"] == f"page-images/{seed.private_doc.id}/1.png"
+    assert presign_spy["ttl"] <= timedelta(seconds=60)
+    assert response.json()["image_url"] == (
+        f"https://minio.test/private-{seed.org.id}/page-images/{seed.private_doc.id}/1.png"
+    )
+
+    with session_scope(seed.org.id) as session:
+        audit = session.query(AuditLog).filter(AuditLog.target_id == str(seed.private_doc.id)).one()
+    assert audit.action == "document.page_image.presign"
+    assert audit.result == "ok"
+    assert audit.detail["ttl_seconds"] == 60
+    assert audit.detail["page"] == 1
+
+
+def test_edge_outside_project_subgraph_is_not_found(owner_engine: Engine) -> None:
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        foreign_src = _entity(session, org_id=seed.org.id, kind="company", name="Foreign Src")
+        foreign_dst = _entity(session, org_id=seed.org.id, kind="company", name="Foreign Dst")
+        foreign_edge = _add(
+            session,
+            GraphEdge,
+            org_id=seed.org.id,
+            edge_key=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+            src_entity_id=foreign_src.id,
+            dst_entity_id=foreign_dst.id,
+            rel_type="HOLDS",
+            strength="strong",
+            props={},
+            fact_ids=[],
+            provider="document",
+        )
+
+    response = _get(
+        seed,
+        f"/api/v1/projects/{seed.project.id}/graph/edges/{foreign_edge.edge_key}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "EDGE_NOT_FOUND"
+
+
+def test_list_facts_entity_from_another_project_is_not_found(owner_engine: Engine) -> None:
     seed = _seed(owner_engine)
 
     other_only = _get(
@@ -430,15 +498,27 @@ def test_ac2_list_facts_entity_from_another_project_returns_empty(owner_engine: 
         params={"entity_id": str(seed.issuer.id)},
     )
 
-    assert other_only.status_code == 200
-    assert other_only.json()["items"] == []
-    assert other_only.json()["total"] == 0
+    assert other_only.status_code == 404
+    assert other_only.json()["code"] == "ENTITY_NOT_FOUND"
     assert own_entity.status_code == 200
     assert own_entity.json()["total"] == 1
     item = own_entity.json()["items"][0]
     assert item["subject"]["id"] == str(seed.issuer.id)
     assert item["model"] == "fake-llm"
     assert item["prompt_version"] == "v1"
+
+
+def test_list_facts_document_from_another_project_is_not_found(owner_engine: Engine) -> None:
+    seed = _seed(owner_engine)
+
+    response = _get(
+        seed,
+        f"/api/v1/projects/{seed.project.id}/facts",
+        params={"document_id": str(seed.other_doc.id)},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "DOCUMENT_NOT_FOUND"
 
 
 def test_ac3_file_page_parameter_appends_fragment(owner_engine: Engine, presign_spy: dict[str, Any]) -> None:
