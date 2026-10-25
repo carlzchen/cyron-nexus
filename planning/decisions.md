@@ -78,7 +78,7 @@
 - 共性（在 main 上修）：`nexus_common.errors.ErrorCode` 补齐契约里 7 个码（各任务原先用 `type: ignore` 绕过），加"枚举 = 契约"回归测试；状态机加 `reviewing → partial`（复核等待中的项目可以被取消）
 - 退回 worker 修：T20 双击 review:complete 重复派发 resume、取消检查放在状态转移之前；T21 complete_review 缺四眼校验、创建项目时用 agent 返回值覆盖状态、cancel 绕过状态机；T22 listFacts 的 document_id/entity_id 未校验归属、补越权和私有页图测试；T23 证据按 fact_id 读取未限定项目、dismiss 不重跑规则、补 analyst 自审测试
 - T23 确认候选后重跑规则失败：决定"决策已保存 + 返回 502 UPSTREAM_UNAVAILABLE"，对已确认候选再次 confirm 不报 409，而是只重跑规则（幂等重试）。理由：复核记录是事实，不能因为下游失败回滚；用户重试即可同步红旗
-- 推迟：T20 begin 的 step 元数据、T21 start_run 失败后的补偿（可经 startRun 恢复）、T23 alt_paths（M1 不做，计划注明）
+- 驳回：T20 begin 的 step 元数据（契约 contracts/tasks.yaml 规定 agent 任务 step=rules，表的 CHECK 也没有 agent 步骤）。推迟：T21 start_run 失败后的补偿（可经 startRun 恢复）、T23 alt_paths（M1 不做，计划注明）
 
 ### X14 · 2026-10-25 · listFacts 的 document_id / entity_id 过滤（更正 X13 的一条审查意见）
 - 现象：X13 让 T22 对这两个查询参数做 load_in_project 并返回 404；验收映射检查发现这与 T22 AC2（"实体只出现在其他项目 → 返回空列表"）和契约（listFacts 的 404 只有 PROJECT_NOT_FOUND）冲突

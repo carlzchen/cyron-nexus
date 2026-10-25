@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, Request
 from redis.exceptions import RedisError
 from sqlalchemy import false, or_, select
 from sqlalchemy.orm import joinedload, selectinload
+from starlette.background import BackgroundTask
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -217,8 +218,16 @@ def _request_id_value(value: str) -> str:
 class RequestIdJSONResponse(JSONResponse):
     """JSON response that keeps X-Request-ID valid even though the shared middleware copies the raw header."""
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        content: Any = None,
+        status_code: int = 200,
+        headers: Mapping[str, str] | None = None,
+        media_type: str | None = None,
+        background: BackgroundTask | None = None,
+    ) -> None:
+        # Explicit signature: FastAPI reads the status_code default from it when building /openapi.json.
+        super().__init__(content, status_code, headers, media_type, background)
         self.headers[REQUEST_ID_HEADER] = request_id_var.get() or new_trace_id()
 
     @property
