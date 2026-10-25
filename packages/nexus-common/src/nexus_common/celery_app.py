@@ -8,13 +8,17 @@
 
 from __future__ import annotations
 
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
-from celery import Celery, signals
+from celery import Celery, Task, signals
 from kombu import Exchange, Queue
 
 from nexus_common.config import get_settings
+from nexus_common.errors import NexusError, TransientError
 from nexus_contracts.constants import QUEUES, TASK_NAMES
 
 _s = get_settings()
@@ -40,7 +44,75 @@ def _queue(name: str) -> Queue:
     )
 
 
-app = Celery("nexus", broker=_s.broker_url, backend=_s.redis_url)
+_ERROR_CODE_BY_NEXUS = {
+    "LLM_OUTPUT_INVALID": "llm_output_invalid",
+    "LOCAL_MODEL_UNAVAILABLE": "local_model_unavailable",
+    "UPSTREAM_UNAVAILABLE": "upstream_unavailable",
+}
+
+
+def _error_code(exc: BaseException) -> str:
+    from celery.exceptions import SoftTimeLimitExceeded, TimeLimitExceeded
+
+    if isinstance(exc, (SoftTimeLimitExceeded, TimeLimitExceeded)):
+        return "timeout"
+    if isinstance(exc, TransientError):
+        return "upstream_unavailable"
+    if isinstance(exc, NexusError):
+        return _ERROR_CODE_BY_NEXUS.get(exc.code, "internal")
+    if isinstance(exc, MemoryError):
+        return "oom"
+    return "internal"
+
+
+def mark_task_failed(celery_id: str, org_id: str | None, exc: BaseException, dead: bool) -> int:
+    """Set the pipeline_tasks row started by this Celery task to failed/dead (rows found via celery_id,
+    which nexus_common.tasks.begin records). Returns rows updated. Never raises."""
+    if not celery_id or not org_id:
+        return 0
+    try:
+        from sqlalchemy import update
+
+        from nexus_common.db import session_scope
+        from nexus_common.models import PipelineTask
+        from nexus_common.observability.logging import redact
+
+        with session_scope(uuid.UUID(str(org_id))) as session:
+            result = session.execute(
+                update(PipelineTask)
+                .where(PipelineTask.celery_id == celery_id, PipelineTask.status.in_(("queued", "running")))
+                .values(
+                    status="dead" if dead else "failed",
+                    error_code=_error_code(exc),
+                    last_error=redact(f"{type(exc).__name__}: {exc}")[:500],
+                    finished_at=datetime.now(UTC),
+                    updated_by="svc:celery",
+                )
+            )
+            return int(result.rowcount or 0)  # type: ignore[attr-defined]
+    except Exception:
+        return 0
+
+
+class NexusTask(Task):
+    """Base task (review X10): TransientError -> exponential-backoff retry (10s base, 300s cap, max_retries from
+    contracts/tasks.yaml); final failure -> pipeline_tasks failed (non-transient) or dead (retries exhausted)."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().__call__(*args, **kwargs)
+        except TransientError as exc:
+            max_retries = int(_tasks.get(self.name, {}).get("max_retries", 2))
+            if self.request.retries >= max_retries:
+                raise
+            countdown = min(300, 10 * 2**self.request.retries)
+            raise self.retry(exc=exc, countdown=countdown, max_retries=max_retries) from exc
+
+    def on_failure(self, exc: BaseException, task_id: str, args: Any, kwargs: Any, einfo: Any) -> None:
+        mark_task_failed(task_id, (kwargs or {}).get("org_id"), exc, dead=isinstance(exc, TransientError))
+
+
+app = Celery("nexus", broker=_s.broker_url, backend=_s.redis_url, task_cls=NexusTask)
 app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,

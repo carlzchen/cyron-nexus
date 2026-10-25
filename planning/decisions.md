@@ -55,3 +55,15 @@
 - 方案：A 所有调用方补传 run_no；B 在 `begin()` 内把推断值下限设为 1
 - 决定：B（只改一处），并加集成回归测试
 - 流程改进：**每波合并前，把本波所有分支合到临时集成分支上跑一次完整 make ci**（写入 skill）
+
+### X10 · 2026-10-25 · 第 2 波审查中的共性问题（在 main 上统一修）
+- `Repository.list` 默认 `limit=100` 会静默截断（T19 红旗退役、T14 已采集判断）→ 默认不限制，分页调用方显式传 limit
+- 契约要求的 TransientError 自动重试各任务都没实现 → Celery 基类 `NexusTask`：指数退避（10s 起、300s 封顶，次数取 contracts/tasks.yaml）
+- 任务失败后 pipeline_tasks 停在 running → 基类 `on_failure` 按 celery_id 回写 failed / dead（重试耗尽）和 error_code
+- 理由：同一问题出现在多个服务，改一处全部受益；各加回归测试
+
+### X11 · 2026-10-25 · 第 2 波审查中推迟或驳回的意见
+- 驳回：T16"幂等测试断言错误、make ci 必失败"——集成分支实测通过，属误报
+- 推迟：公开文档的事实在不同机构间会重复抽取（extraction_runs 是机构表）；结果正确，只是多花 token → M2 改为平台级抽取记录
+- 接受现状：无编号公司按"全称"合并（中国公司全称在工商登记中基本唯一）；与 data-model 原写法不同，记录在此
+- 推迟：T15 印刷页码 offset=0 时为空、重解析不清理旧行；T13 clients 无单测（第 3 波路由测试覆盖）；T13 `_project_entity_ids` 一跳问题（第 3 波 graph 路由改为由 graph 服务校验归属）
