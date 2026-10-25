@@ -2,11 +2,43 @@
 
 from __future__ import annotations
 
+import json
+import math
+import re
 import uuid
+from collections.abc import Callable
+from functools import lru_cache, partial
+from pathlib import Path
 from typing import Any, Literal
+
+import jsonschema
+import litellm
+import yaml
+from loguru import logger
+
+from nexus_common import degrade
+from nexus_common.config import get_settings
+from nexus_common.context import trace_id_var
+from nexus_common.errors import NexusError
+from nexus_common.llm.testing import FakeLLM, active_fake
+from nexus_common.resilience import call_with_breaker
 
 Purpose = Literal["extract", "qa", "draft", "map_columns"]
 DataClass = Literal["public", "private"]  # derived inside complete_json
+DocumentOrgLookup = Callable[[uuid.UUID], uuid.UUID | None]
+
+_ROUTES_PATH = Path(__file__).with_name("routes.yaml")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
+#: A document that cannot be looked up is treated as private (fail closed).
+_MISSING_DOCUMENT_ORG = uuid.UUID(int=0)
+
+_document_org_lookup: DocumentOrgLookup | None = None
+
+
+def set_document_org_lookup(fn: DocumentOrgLookup | None) -> None:
+    """Inject the `documents.org_id` lookup used to derive data_class (tests replace it)."""
+    global _document_org_lookup
+    _document_org_lookup = fn
 
 
 def complete_json(
@@ -27,14 +59,405 @@ def complete_json(
     NexusError('LOCAL_MODEL_UNAVAILABLE'), never fall back to cloud.
     Langfuse: private calls send metadata only (purpose, model, prompt_version, token counts) - no message text.
     settings.llm_fake -> use nexus_common.llm.testing.FakeLLM."""
-    raise NotImplementedError("task common-llm")
+    data_class = _derive_data_class(source_document_ids, org_id)
+    config = _purpose_config(purpose)
+    allow_cloud = data_class == "public" or _allow_cloud_for_private(org_id)
+
+    if data_class == "private" and not allow_cloud:
+        local = _local_route(config)
+        if local is None:
+            degrade.note(4, f"llm: no local model for private purpose {purpose}")
+            raise NexusError("LOCAL_MODEL_UNAVAILABLE", f"no local model configured for {purpose}")
+        try:
+            return _call_route(
+                purpose,
+                local,
+                messages,
+                schema,
+                data_class=data_class,
+                prompt_version=prompt_version,
+            )
+        except NexusError as exc:
+            if exc.code == "LLM_OUTPUT_INVALID":
+                raise
+            cause: BaseException = exc
+        except Exception as exc:
+            cause = exc
+        degrade.note(4, f"llm: local model unavailable for private purpose {purpose}")
+        raise NexusError("LOCAL_MODEL_UNAVAILABLE", f"local model failed for {purpose}: {cause}") from cause
+
+    primary = _model_config(config, "primary")
+    try:
+        return _call_route(
+            purpose,
+            primary,
+            messages,
+            schema,
+            data_class=data_class,
+            prompt_version=prompt_version,
+        )
+    except NexusError as exc:
+        if exc.code == "LLM_OUTPUT_INVALID":
+            raise
+        primary_error: BaseException = exc
+    except Exception as exc:
+        primary_error = exc
+
+    fallback = _optional_model_config(config, "fallback")
+    if fallback is None:
+        degrade.note(4, f"llm: primary unavailable for {purpose} and no fallback")
+        raise NexusError("UPSTREAM_UNAVAILABLE", f"model unavailable for {purpose}") from primary_error
+
+    degrade.note(int(fallback.get("degrade_level", 3)), f"llm: fallback to {fallback['model']} for {purpose}")
+    try:
+        return _call_route(
+            purpose,
+            fallback,
+            messages,
+            schema,
+            data_class=data_class,
+            prompt_version=prompt_version,
+        )
+    except NexusError as exc:
+        if exc.code == "LLM_OUTPUT_INVALID":
+            raise
+        fallback_error: BaseException = exc
+    except Exception as exc:
+        fallback_error = exc
+    degrade.note(4, f"llm: fallback unavailable for {purpose}")
+    raise NexusError("UPSTREAM_UNAVAILABLE", f"all models unavailable for {purpose}") from fallback_error
 
 
 def count_tokens(text: str, model: str) -> int:
     """Conservative estimate in M1: CJK chars count 1 each, other chars 1 per 4 (ceil)."""
-    raise NotImplementedError("task common-llm")
+    del model  # M1 has no real tokenizer; the signature is fixed for M4.
+    cjk = len(_CJK_RE.findall(text))
+    return cjk + math.ceil((len(text) - cjk) / 4)
 
 
 def chunk_budget(purpose: Purpose, model: str) -> int:
     """Input-token budget per chunk from routes.yaml."""
-    raise NotImplementedError("task common-llm")
+    config = _purpose_config(purpose)
+    for key in ("primary", "fallback"):
+        route = _optional_model_config(config, key)
+        if route is not None and route["model"] == model:
+            return int(route["chunk_budget_tokens"])
+    raise ValueError(f"model {model!r} is not configured for purpose {purpose!r}")
+
+
+# --- routing table -------------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def _routes() -> dict[str, Any]:
+    with _ROUTES_PATH.open(encoding="utf-8") as handle:
+        document = yaml.safe_load(handle)
+    if not isinstance(document, dict) or not isinstance(document.get("purposes"), dict):
+        raise ValueError(f"invalid LLM routing table: {_ROUTES_PATH}")
+    return document["purposes"]
+
+
+def _purpose_config(purpose: Purpose) -> dict[str, Any]:
+    try:
+        config = _routes()[purpose]
+    except KeyError as exc:
+        raise ValueError(f"unknown LLM purpose: {purpose!r}") from exc
+    if not isinstance(config, dict):
+        raise ValueError(f"invalid LLM route for purpose {purpose!r}")
+    return config
+
+
+def _optional_model_config(config: dict[str, Any], key: str) -> dict[str, Any] | None:
+    route = config.get(key)
+    if route is None:
+        return None
+    if not isinstance(route, dict) or not route.get("model"):
+        raise ValueError(f"invalid {key} LLM route: {route!r}")
+    return route
+
+
+def _model_config(config: dict[str, Any], key: str) -> dict[str, Any]:
+    route = _optional_model_config(config, key)
+    if route is None:
+        raise NexusError("UPSTREAM_UNAVAILABLE", f"no {key} model configured")
+    return route
+
+
+def _local_route(config: dict[str, Any]) -> dict[str, Any] | None:
+    for key in ("primary", "fallback"):
+        route = _optional_model_config(config, key)
+        if route is not None and _is_local(route):
+            return route
+    return None
+
+
+def _is_local(route: dict[str, Any]) -> bool:
+    return bool(route.get("api_base_setting"))
+
+
+def _breaker_name(route: dict[str, Any]) -> str:
+    model = str(route["model"])
+    return "deepseek" if model.startswith("deepseek/") else "vllm"
+
+
+# --- data classification -------------------------------------------------------------------------
+
+
+def _derive_data_class(source_document_ids: list[uuid.UUID], org_id: uuid.UUID | None) -> DataClass:
+    if not source_document_ids:
+        return "private"
+    for document_id in source_document_ids:
+        if _document_org(document_id, org_id) is not None:
+            return "private"
+    return "public"
+
+
+def _document_org(document_id: uuid.UUID, org_id: uuid.UUID | None) -> uuid.UUID | None:
+    if _document_org_lookup is not None:
+        return _document_org_lookup(document_id)
+    try:
+        return _default_document_org_lookup(document_id, org_id)
+    except Exception:
+        logger.warning(
+            "llm: document org lookup failed for {document_id}; treating it as private",
+            document_id=document_id,
+        )
+        return _MISSING_DOCUMENT_ORG
+
+
+def _default_document_org_lookup(document_id: uuid.UUID, org_id: uuid.UUID | None) -> uuid.UUID | None:
+    from sqlalchemy import select
+
+    from nexus_common.db import session_scope
+    from nexus_common.models import Document
+
+    with session_scope(org_id) as session:
+        row = session.execute(select(Document.org_id).where(Document.id == document_id)).first()
+    if row is None:
+        # Unknown/deleted document: conservative private classification.
+        return _MISSING_DOCUMENT_ORG
+    return row[0]
+
+
+def _allow_cloud_for_private(org_id: uuid.UUID | None) -> bool:
+    if org_id is None:
+        return False
+    try:
+        from sqlalchemy import select
+
+        from nexus_common.db import session_scope
+        from nexus_common.models import OrgSetting
+
+        with session_scope(org_id) as session:
+            value = session.execute(
+                select(OrgSetting.allow_cloud_llm_for_private).where(OrgSetting.org_id == org_id)
+            ).scalar_one_or_none()
+        return bool(value)
+    except Exception:
+        logger.warning("llm: org_settings lookup failed; cloud LLM stays disabled for private data")
+        return False
+
+
+# --- model invocation ----------------------------------------------------------------------------
+
+
+def _call_through_breaker(name: str, fn: Callable[[], Any]) -> Any:
+    """Indirection so tests can fake a breaker without Redis."""
+    return call_with_breaker(name, fn)
+
+
+def _raw_completion(
+    purpose: str,
+    model: str,
+    messages: list[dict[str, str]],
+    route: dict[str, Any],
+) -> Any:
+    settings = get_settings()
+    fake = active_fake()
+    if fake is not None:
+        return fake.respond(purpose, messages, model)
+    if settings.llm_fake:
+        raise RuntimeError("NEXUS_LLM_FAKE is enabled but no FakeLLM is installed")
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "response_format": {"type": "json_object"},
+        "max_tokens": int(route.get("max_output_tokens", 1000)),
+    }
+    api_base_setting = route.get("api_base_setting")
+    if api_base_setting:
+        kwargs["api_base"] = getattr(settings, str(api_base_setting))
+        kwargs["api_key"] = settings.service_token.get_secret_value() or "not-needed"
+    else:
+        kwargs["api_base"] = settings.deepseek_base_url
+        kwargs["api_key"] = settings.deepseek_api_key.get_secret_value()
+    return litellm.completion(**kwargs)
+
+
+def _call_route(
+    purpose: Purpose,
+    route: dict[str, Any],
+    messages: list[dict[str, str]],
+    schema: dict[str, Any],
+    *,
+    data_class: DataClass,
+    prompt_version: str,
+) -> dict[str, Any]:
+    model = str(route["model"])
+    breaker_name = _breaker_name(route)
+    attempt_messages = messages
+    for attempt in range(2):
+        # Transport/breaker failures are availability problems: let complete_json fall back.
+        raw = _call_through_breaker(
+            breaker_name,
+            partial(_raw_completion, purpose, model, attempt_messages, route),
+        )
+        try:
+            parsed = _parse_response(raw)
+        except Exception as exc:
+            _report(purpose, model, prompt_version, data_class, attempt_messages, None)
+            if attempt == 0:
+                attempt_messages = [
+                    *attempt_messages,
+                    {"role": "user", "content": _repair_prompt(exc)},
+                ]
+                continue
+            raise NexusError(
+                "LLM_OUTPUT_INVALID", f"{purpose}: model output is not usable JSON: {exc}"
+            ) from exc
+
+        try:
+            jsonschema.validate(instance=parsed, schema=schema)
+        except jsonschema.ValidationError as exc:
+            _report(purpose, model, prompt_version, data_class, attempt_messages, parsed)
+            if attempt == 0:
+                attempt_messages = [
+                    *attempt_messages,
+                    {"role": "user", "content": _repair_prompt(exc)},
+                ]
+                continue
+            raise NexusError(
+                "LLM_OUTPUT_INVALID",
+                f"{purpose}: model output failed schema validation: {exc.message}",
+            ) from exc
+
+        _report(purpose, model, prompt_version, data_class, attempt_messages, parsed)
+        return parsed
+
+    raise AssertionError("unreachable: schema repair loop always returns or raises")
+
+
+def _parse_response(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict) and "choices" not in raw:
+        return raw
+    if isinstance(raw, str):
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return parsed
+        raise ValueError("model returned JSON that is not an object")
+    choices = raw["choices"] if isinstance(raw, dict) else getattr(raw, "choices", None)
+    if not choices:
+        raise ValueError("model response has no choices")
+    choice = choices[0]
+    message = choice["message"] if isinstance(choice, dict) else getattr(choice, "message", None)
+    if message is None:
+        raise ValueError("model response has no message")
+    content = message["content"] if isinstance(message, dict) else getattr(message, "content", None)
+    if isinstance(content, dict):
+        return content
+    if not isinstance(content, str):
+        raise ValueError("model response content is not text")
+    parsed = json.loads(content)
+    if not isinstance(parsed, dict):
+        raise ValueError("model returned JSON that is not an object")
+    return parsed
+
+
+def _repair_prompt(error: BaseException) -> str:
+    detail = str(error).replace("\n", " ")[:1000]
+    return (
+        "Your previous answer did not satisfy the required JSON schema. "
+        f"Validation error: {detail}. Return only a corrected JSON object."
+    )
+
+
+# --- Langfuse ------------------------------------------------------------------------------------
+
+
+def _report(
+    purpose: Purpose,
+    model: str,
+    prompt_version: str,
+    data_class: DataClass,
+    messages: list[dict[str, str]],
+    output: dict[str, Any] | None,
+) -> None:
+    prompt_text = "\n".join(str(message.get("content", "")) for message in messages)
+    payload: dict[str, Any] = {
+        "trace_id": trace_id_var.get(),
+        "purpose": purpose,
+        "model": model,
+        "prompt_version": prompt_version,
+        "data_class": data_class,
+        "input_tokens": count_tokens(prompt_text, model),
+        "output_tokens": count_tokens(json.dumps(output, ensure_ascii=False), model)
+        if output is not None
+        else 0,
+    }
+    if data_class == "public":
+        payload["messages"] = messages
+        payload["output"] = output
+    _send_langfuse(payload)
+
+
+def _send_langfuse(payload: dict[str, Any]) -> None:
+    """Best-effort Langfuse upload; private payloads never include message bodies."""
+    settings = get_settings()
+    if not settings.langfuse_host or not settings.langfuse_public_key:
+        return
+    try:
+        from langfuse import Langfuse
+
+        client = Langfuse(
+            host=settings.langfuse_host,
+            public_key=settings.langfuse_public_key,
+            secret_key=settings.langfuse_secret_key.get_secret_value(),
+        )
+        trace_api: Any = client
+        trace = trace_api.trace(
+            id=payload.get("trace_id") or None,
+            name=payload["purpose"],
+            metadata={
+                "purpose": payload["purpose"],
+                "model": payload["model"],
+                "prompt_version": payload["prompt_version"],
+                "data_class": payload["data_class"],
+            },
+        )
+        trace.generation(
+            name=f"{payload['purpose']}:{payload['model']}",
+            model=payload["model"],
+            input=payload.get("messages"),
+            output=payload.get("output"),
+            usage={
+                "input": payload["input_tokens"],
+                "output": payload["output_tokens"],
+                "unit": "TOKENS",
+            },
+        )
+        client.flush()
+    except Exception:
+        logger.warning("llm: langfuse reporting failed; continuing")
+
+
+__all__ = [
+    "DataClass",
+    "DocumentOrgLookup",
+    "FakeLLM",
+    "Purpose",
+    "chunk_budget",
+    "complete_json",
+    "count_tokens",
+    "set_document_org_lookup",
+]
