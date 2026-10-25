@@ -86,6 +86,38 @@ def test_analyst_in_project_group_can_read_and_run() -> None:
     authorize(principal("analyst", groups=("g1",)), "create", p)
 
 
+def test_create_without_project_only_checks_analyst_role() -> None:
+    authorize(principal("analyst"), "create", None)
+    # The project group/visibility is validated by the route with group_id; create itself only checks the role.
+    authorize(principal("analyst"), "create", project(org_id=ORG_B))
+
+    with pytest.raises(NexusError) as reviewer:
+        authorize(principal("reviewer"), "create", None)
+    assert_code(reviewer, "FORBIDDEN")
+
+    with pytest.raises(NexusError) as no_role:
+        authorize(principal(), "create", None)
+    assert_code(no_role, "FORBIDDEN")
+
+
+def test_comment_allows_analyst_in_group_or_listed_reviewer() -> None:
+    listed = project(reviewers=(USER_ID,))
+    authorize(principal("analyst", groups=("g1",)), "comment", project())
+    authorize(principal("reviewer", groups=("g2",)), "comment", listed)
+
+    with pytest.raises(NexusError) as analyst_outside:
+        authorize(principal("analyst", groups=("g2",)), "comment", project())
+    assert_code(analyst_outside, "PROJECT_NOT_FOUND")
+
+    with pytest.raises(NexusError) as reviewer_not_listed:
+        authorize(principal("reviewer", groups=("g2",)), "comment", project())
+    assert_code(reviewer_not_listed, "PROJECT_NOT_FOUND")
+
+    with pytest.raises(NexusError) as missing_role:
+        authorize(principal(groups=("g1",)), "comment", project())
+    assert_code(missing_role, "FORBIDDEN")
+
+
 def test_reviewer_outside_group_and_not_on_list_is_not_found() -> None:
     with pytest.raises(NexusError) as exc:
         authorize(principal("reviewer", groups=("g2",)), "read", project())

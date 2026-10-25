@@ -13,7 +13,7 @@ from nexus_common.auth import Principal
 from nexus_common.errors import NexusError
 from nexus_common.models import Project
 
-Action = Literal["read", "create", "run", "review", "manage_members", "retry_task"]
+Action = Literal["read", "create", "run", "review", "comment", "manage_members", "retry_task"]
 
 #: Roles that may read a project once the project is visible to the principal.
 _READ_ROLES = frozenset({"analyst", "reviewer", "org_admin"})
@@ -128,7 +128,15 @@ def _require_read_role(principal: Principal) -> None:
 def authorize(principal: Principal, action: Action, project: Project | None) -> None:
     """Raise NexusError('PROJECT_NOT_FOUND') when the project is invisible to the principal (wrong org, wrong
     group for analysts, soft-deleted, or None); NexusError('FORBIDDEN') when visible but the role is missing.
+
+    ``create`` is the exception: a project does not exist yet, so only the analyst role is checked here and the
+    route validates the requested project group separately.
     """
+    if action == "create":
+        if not principal.has("analyst"):
+            raise _forbidden()
+        return
+
     if not _visible(principal, project):
         raise _not_found()
 
@@ -138,9 +146,16 @@ def authorize(principal: Principal, action: Action, project: Project | None) -> 
         _require_read_role(principal)
         return
 
-    if action in ("create", "run", "retry_task"):
-        # contracts/openapi.yaml: creating, starting/cancelling runs and retrying tasks require analyst.
+    if action in ("run", "retry_task"):
+        # contracts/openapi.yaml: starting/cancelling runs and retrying tasks require analyst.
         if not principal.has("analyst"):
+            raise _forbidden()
+        return
+
+    if action == "comment":
+        # Comment is the one review action analysts may perform: analyst in the project group, or a
+        # reviewer (the reviewer-list path is already part of visibility).
+        if not (principal.has("analyst") or principal.has("reviewer")):
             raise _forbidden()
         return
 
