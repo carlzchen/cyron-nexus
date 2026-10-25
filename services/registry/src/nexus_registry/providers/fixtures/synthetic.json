@@ -1,0 +1,57 @@
+{
+  "entities": [
+    {
+      "name": "合成示例科技有限公司",
+      "uscc": "91310000MA1FL0TX7X",
+      "facts": {
+        "basic": {
+          "name": "合成示例科技有限公司",
+          "uscc": "91310000MA1FL0TX7X",
+          "established_on": "2015-03-18",
+          "status": "active",
+          "status_text": "存续",
+          "registered_capital": {
+            "value": "50000000",
+            "currency": "CNY",
+            "unit_text": "元",
+            "raw_text": "5,000 万元"
+          },
+          "legal_rep": "王示例",
+          "registered_address": "上海市浦东新区示例路 1 号"
+        },
+        "shareholder": {
+          "holders": [
+            {
+              "holder_name": "合成示例控股有限公司",
+              "holder_type": "company",
+              "ratio": {
+                "value": "0.62",
+                "raw_text": "62.00%"
+              }
+            },
+            {
+              "holder_name": "李示例",
+              "holder_type": "natural_person",
+              "ratio": {
+                "value": "0.08",
+                "raw_text": "8.00%"
+              }
+            }
+          ]
+        },
+        "officer": {
+          "officers": [
+            {
+              "person_name": "王示例",
+              "position_text": "董事长"
+            },
+            {
+              "person_name": "赵示例",
+              "position_text": "财务负责人"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
