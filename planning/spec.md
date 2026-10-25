@@ -2,7 +2,7 @@
 
 > 企业关联关系图谱引擎：IPO 尽调隐性关联方核查 + 对公客户尽职调查（KYB / 受益所有人识别）
 >
-> 版本 v1.0（2026-10-25） · 状态：待用户审阅 · 路径：架构级（brainstorming → spec → plan → 拆任务 → DeepSeek 并行开发）
+> 版本 v1.1（2026-10-25，按第一轮审阅修改：私有资料、OCR、机构/用户术语、数据存放、长文档切分） · 状态：待用户审阅 · 路径：架构级（brainstorming → spec → plan → 拆任务 → DeepSeek 并行开发）
 
 ---
 
@@ -35,7 +35,7 @@
 
 | 项目 | 借鉴 | 我们的改进 |
 |---|---|---|
-| prutxvi/footnote（印度 IPO 关联图谱） | 规则判定不让模型判断；引用逐字回页校验，未通过标 unverified 并保留显示；实体只按唯一编号合并；FakeLLM 测试 | 跨招股书多跳图谱；问询函 ground truth 评测；异步流水线；降级；本地微调模型；多租户 |
+| prutxvi/footnote（印度 IPO 关联图谱） | 规则判定不让模型判断；引用逐字回页校验，未通过标 unverified 并保留显示；实体只按唯一编号合并；FakeLLM 测试 | 跨招股书多跳图谱；问询函 ground truth 评测；异步流水线；降级；本地微调模型；多机构 |
 | kuaichengzhang/ipo-monitor | 沪深北港四所审核接口（SH_XM_LB、GP_COMMON_FILE_SEARCH、szse projectrends、bse infoResult、hkexnews） | 统一 Collector 接口 + 问询回复（szse `enquiryResponseAttachment`） |
 | neo4j/neo4j-graphrag-python | SimpleKGPipeline：schema 约束抽取、剪枝、实体消解 | 作为抽取基线，与微调模型对比 |
 | zhanglunet/qcc | 企查查官方 Agent MCP 的工具清单与工作流 | 纳入工商数据链，带额度管理和缓存 |
@@ -55,7 +55,8 @@
 |---|---|---|
 | S1 A 股 IPO 隐性关联方核查（上交所、深交所、北交所） | 保荐机构、发行人律师、会计所 | M1–M2 |
 | S1-HK 港股 IPO：14A 章关连人士核查 + 基石投资者独立性核查 | 港股保荐人、律师 | M3 |
-| S2 对公客户尽职调查：受益所有人识别、集团客户关联识别 | 银行、支付机构 | M3–M4 |
+| S1-私有 私有资料核查：银行流水、合同、走访记录（上传后作为信源） | 同 S1 | M3 |
+| S2 对公客户尽职调查：受益所有人识别、集团客户关联识别 | 银行、支付机构 | M4 |
 
 PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二级市场研究可以把它当财务质量排雷工具，但不是本项目的设计目标。
 
@@ -65,45 +66,49 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 2. 不做港股 IPO 认购操纵 / 募资回流监察（属于市场监察，用户是监管和券商合规，需要私有订单簿数据）。
 3. 不做独立的招股书问答助手产品（市场已有 Wind Alice、问财、妙想、Kimi 等；与用户已有的 RAG 项目重复）。只做**案件内问答**。
 4. 不爬取 qcc.com、天眼查网页，不绕过任何验证码或反爬措施；工商数据只走官方接口（企查查 Agent MCP / 开放平台）和公开披露。
-5. 不处理银行流水、合同、走访记录等私有资料；底稿中对应条目标注"需人工补充"。
+5. 不直连银行、发行人的业务系统；私有资料（银行流水、合同、走访记录、函证）只通过上传进入系统（见 10.3）。项目自带的演示和评测数据是**合成数据**，明确标注，不使用任何真实私有资料。
 6. 不判定税务违法；信托、离岸结构只作为事实和结构呈现。
 7. 不上云。开发和演示都在本机 docker compose；M4 的 K8s 部署到本机 Docker Desktop K8s。
 8. 不做移动端；只支持桌面浏览器（Chrome 最新版）。
-9. 不做 OCR 扫描件（只处理有文本层的 PDF；扫描件标记为"需 OCR，未处理"）。
+9. 不保证手写体识别质量：手写内容 OCR 后置信度低于阈值的段落标记为"低置信度，需人工核对"，不参与规则判定。
 
 ---
 
-## 3. 用户、租户与权限
+## 3. 用户、机构与权限
 
-### 3.1 租户与角色
+### 3.1 机构与角色
 
-- **租户** = 一家机构（如某券商投行部、某律所）。租户之间数据完全隔离（公开数据图谱除外，见 3.3）。
+- **术语**：
+  - **用户（user）**：使用系统的人，包括自研场景下公司内部的员工。
+  - **机构（org，代码中为 `org_id`）**：用户所属的组织边界，例如某券商投行部、某律所、某银行合规部。它不是"租给别人"的意思，而是"数据按组织隔离"：公司自研、只给自己用时，系统里只有一个机构；作为产品卖给多家机构时（恒生、金证、企查查这类厂商的模式），每家客户是一个机构，代码不用改。
+  - 不用 customer 指代用户，因为"客户"在本项目里已经有业务含义（发行人的客户、KYB 的对公客户）。
+- 机构之间数据完全隔离（公开数据图谱除外，见 3.3）。
 - **角色**（Keycloak realm role，RBAC）：
 
 | 角色 | 能做什么 |
 |---|---|
-| `platform_admin` | 管理租户；查看全局系统健康；不能查看任何租户的项目内容 |
-| `tenant_admin` | 管理本租户用户和项目组；配置规则阈值、降级开关（仅本租户可覆盖的部分）、底稿模板；查看本租户成本 |
+| `platform_admin` | 管理机构；查看全局系统健康；不能查看任何机构的项目内容 |
+| `org_admin` | 管理本机构用户和项目组；配置规则阈值、降级开关（仅本机构可覆盖的部分）、底稿模板；查看本机构成本 |
 | `analyst` | 新建尽调项目；查看本项目组项目；发起核查、查看红旗和证据、案件内问答、生成底稿草稿 |
 | `reviewer` | 复核红旗和疑似同一人候选边（确认 / 驳回 / 备注）；批准底稿导出 |
 
 ### 3.2 ABAC（信息隔离墙）
 
-由 OPA 判定，输入属性：`user.tenant_id`、`user.roles`、`user.project_groups`、`project.tenant_id`、`project.group_id`、`project.confidentiality`（`normal` / `restricted`）、`action`。
+由 OPA 判定，输入属性：`user.org_id`、`user.roles`、`user.project_groups`、`project.org_id`、`project.group_id`、`project.confidentiality`（`normal` / `restricted`）、`action`。
 
 | 规则 | 说明 |
 |---|---|
-| P1 | 任何访问都要求 `user.tenant_id == project.tenant_id`（`platform_admin` 也不例外） |
+| P1 | 任何访问都要求 `user.org_id == project.org_id`（`platform_admin` 也不例外） |
 | P2 | `analyst` 只能访问 `project.group_id ∈ user.project_groups` 的项目 |
-| P3 | `reviewer` 可跨项目组访问本租户项目，但 `restricted` 项目必须显式加入该项目的复核人名单 |
+| P3 | `reviewer` 可跨项目组访问本机构项目，但 `restricted` 项目必须显式加入该项目的复核人名单 |
 | P4 | 底稿导出需要 `reviewer` 角色，且导出人必须在该项目的复核人名单内 |
-| P5 | `tenant_admin` 可管理本租户所有项目的成员，但查看 `restricted` 项目内容同样需要在名单内 |
+| P5 | `org_admin` 可管理本机构所有项目的成员，但查看 `restricted` 项目内容同样需要在名单内 |
 
 ### 3.3 数据隔离
 
-- Postgres：所有租户数据表带 `tenant_id`，启用行级安全（RLS），连接时 `SET app.tenant_id`。
-- Neo4j：**公开事实图谱**（来自招股书、问询回复、工商数据的节点和边）全租户共享，`tenant_id = 'public'`；**租户私有内容**（复核结论、批注、确认后的疑似同一人边、私有项目标签）带 `tenant_id`，查询时只取 `public` + 本租户。
-- MinIO：公开文档桶 `docs-public`；租户导出物桶 `exports-<tenant_id>`。
+- Postgres：所有机构数据表带 `org_id`，启用行级安全（RLS），连接时 `SET app.org_id`。
+- Neo4j：**公开事实图谱**（来自招股书、问询回复、工商数据的节点和边）全机构共享，`org_id = 'public'`；**机构私有内容**（复核结论、批注、确认后的疑似同一人边、私有项目标签）带 `org_id`，查询时只取 `public` + 本机构。
+- MinIO：公开文档桶 `docs-public`；机构导出物桶 `exports-<org_id>`。
 
 ### 3.4 统一审计字段
 
@@ -122,7 +127,7 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 | SC-5 | 故障注入：逐个关闭 Neo4j、DeepSeek、reranker、企查查 MCP | 核查流程 100% 完成，结果正确标注降级等级 |
 | SC-6 | 单份招股书（≤ 600 页）从采集到红旗清单 | ≤ 10 分钟（`core` profile，DeepSeek 可用时） |
 | SC-7 | 底稿包 | 5-12 节全部目录项都存在（有内容或标注不适用/需人工补充及原因）；manifest 校验码可复验 |
-| SC-8 | 权限 | ABAC P1–P5 每条都有自动化测试；跨租户读取 0 条 |
+| SC-8 | 权限 | ABAC P1–P5 每条都有自动化测试；跨机构读取 0 条 |
 
 ---
 
@@ -132,8 +137,8 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 
 **US-01 新建尽调项目**
 作为分析师，我想要从交易所审核项目列表里选择发行人并新建尽调项目，以便开始核查。
-- AC1 Given 已登录的分析师属于项目组 G，When 搜索发行人名称并选择"新建项目"，Then 创建 `tenant_id`=本租户、`group_id`=G、状态 `created` 的项目，并自动触发采集。
-- AC2 Given 同一租户已存在同一发行人的未删除项目，When 再次新建，Then 返回 409 并给出已有项目链接。
+- AC1 Given 已登录的分析师属于项目组 G，When 搜索发行人名称并选择"新建项目"，Then 创建 `org_id`=本机构、`group_id`=G、状态 `created` 的项目，并自动触发采集。
+- AC2 Given 同一机构已存在同一发行人的未删除项目，When 再次新建，Then 返回 409 并给出已有项目链接。
 
 **US-02 自动采集文档**
 作为分析师，我想要系统自动下载招股书各版本和每一轮问询函及回复，以便不用手工收集。
@@ -144,13 +149,16 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 **US-03 解析与降级**
 作为分析师，我想要 PDF 被解析成带页码的文本和表格，以便抽取和引用。
 - AC1 Given MinerU 不可用，When 解析，Then 自动用 Docling，再不可用用 PyMuPDF；每页记录实际使用的解析器。
-- AC2 Given 无文本层的扫描页，When 解析，Then 该页标记 `needs_ocr`，不抽取，在界面提示。
+- AC2 Given 无文本层或文本字符数低于阈值、且含图像的扫描页，When 解析，Then 走 OCR 链：MinerU（OCR 模式）→ Docling + EasyOCR；每页记录 OCR 引擎和平均置信度。
+- AC3 Given OCR 平均置信度低于阈值（默认 0.80），Then 该页标记 `low_confidence`，抽取结果不参与规则判定，界面提示人工核对。
+- AC4 Given OCR 链全部失败，Then 该页标记 `needs_manual`，项目进入 `partial`，其他页继续。
 
 **US-04 事实抽取与引用校验**
 作为分析师，我想要看到系统抽出的每条事实及其原文和页码，以便核对。
 - AC1 Given 一份招股书，When 抽取完成，Then 每条事实有类型、字段、`doc_id`、页码、原文引用、校验状态（`verified` / `unverified`）、使用的模型。
 - AC2 Given 引用原文在所标页码逐字找不到（规范化空白和全半角后），Then 状态为 `unverified`，界面显示但不参与规则判定。
 - AC3 金额统一换算为人民币元或港元并保留原始单位文本（万元、亿元等）。
+- AC4 Given 事实来自 OCR 页，When 逐字校验不通过但规范化相似度 ≥ 0.90（rapidfuzz partial ratio），Then 状态为 `verified_fuzzy`，可参与规则判定，证据面板同时显示原页图像。
 
 **US-05 工商补全**
 作为分析师，我想要系统自动补全候选实体的工商信息，以便发现隐性关联。
@@ -172,13 +180,13 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 **US-08 复核**
 作为复核人，我想要逐条确认或驳回红旗和疑似同一人候选，以便形成有签字的结论。
 - AC1 确认/驳回必须填写理由；记录复核人和时间；不可删除，只能追加新的复核意见。
-- AC2 确认疑似同一人后，生成租户私有的 `SAME_PERSON` 边，并重新运行受影响的规则。
+- AC2 确认疑似同一人后，生成机构私有的 `SAME_PERSON` 边，并重新运行受影响的规则。
 - AC3 LangGraph 流程在复核节点暂停（interrupt），复核完成后才能进入底稿生成。
 
 **US-09 跨公司穿透**
 作为分析师，我想要查询某个人或某家公司还和哪些发行人有关联，以便发现跨项目的关联。
 - AC1 输入实体（统一社会信用代码或名称），返回 k 跳（默认 3，最大 5）内关联的发行人及路径。
-- AC2 结果只包含公开图谱 + 本租户私有内容。
+- AC2 结果只包含公开图谱 + 本机构私有内容。
 
 **US-10 底稿包生成**
 作为复核人，我想要按中证协目录生成底稿包，以便归档。
@@ -187,8 +195,8 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 - AC3 包内 `manifest.json` 记录每个文件的 SHA-256；提供复验命令。
 - AC4 未完成复核的项目不能导出（返回 409）。
 
-**US-11 租户自定义底稿模板**
-作为租户管理员，我想要上传本机构的 Word 模板并映射到系统数据，以便输出符合本机构格式。
+**US-11 机构自定义底稿模板**
+作为机构管理员，我想要上传本机构的 Word 模板并映射到系统数据，以便输出符合本机构格式。
 - AC1 模板为 docx（docxtpl 占位符），映射为 YAML；上传时校验占位符都能解析，失败返回逐项错误。
 - AC2 内置模板：`sac_ipo`（中证协）、`cicpa_1323`（审计）、`kyb_ubo`（银行）、`generic_dd`（通用尽调报告）。
 
@@ -200,16 +208,16 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 
 **US-13 SSO 登录**
 作为任何用户，我想要通过机构统一登录进入系统。
-- AC1 Keycloak OIDC（授权码 + PKCE）；gateway 校验 JWT 签名、过期、audience；token 中带 `tenant_id`、角色、项目组。
+- AC1 Keycloak OIDC（授权码 + PKCE）；gateway 校验 JWT 签名、过期、audience；token 中带 `org_id`、角色、项目组。
 - AC2 token 过期返回 401，前端自动刷新；刷新失败跳转登录。
 
 **US-14 信息隔离墙**
-作为租户管理员，我想要分析师只能看到自己项目组的项目。
+作为机构管理员，我想要分析师只能看到自己项目组的项目。
 - AC1 3.2 的 P1–P5 每条都有正反测试用例。
 - AC2 越权访问返回 403 并记录审计日志（不泄露项目是否存在：对无权项目统一返回 404）。
 
 **US-15 降级与阈值配置**
-作为租户管理员 / 平台管理员，我想要在不重启服务的情况下调整降级开关和规则阈值。
+作为机构管理员 / 平台管理员，我想要在不重启服务的情况下调整降级开关和规则阈值。
 - AC1 Nacos 配置变更在 30 秒内生效；变更记录操作人和时间。
 - AC2 降级等级 L0–L4（见 17.3）可手动设置，也会被熔断器自动触发。
 
@@ -237,13 +245,36 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 - AC2 告警：额度 < 20%；任一熔断器打开 > 5 分钟；死信队列非空。
 
 **US-21 限流**
-作为平台，我想要按租户、用户、路由限流，以便保护系统和上游额度。
+作为平台，我想要按机构、用户、路由限流，以便保护系统和上游额度。
 - AC1 超限返回 429 和 `Retry-After`；限额在 Nacos 配置。
-- AC2 JMeter 测试计划验证：单租户超限被限、其他租户不受影响。
+- AC2 JMeter 测试计划验证：单机构超限被限、其他机构不受影响。
 
 **US-22 操作留痕**
 作为合规人员，我想要所有关键操作可追溯。
 - AC1 新建项目、复核、导出、模板上传、配置变更都写审计日志（谁、何时、对什么、结果），不可删除。
+
+**US-23 上传私有资料**
+作为分析师，我想要把发行人提供的银行流水、合同、走访记录、函证上传到项目里，以便作为核查信源。
+- AC1 支持 xlsx、csv、pdf（含扫描件）、docx、jpg/png；每个文件记录上传人、资料类型、来源说明、SHA-256。
+- AC2 私有资料只属于本机构本项目，存 MinIO `private-<org_id>` 桶（服务端加密），访问遵守 ABAC，且需要项目成员身份。
+- AC3 Given 机构未开启"允许私有资料使用云端模型"，When 抽取私有资料，Then 只能路由到本地 vLLM；本地模型不可用时任务等待，不得回退到云端。
+
+**US-24 银行流水标准化**
+作为分析师，我想要不同银行格式的流水被统一成交易明细，以便分析。
+- AC1 输出统一字段：账户（脱敏展示）、交易日期时间、金额、方向、余额、对手方名称、对手方账号（加密存储）、摘要、来源文件和行号。
+- AC2 已知银行格式用列映射模板；未知格式由 LLM 建议列映射，**必须由用户确认后**才导入。
+- AC3 导入前校验：余额连续性（上一行余额 ± 金额 = 本行余额），不连续的行标记并提示，不静默丢弃。
+
+**US-25 资金流水核查**
+作为分析师，我想要系统用规则在流水里找出与关联方、客户、供应商相关的异常资金往来，以便完成底稿 3-8 节和 5-12-14-2。
+- AC1 对手方名称经实体消解链接到图谱实体（同 12 节规则；无法链接的保留原名）。
+- AC2 规则见 14.5（`cn_private`），每条红旗附带交易明细行和来源文件行号。
+
+**US-26 合同和走访记录抽取**
+作为分析师，我想要从合同和走访记录里抽取关键条款和信息，以便核查商业条款异常和走访对象身份。
+- AC1 合同抽取：对方、标的、单价、结算方式、信用期、交付方式、签署日期、签署人。
+- AC2 走访记录抽取：走访日期、地点（地址）、受访人姓名和职务、关键陈述。
+- AC3 抽取结果同样做引用校验（扫描件用 `verified_fuzzy` 规则）。
 
 ---
 
@@ -293,22 +324,28 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 13. 并发：同一项目被重复触发核查 → Redis 锁保证只有一个流程在跑，第二次返回 409。
 14. 权限：无权项目返回 404；token 过期 401；无角色 403。
 15. 软删除：已删除项目不出现在列表、搜索和跨公司穿透结果中。
+16. 超长章节：单个章节超过模型上下文预算 → 按 11.3 切分，表格不从中间截断（超长表格按行切并重复表头）。
+17. 跨切片的同一事实：同一实体同一字段在两个切片里各出现一次 → 合并为一条，保留两处引用；取值冲突时两条都保留并标记 `conflict`。
+18. 流水余额不连续、日期格式混杂（2024/1/5、20240105、2024年1月5日）、金额带千分位和负号、借贷分列 → 标准化测试。
+19. 同一笔交易在双方账户各出现一次（内部转账）→ 按金额、时间、对方账号配对去重，不重复计入。
+20. 扫描件中表格被识别成乱序文本 → OCR 链输出的表格结构校验（列数一致性），不一致时标记 `low_confidence`。
 
 ---
 
 ## 8. 系统架构
 
-### 8.1 后端服务（8 个，Python 3.12，FastAPI；各自独立目录、独立 API）
+### 8.1 后端服务（9 个，Python 3.12，FastAPI；各自独立目录、独立 API）
 
 | 服务 | 职责 | 主要技术 |
 |---|---|---|
-| `gateway` | 前端唯一入口；JWT 校验；租户上下文；调 OPA；入口限流；聚合各服务 | FastAPI、OIDC、OPA、Redis |
+| `gateway` | 前端唯一入口；JWT 校验；机构上下文；调 OPA；入口限流；聚合各服务 | FastAPI、OIDC、OPA、Redis |
 | `ingest` | 四所采集器（统一 `Collector` 接口）；文件入 MinIO | FastAPI、Celery、httpx |
-| `parse-worker` | PDF → 页面文本、表格、页码；MinerU → Docling → PyMuPDF 降级 | Celery |
-| `extract-worker` | 分章节固定字段抽取；引用逐字校验；实体消解 | Celery、LiteLLM、LangChain |
+| `vault` | 私有资料上传；银行流水标准化（列映射模板 + 用户确认）；合同、走访记录的抽取路由；私有数据的模型路由约束 | FastAPI、Celery、pandas、openpyxl |
+| `parse-worker` | PDF/图片 → 页面文本、表格、页码、章节树；文本层：MinerU → Docling → PyMuPDF；扫描页 OCR：MinerU → Docling + EasyOCR；切分（11.3、11.4） | Celery |
+| `extract-worker` | 分章节固定字段抽取（map-reduce）；引用校验（逐字 / fuzzy）；实体消解 | Celery、LiteLLM、LangChain、rapidfuzz |
 | `registry` | 工商数据链；额度管理；缓存 | FastAPI、MCP client、AKShare、GLEIF |
 | `graph` | Neo4j 写入；穿透和路径查询 API；Postgres 边表降级 | FastAPI、Neo4j、Cypher |
-| `rules` | 辖区规则集（`cn_ipo`、`hk_14a`、`hk_cornerstone`、`kyb_ubo`）；YAML 定义；确定性执行 | FastAPI |
+| `rules` | 辖区规则集（`cn_ipo`、`cn_private`、`hk_14a`、`hk_cornerstone`、`kyb_ubo`）；YAML 定义；确定性执行 | FastAPI |
 | `agent` | LangGraph 核查流程（含 interrupt）；DeepAgents 写底稿叙述；案件内问答；底稿包组装 | LangGraph、DeepAgents、LangChain、docxtpl |
 
 另有：`web`（React + Vite + TypeScript，关系图用 Cytoscape.js）、`eval`（离线评测，结果写库）、`finetune`（离线 MLX LoRA，不进 compose）、共享包 `nexus-common`（契约类型、审计字段 mixin、日志、熔断器、限流、Nacos 客户端）。
@@ -317,11 +354,11 @@ PE/VC 投前尽调使用 S1 的通用能力和"通用尽调报告"模板。二�
 
 | 组件 | 用途 |
 |---|---|
-| Postgres 16 + pgvector | 业务数据、事实、引用、复核、审计日志、案件内问答向量；RLS；Neo4j 降级用的边表快照 |
+| PostgreSQL 16 + pgvector | 结构化数据（不存文件本体，见 8.6）；RLS；Neo4j 降级用的边表快照 |
 | Neo4j 5 | 关联图谱 |
 | Redis 7 | 缓存、Celery result backend、限流令牌桶、额度计数、分布式锁、熔断器共享状态、案件内问答短期记忆 |
 | RabbitMQ 3 | Celery broker；队列 `parse`、`extract`、`registry`、`graph`；死信队列 |
-| MinIO | 文档和导出物；Langfuse 的 S3 |
+| MinIO | 所有文件本体：公开文档、私有资料（加密桶）、页面图像、导出物；也作为 Langfuse 的 S3 |
 | Keycloak | SSO（OIDC） |
 | OPA | ABAC 策略 |
 | Nacos | 降级开关、模型路由、规则阈值、限流额度（热更新） |
@@ -336,14 +373,15 @@ LangGraph 的持久 checkpoint 存 Postgres（`langgraph-checkpoint-postgres`）
 |---|---|
 | vLLM（vllm-metal，MLX 后端） | 微调后的 Qwen3-1.7B（LoRA adapter），OpenAI 兼容接口，供 LiteLLM 路由 |
 | `model-server`（FastAPI + FlagEmbedding，MPS） | `~/models/bge-m3` 的 dense/sparse 向量；`~/models/bge-reranker-v2-m3` 精排 |
+| `mineru-api`（MinerU 自带的 API 服务，MPS） | 版面分析、表格识别、扫描页 OCR。放在容器里只能用 CPU，几百页会很慢 |
 
-容器通过 `host.docker.internal` 访问。
+容器通过 `host.docker.internal` 访问。三个本机进程都按需启动，不用时关掉以节省内存；不可用时 parse-worker 自动降级到容器内的 Docling + EasyOCR。
 
 ### 8.4 Compose profile（机器：M1 Pro，16GB 内存）
 
 | Profile | 包含 |
 |---|---|
-| `core` | Postgres、Redis、RabbitMQ、MinIO、Neo4j、8 个服务、web |
+| `core` | Postgres、Redis、RabbitMQ、MinIO、Neo4j、9 个服务、web |
 | `auth` | Keycloak、OPA |
 | `ops` | Nacos、Langfuse（含 ClickHouse）、Prometheus、Grafana |
 | `full` | 以上全部（JVM 堆、ClickHouse 内存设上限） |
@@ -356,6 +394,17 @@ LangGraph 的持久 checkpoint 存 Postgres（`langgraph-checkpoint-postgres`）
 - Agent 调服务：LangGraph 节点通过 HTTP 工具调用 graph、rules、registry，不直连数据库。
 - 企查查：registry 作为 MCP client 调用 `agent.qcc.com`。
 
+### 8.6 数据存放位置
+
+PostgreSQL（简称 Postgres 或 PG，"pgsql"指的也是它）只存**结构化数据**，文件本体一律放 MinIO，表里只存对象路径和 SHA-256。
+
+| 存储 | 存什么 |
+|---|---|
+| **PostgreSQL** | 机构、用户、项目组、项目及状态；文档元数据（来源、类型、日期、MinIO 路径、SHA-256）；页面文本、表格单元格、章节树；检索切片 + bge-m3 向量（pgvector）+ BM25 分词；事实及引用；工商事实；Neo4j 边表快照；红旗、复核意见；底稿导出记录和 manifest；审计日志；LangGraph checkpoint；案件内问答记录；**银行流水交易明细**（对手方账号用 pgcrypto 加密）；合同和走访记录的抽取结果 |
+| **MinIO** | 招股书、问询函等原始 PDF（`docs-public`）；私有资料原件（`private-<org_id>`，服务端加密）；页面图像和证据截图；导出的底稿包（`exports-<org_id>`）；Langfuse 事件存储 |
+| **Neo4j** | 关联图谱（节点和边），边上只存事实 id，原文从 PG 取 |
+| **Redis** | 只放可丢失的数据：缓存、限流、锁、熔断状态、额度计数、问答短期记忆、Celery 结果 |
+
 ---
 
 ## 9. 数据流与项目状态机
@@ -366,14 +415,15 @@ created → ingesting → parsing → extracting → enriching → graphing → 
 ```
 
 1. **采集**：项目列表接口拿审核编号 → 文件列表接口拿文件 → 下载 → SHA-256 → MinIO → `documents` 表。
-2. **解析**：逐页输出文本、表格（结构化单元格）、页码、解析器名称 → `pages`、`tables` 表；BM25 索引（jieba 分词）和 bge-m3 向量（案件内问答用）。
-3. **抽取**：按章节路由（释义、股东、董监高、关联方、客户供应商、关联交易、基石投资者、问询回复中的核查结论）→ 固定 JSON schema → 引用校验 → `facts` 表。
+2. **解析**：判断每页是否有文本层 → 文本页走文本链，扫描页走 OCR 链 → 逐页输出文本、表格（结构化单元格）、页码、解析器/OCR 引擎、置信度 → 建章节树 → `pages`、`tables`、`sections` 表；生成检索切片（11.4）并写入 BM25 索引和 bge-m3 向量。
+3. **抽取**：按章节路由（释义、股东、董监高、关联方、客户供应商、关联交易、基石投资者、问询回复中的核查结论）→ 按模型上下文预算切分（11.3）→ 每个抽取切片输出固定 JSON schema → 合并去重 → 引用校验 → `facts` 表。
+   - 私有资料（如有上传）：vault 标准化银行流水 → `bank_transactions` 表；合同、走访记录走同样的解析和抽取 → `facts`（类型 `contract_term`、`visit_record`）。
 4. **实体消解**：见第 12 节。
 5. **工商补全**：只对候选实体（US-05 AC1）→ 工商数据链 → `registry_facts` 表。
 6. **建图**：facts + registry_facts → Neo4j 节点和边（每条边带来源事实 id）→ 同步写 Postgres 边表快照。
 7. **规则判定**：rules 服务对项目运行适用规则集 → `flags` 表。
 8. **复核**：LangGraph interrupt → `reviews` 表。
-9. **底稿**：组装底稿包 → MinIO `exports-<tenant>` → `exports` 表（含 manifest）。
+9. **底稿**：组装底稿包 → MinIO `exports-<org>` → `exports` 表（含 manifest）。
 
 ---
 
@@ -401,6 +451,21 @@ created → ingesting → parsing → extracting → enriching → graphing → 
 
 每条工商事实记录 `provider`、`queried_at`、原始响应摘要（不存个人证件号码）。
 
+### 10.3 私有资料（上传）
+
+真实尽调中，保荐机构会从发行人处取得银行流水、合同、走访和函证记录。有了这些资料，系统就能覆盖公开数据做不到的那部分核查（深交所督导案例那种客户回款与供应商付款对冲，就是靠流水发现的）。
+
+| 资料 | 格式 | 处理 | 支撑的底稿条目 |
+|---|---|---|---|
+| 银行流水 | xlsx、csv、PDF（含扫描件） | 列映射模板（已知银行）或 LLM 建议列映射 + 用户确认 → 统一交易明细 → 余额连续性校验 | 3-8-3、3-8-4、3-8-8、5-12-6-4、5-12-14-2、2-2-11-3、2-3-7-3 |
+| 合同 | PDF、docx、扫描件 | 解析/OCR → 抽取关键条款 | 5-12-6-1、5-12-14-3 |
+| 走访、访谈记录 | docx、PDF、扫描件、照片 | 解析/OCR → 抽取地点、受访人、陈述 | 5-12-1-3、2-2-12-6、第二部分 3-3 |
+| 函证 | PDF、扫描件 | 解析/OCR → 抽取函证对象、金额、回函结论 | 3-8-2、2-2-12-6 |
+
+**数据安全**：私有资料原件存 `private-<org_id>` 加密桶；对手方账号在 PG 中加密，界面只显示后四位；默认只允许用本地模型处理（US-23 AC3）；项目删除时私有资料按机构的保留期限物理删除，删除动作写审计日志。
+
+**演示和评测数据**：用合成数据生成器造出银行流水、合同和走访记录，并**植入已知模式**（对冲回款、关联方资金往来、个人账户收付货款、期末突击交易等），用来测召回率和精确率。所有合成数据文件名和界面都标注"合成数据"。
+
 ---
 
 ## 11. 事实抽取
@@ -412,15 +477,42 @@ created → ingesting → parsing → extracting → enriching → graphing → 
 ### 11.2 校验
 
 - 规范化（空白、全半角、换行）后在标注页逐字查找引用；允许跨相邻两页。
-- 不通过 → `unverified`，显示但不参与规则。
+- 文本层页面：逐字匹配通过 → `verified`；不通过 → `unverified`，显示但不参与规则。
+- OCR 页面：逐字不通过但相似度 ≥ 0.90 → `verified_fuzzy`（参与规则，证据面板显示原页图像）；低于阈值 → `unverified`。
 - 每条事实记录模型名、prompt 版本（Langfuse）、抽取时间。
+
+### 11.3 长文档切分（抽取用）
+
+招股书通常 400–800 页，问询回复每轮 100–300 页，**任何模型都不直接读整份文件**：
+
+1. **章节树**：优先用 PDF 书签（outline）；没有书签时用目录页 + 标题样式识别；计算印刷页码与 PDF 页码的偏移（借鉴 Footnote）。
+2. **按章节路由**：每类事实只送相关章节。例如股东事实只送"发行人基本情况"中的股本和股东章节，客户供应商事实只送"业务与技术"中的前五大章节。释义表单独抽取一次，供所有切片做简称映射。
+3. **按模型上下文预算切分**：每个模型的切片预算在 Nacos 配置，用目标模型的 tokenizer 计数：
+
+   | 模型 | 上下文预算（输入） | 说明 |
+   |---|---|---|
+   | DeepSeek | 每切片 ≤ 12k tokens | 留出 prompt 和输出空间 |
+   | 本地 Qwen3-1.7B（vllm-metal） | 每切片 ≤ 3k tokens | 16GB 内存下 KV cache 有限；更小的切片也更适合小模型 |
+
+4. **切分规则**：按段落边界切，相邻切片重叠约 10%；**表格永远不从中间截断**；超过预算的长表格按行切分，每块重复表头。
+5. **问询回复按问题切**：回复文件天然以"问题 X……回复……"组织，每个问题（含其回复和中介机构核查意见）是一个单元；单元超长时再按 4 切。
+6. **Map-reduce**：每个切片独立抽取（map）→ 按"实体 + 字段"合并去重，保留所有引用（reduce）→ 取值冲突时都保留并标记 `conflict`，交给复核。
+
+### 11.4 检索切片与向量化（证据检索和案件内问答用）
+
+抽取切片和检索切片是**两套**：抽取需要大块上下文才能理解表格和段落关系，检索需要小块才能精确定位证据。
+
+- 检索切片约 500 tokens，按段落切，带元数据：`doc_id`、章节路径、页码范围、是否表格、是否 OCR。
+- 表格整体作为一个切片（超长按行切并重复表头），同时存一份 Markdown 文本用于 BM25。
+- 向量：bge-m3 dense（单段最长 8192 tokens，500 tokens 的切片远低于上限），存 pgvector，HNSW 索引；BM25 用 jieba 分词。
+- 检索范围永远限定在当前项目的文档内（`project_id` 过滤），再按 ABAC 过滤。
 
 ---
 
 ## 12. 实体消解
 
 - 公司：仅当统一社会信用代码 / 港股公司编号 / LEI 一致时合并；别名表维护全称、简称、曾用名；仅名称相同而无编号时不合并，生成 `POSSIBLY_SAME_COMPANY` 候选。
-- 人：同一发行人文档内按释义和上下文合并；**跨发行人不按姓名合并**，生成 `POSSIBLY_SAME_PERSON` 候选边，带置信度和依据（同一任职单位、相同出生年份、相同履历片段）；必须复核确认后转为租户私有 `SAME_PERSON`。
+- 人：同一发行人文档内按释义和上下文合并；**跨发行人不按姓名合并**，生成 `POSSIBLY_SAME_PERSON` 候选边，带置信度和依据（同一任职单位、相同出生年份、相同履历片段）；必须复核确认后转为机构私有 `SAME_PERSON`。
 
 ---
 
@@ -429,8 +521,8 @@ created → ingesting → parsing → extracting → enriching → graphing → 
 - 节点：`Company`、`Person`、`Trust`、`Fund`、`Issuer`（`Company` 的标签扩展）、`Document`。
 - 强关系：`HOLDS{ratio, shares, direct, as_of}`、`DIRECTOR_OF`、`SUPERVISOR_OF`、`EXECUTIVE_OF`、`LEGAL_REP_OF`、`CUSTOMER_OF{year, amount, share}`、`SUPPLIER_OF{year, amount, share}`、`ACTS_IN_CONCERT`、`VOTING_PROXY`、`FAMILY_OF{relation}`（仅有披露的）、`CONTROLS`（披露的实控关系）。
 - 弱关系：`SAME_ADDRESS`、`SAME_CONTACT`、`POSSIBLY_SAME_PERSON{confidence}`、`POSSIBLY_SAME_COMPANY`。
-- 私有：`SAME_PERSON`（复核确认后，带 `tenant_id`）。
-- 每条边：`fact_ids[]`、`provider`、`as_of`、`tenant_id`（公开为 `public`）、审计字段。
+- 私有：`SAME_PERSON`（复核确认后，带 `org_id`）。
+- 每条边：`fact_ids[]`、`provider`、`as_of`、`org_id`（公开为 `public`）、审计字段。
 
 ---
 
@@ -453,8 +545,8 @@ created → ingesting → parsing → extracting → enriching → graphing → 
 | CN-09 | 股东之间存在未披露的关联或一致行动迹象 | 1-6-9 | 可行 |
 | CN-10 | 高管在关联方任职或领薪 | 5-12-4 | 可行 |
 | CN-11 | 委托持股、信托持股、持股平台结构 | 1-1-4 | 可行 |
-| — | 临近资产负债表日的大额低频交易 | 5-12-14-2 | **不可行**（需逐笔交易），底稿标注 |
-| — | 商业条款明显异常 | 5-12-14-3 | **不可行**（需合同），底稿标注 |
+| — | 临近资产负债表日的大额低频交易 | 5-12-14-2 | 仅公开数据时不可行；上传流水后由 PV-05 覆盖 |
+| — | 商业条款明显异常 | 5-12-14-3 | 仅公开数据时不可行；上传合同后由 PV-06 覆盖 |
 
 ### 14.2 `hk_14a`（港股关连人士）
 
@@ -478,11 +570,25 @@ HKC-01：基石投资者与发行人、控股股东、董事、承销团成员�
 
 KYB-01：穿透持股（路径比例相乘、同一自然人求和）≥ 25%；KYB-02：实际控制（表决权委托、一致行动、协议控制）；KYB-03：无法识别时按办法规定的兜底规则（高级管理人员）列出，并标注。
 
+### 14.5 `cn_private`（私有资料，需上传后才运行）
+
+没有上传对应资料时，这些规则输出"数据不足"，底稿对应条目标注"需上传银行流水/合同后核查"，**不写"未发现"**。
+
+| id | 规则 | 中证协编号 |
+|---|---|---|
+| PV-01 | 客户回款与供应商付款对冲：同一实体（或其关联方）在窗口期内（默认 ±5 个工作日）既付款给发行人又收发行人付款，金额差异 ≤ 阈值（默认 5%） | 2-2-11-3、2-3-7-3、5-12-14-5 |
+| PV-02 | 发行人、实控人、董监高、关键岗位人员与关联方、客户、供应商之间的资金往来 | 3-8-3、5-12-6-4 |
+| PV-03 | 异常大额流转：单笔或日累计金额超过阈值，且对手方不在已知客户供应商清单内 | 3-8-4 |
+| PV-04 | 通过个人账户收付货款：个人账户与客户、供应商之间的往来 | 3-8-8 |
+| PV-05 | 临近资产负债表日（默认期末前后 15 天）发生、频次少、金额大的交易 | 5-12-14-2 |
+| PV-06 | 合同商业条款偏离：同类合同中单价、信用期、结算方式明显偏离其他客户（默认偏离中位数 ±30%） | 5-12-14-3 |
+| PV-07 | 走访记录中的地址或受访人与图谱中其他实体重合（如客户的走访地址等于发行人关联方的注册地址） | 5-12-1-3、2-2-12-6 |
+
 ---
 
 ## 15. 底稿生成
 
-- 模板 = docx（docxtpl 占位符）+ 映射 YAML（目录编号 → 数据查询/规则 → 输出格式）。内置 `sac_ipo`、`cicpa_1323`、`kyb_ubo`、`generic_dd`；租户可上传自定义模板。
+- 模板 = docx（docxtpl 占位符）+ 映射 YAML（目录编号 → 数据查询/规则 → 输出格式）。内置 `sac_ipo`、`cicpa_1323`、`kyb_ubo`、`generic_dd`；机构可上传自定义模板。
 - 底稿包结构：
 
 ```
@@ -510,7 +616,7 @@ KYB-01：穿透持股（路径比例相乘、同一自然人求和）≥ 25%；K
 
 ### 17.1 限流
 
-- 入口：gateway 用 Redis + Lua 令牌桶，按租户、用户、路由三维度；超限 429 + `Retry-After`。
+- 入口：gateway 用 Redis + Lua 令牌桶，按机构、用户、路由三维度；超限 429 + `Retry-After`。
 - 出口：DeepSeek（RPM/TPM）、企查查 MCP（每日额度、每分钟次数）、交易所（并发 ≤ 4）、Celery 队列 `rate_limit`。
 
 ### 17.2 熔断与隔离
@@ -542,15 +648,16 @@ KYB-01：穿透持股（路径比例相乘、同一自然人求和）≥ 25%；K
 
 - Keycloak OIDC；gateway 校验 JWT；服务间调用带内部服务 token（client credentials）。
 - OPA 策略文件随代码版本化，有单测（`opa test`）。
-- Postgres RLS；Neo4j 查询强制 `tenant_id IN ['public', $tenant]`。
+- Postgres RLS；Neo4j 查询强制 `org_id IN ['public', $org]`。
 - 不存身份证号、手机号；日志脱敏过滤器（正则 + 白名单字段）。
+- 私有资料：原件加密存储；银行账号 pgcrypto 加密、界面只显示后四位；默认只用本地模型处理，机构管理员开启后才允许云端模型，开关变更写审计日志；按机构设置的保留期限物理删除。
 - 密钥只放 `.env`（不进 git）；仓库提供 `.env.example`。
 
 ---
 
 ## 19. 可观测性
 
-- loguru：接管 uvicorn、Celery、LangChain 的标准 logging；JSON 输出；字段 `trace_id`（与 Langfuse 同一个）、`tenant_id`、`project_id`、`task_id`；脱敏过滤器。
+- loguru：接管 uvicorn、Celery、LangChain 的标准 logging；JSON 输出；字段 `trace_id`（与 Langfuse 同一个）、`org_id`、`project_id`、`task_id`；脱敏过滤器。
 - Langfuse：所有 LLM 调用的 trace、token、成本、prompt 版本。
 - Prometheus：US-20 的指标；Grafana 看板和告警规则随代码提交（provisioning）。
 
@@ -580,7 +687,9 @@ KYB-01：穿透持股（路径比例相乘、同一自然人求和）≥ 25%；K
 | E5 港股基石 | 20 份港股招股书 | 逐条人工核对 |
 | E6 KYB | 合成股权结构（已知答案）+ GLEIF 真实样本 | 准确率 |
 | E7 降级 | 故障注入脚本 | 完成率、降级标注正确率 |
-| E8 限流 | JMeter 测试计划 | 429 按租户正确触发 |
+| E8 限流 | JMeter 测试计划 | 429 按机构正确触发 |
+| E9 私有资料规则 | 合成流水、合同、走访记录，植入已知模式（每类模式正负样本各 ≥ 20 个） | PV-01～PV-07 召回率、精确率 |
+| E10 OCR | 10 页扫描样本（打印后扫描的招股书页面 + 合成合同扫描件），人工校对文本 | 字符准确率、表格结构正确率 |
 
 **局限（写入 README）**：问询函点名的只是监管关注到的关联，不等于全部真实关联；召回率的含义是"对监管关注点的召回"。公开数据无法覆盖银行流水，深交所督导案例那类靠流水发现的问题本系统发现不了。
 
@@ -616,10 +725,10 @@ KYB-01：穿透持股（路径比例相乘、同一自然人求和）≥ 25%；K
 
 | 里程碑 | 内容 | 产出 |
 |---|---|---|
-| M1（约第 1–2 周） | 上交所、深交所采集；解析降级；抽取与引用校验；实体消解；文档披露 + fixture 工商层；Neo4j 建图；`cn_ipo` 规则 CN-01～CN-04、CN-08～CN-11；LangGraph 流程 + 复核；React 基础界面（项目、红旗、证据、图谱）；Celery/RabbitMQ/Redis；Langfuse；loguru | 可演示、可写进简历的版本 |
-| M2（约第 3–4 周） | Keycloak SSO、多租户、RLS、OPA ABAC；北交所；企查查 MCP、AKShare 层；CN-05～CN-07；跨公司穿透；底稿包（`sac_ipo`、`cicpa_1323`）+ manifest；租户自定义模板；E1、E2 评测 | 企业级能力 + 第一批评测数字 |
-| M3（约第 5 周） | 港股采集；`hk_14a`、`hk_cornerstone`；GLEIF 层；`kyb_ubo` + 模板；Nacos 降级开关；熔断、限流、故障注入；Prometheus/Grafana；案件内问答；E5–E8 | 工程深度 |
-| M4（约第 6 周） | 微调抽取模型 + vllm-metal 部署；E3、E4；评测面板；K8s（Docker Desktop）+ Kuboard 部署 `core` + `auth` | 简历成果段数字 |
+| M1（约第 1–2 周） | 上交所、深交所采集；解析降级（文本层；扫描页先标记 `needs_manual`）；长文档切分与检索切片；抽取与引用校验；实体消解；文档披露 + fixture 工商层；Neo4j 建图；`cn_ipo` 规则 CN-01～CN-04、CN-08～CN-11；LangGraph 流程 + 复核；React 基础界面（项目、红旗、证据、图谱）；Celery/RabbitMQ/Redis；Langfuse；loguru | 可演示、可写进简历的版本 |
+| M2（约第 3–4 周） | Keycloak SSO、多机构、RLS、OPA ABAC；北交所；企查查 MCP、AKShare 层；CN-05～CN-07；跨公司穿透；底稿包（`sac_ipo`、`cicpa_1323`）+ manifest；机构自定义模板；E1、E2 评测 | 企业级能力 + 第一批评测数字 |
+| M3（约第 5–6 周） | 港股采集；`hk_14a`、`hk_cornerstone`；GLEIF 层；**扫描页 OCR 链、私有资料上传、流水标准化、合同和走访抽取、`cn_private` 规则、合成数据生成器**；Nacos 降级开关；熔断、限流、故障注入；Prometheus/Grafana；案件内问答；E5、E7–E10 | 覆盖公开数据做不到的核查 + 工程深度 |
+| M4（约第 7 周） | `kyb_ubo` + 模板 + E6；微调抽取模型 + vllm-metal 部署；E3、E4；评测面板；K8s（Docker Desktop）+ Kuboard 部署 `core` + `auth` | 简历成果段数字 |
 
 工期为初估；人天在实施计划和项目管理 Excel 中按三点估算（PERT）细化。
 
@@ -653,10 +762,14 @@ KYB-01：穿透持股（路径比例相乘、同一自然人求和）≥ 25%；K
 | D7 | 不引入 MongoDB、Airflow | 没有真实需求（会话短、尽调按项目临时发起） | 会话归档入 Mongo；Airflow 定时采集 |
 | D8 | 不做 HyDE | 假设答案可能编造，事实型问题会被带偏 | 问答链路加 HyDE |
 | D9 | 本机原生运行 vLLM 和 model-server | Docker 在 Mac 上不能用 Metal | 模型进容器（只能 CPU） |
-| D10 | 底稿按中证协官方目录 + 租户自定义模板 | 官方统一编号，各家格式不同 | 自定义一套底稿结构 |
+| D10 | 底稿按中证协官方目录 + 机构自定义模板 | 官方统一编号，各家格式不同 | 自定义一套底稿结构 |
 | D11 | 跨发行人人员不按姓名合并，生成候选边交人工确认 | 重名普遍，错误合并比漏掉更危险 | 按姓名自动合并 |
 | D12 | 港股只做 14A + 基石独立性 | 属于尽调，数据公开可得 | 操纵预警 |
 | D13 | 直接在 Claude Code 中运行 `pipe.py` 和 git，不装 agent-runner | 本机原生环境，无需沙箱中转 | 按 skill 默认安装 agent-runner |
+| D14 | 私有资料通过上传作为信源，演示用合成数据 | 真实尽调能拿到这些资料，覆盖 3-8 节和 5-12-14-2/3 | 完全不处理私有资料 |
+| D15 | 扫描件走 OCR 链（MinerU → Docling + EasyOCR），OCR 引用用 fuzzy 校验 | 私有资料大多是扫描件 | 不处理扫描件 |
+| D16 | 用"机构（org）+ 用户（user）"代替"租户" | 自研和对外销售两种模式都适用；避免和业务里的"客户"混淆 | tenant / customer |
+| D17 | 抽取切片和检索切片分开，按模型上下文预算切分 | 抽取要大上下文，检索要精确定位；本地小模型上下文有限 | 整份文件直接送模型 |
 
 ---
 
