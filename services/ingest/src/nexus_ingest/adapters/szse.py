@@ -1,8 +1,10 @@
 """深交所（创业板、主板）采集器。
 
-接口照 spec 10.1：项目列表 ``/api/ras/projectrends/query?bizType=1``、详情 ``details?id=``、
-下载 ``reportdocs.static.szse.cn`` + ``dfpth``；所有请求带 Referer 与 X-Requested-With。
-``enquiryResponseAttachment`` 是问询回复。录制样本见 ``tests/fixtures/szse/``（合成样本）。
+接口照 spec 10.1 与最终审查录制的真实响应（``tests/fixtures/szse/real_*.json``）：
+项目列表 ``/api/ras/projectrends/query?bizType=1``（搜索参数 ``keywords``、分页从 0 开始）、
+详情 ``details?id=``、下载 ``reportdocs.static.szse.cn`` + ``dfpth``；所有请求带 Referer
+与 X-Requested-With。``enquiryResponseAttachment`` 是问询回复，其余 ``*Attachment`` 分组按标题
+分类。
 """
 
 from __future__ import annotations
@@ -18,13 +20,13 @@ from nexus_contracts.generated.internal import Board, Exchange, IssuerCandidate,
 
 from .base import (
     INQUIRY_DOC_TYPES,
+    INQUIRY_RESPONSE,
     BoardName,
     RemoteFile,
     doc_type_from_title,
     get_bytes,
     get_json,
     infer_inquiry_round,
-    map_board,
     optional_date,
     optional_text,
     require_date,
@@ -41,17 +43,14 @@ SZSE_REFERER = "https://www.szse.cn/ipo/project/index.html"
 SZSE_REQUESTED_WITH = "XMLHttpRequest"
 
 BOARDS: dict[str, BoardName] = {
-    "创业板": "chinext",
-    "主板": "main",
-    "chinext": "chinext",
-    "main": "main",
+    "16": "chinext",
+    "12": "main",
 }
 
-# (详情响应内的附件字段, 该字段的 doc_type)；招股书按标题区分申报稿/上会稿/注册稿。
+#: (详情响应内的附件字段, 该字段固定的 doc_type)；``None`` 表示按标题分类。
 _ATTACHMENTS: tuple[tuple[str, str | None], ...] = (
-    ("prospectusAttachment", None),
-    ("enquiryLetterAttachment", "inquiry_letter"),
-    ("enquiryResponseAttachment", "inquiry_response"),
+    ("disclosureMaterials", None),
+    ("enquiryResponseAttachment", INQUIRY_RESPONSE),
 )
 
 
@@ -79,15 +78,15 @@ class SzseCollector:
             f"{SZSE_API}/query",
             params={
                 "bizType": "1",
-                "keyword": q,
-                "pageNum": str(page),
+                "keywords": q,
+                "pageIndex": str(page - 1),
                 "pageSize": str(size),
             },
             headers=self._headers(),
             context=context,
         )
         rows = require_list(payload, "data", context=context)
-        total = require_int(payload, "total", context=context)
+        total = require_int(payload, "totalSize", context=context)
         return IssuerCandidatePage(
             items=[self._candidate(row, context=context) for row in rows],
             page=page,
@@ -104,24 +103,16 @@ class SzseCollector:
         data = self._details(external_ref, context=context)
         files: list[RemoteFile] = []
         for section, fixed_doc_type in _ATTACHMENTS:
-            rows = _optional_list(data, section, context=context)
-            for row in rows:
-                if not isinstance(row, Mapping):
-                    raise upstream(context, f"field '{section}[]' is not an object")
-                title = require_text(row, "fileName", context=context)
-                file_path = require_text(row, "filePath", context=context)
-                doc_type = fixed_doc_type or doc_type_from_title(title)
-                inquiry_round = infer_inquiry_round(title) if doc_type in INQUIRY_DOC_TYPES else None
-                files.append(
-                    RemoteFile(
-                        title=title,
-                        url=_static_url(file_path),
-                        doc_type=doc_type,
-                        published_at=optional_date(row, "publishDate", context=context),
-                        inquiry_round=inquiry_round,
-                    )
-                )
-        # Duplicate versions (same fileName, different publishDate) are intentionally kept.
+            files.extend(self._section_files(data, section, fixed_doc_type, context=context))
+        # Any other *Attachment section (meeting conclusion, termination notice, ...) is
+        # classified from its title.
+        for section in data:
+            if not isinstance(section, str):
+                continue
+            if section == "enquiryResponseAttachment" or not section.endswith("Attachment"):
+                continue
+            files.extend(self._section_files(data, section, None, context=context))
+        # Duplicate versions (same document, different dates) are intentionally kept.
         return sort_remote_files(files)
 
     def download(self, f: RemoteFile) -> bytes:
@@ -151,20 +142,55 @@ class SzseCollector:
             raise upstream(context, "field 'data' is not an object")
         return data
 
+    def _section_files(
+        self,
+        data: Mapping[str, Any],
+        section: str,
+        fixed_doc_type: str | None,
+        *,
+        context: str,
+    ) -> list[RemoteFile]:
+        files: list[RemoteFile] = []
+        for row in _optional_list(data, section, context=context):
+            if not isinstance(row, Mapping):
+                raise upstream(context, f"field '{section}[]' is not an object")
+            title = _title(row, context=context)
+            file_path = require_text(row, "dfpth", context=context)
+            doc_type = fixed_doc_type or doc_type_from_title(title)
+            inquiry_round = infer_inquiry_round(title) if doc_type in INQUIRY_DOC_TYPES else None
+            files.append(
+                RemoteFile(
+                    title=title,
+                    url=_static_url(file_path),
+                    doc_type=doc_type,
+                    published_at=optional_date(row, "ddt", context=context),
+                    inquiry_round=inquiry_round,
+                )
+            )
+        return files
+
     def _candidate(self, row: Any, *, context: str) -> IssuerCandidate:
         if not isinstance(row, Mapping):
             raise upstream(context, "field 'data' is not an object")
-        board = map_board(require_text(row, "jbzl", context=context), mapping=BOARDS, context=context)
+        board_code = require_text(row, "boardCode", context=context)
+        if board_code not in BOARDS:
+            raise upstream(context, f"field 'boardCode' has unsupported value {board_code!r}")
         return IssuerCandidate(
             exchange=Exchange("szse"),
-            external_ref=require_text(row, "prjid", context=context),
+            external_ref=str(require_int(row, "prjid", context=context)),
             name=require_text(row, "cmpnm", context=context),
-            board=Board(board),
-            audit_status=require_text(row, "auditst", context=context),
-            sponsor=optional_text(row, "sponsor"),
-            accepted_on=optional_date(row, "slrq", context=context),
-            updated_on=require_date(row, "gxrq", context=context),
+            board=Board(BOARDS[board_code]),
+            audit_status=require_text(row, "prjst", context=context),
+            sponsor=optional_text(row, "sprinst"),
+            accepted_on=optional_date(row, "acptdt", context=context),
+            updated_on=require_date(row, "updtdt", context=context),
         )
+
+
+def _title(row: Mapping[str, Any], *, context: str) -> str:
+    """``dfnm`` is the display name (usually ``....pdf``); fall back to ``dftitle`` when absent."""
+    title = optional_text(row, "dfnm") or require_text(row, "dftitle", context=context)
+    return title[:-4] if title.lower().endswith(".pdf") else title
 
 
 def _optional_list(data: Mapping[str, Any], key: str, *, context: str) -> list[Any]:

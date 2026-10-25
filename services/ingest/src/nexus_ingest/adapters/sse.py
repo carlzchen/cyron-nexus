@@ -1,12 +1,16 @@
-"""上交所（科创板、主板）采集器。
+"""上交所（科创板）采集器。
 
-接口照 spec 10.1：项目列表 ``SH_XM_LB``、文件列表 ``GP_COMMON_FILE_SEARCH``、下载
-``static.sse.com.cn`` + ``filePath``；所有请求必须带 Referer。参数名与响应结构取自
-kuaichengzhang/ipo-monitor 的实测接口，录制样本见 ``tests/fixtures/sse/``（合成样本）。
+接口照 spec 10.1 与最终审查录制的真实响应（``tests/fixtures/sse/real_*.json``）：
+项目列表 ``SH_XM_LB``（搜索参数 ``stockAuditName``）、文件列表 ``GP_COMMON_FILE_SEARCH``、
+下载 ``https://static.sse.com.cn/stock`` + ``filePath``；所有请求必须带 Referer。
+
+SH_XM_LB 当前只返回科创板项目（``issueMarketType`` 全为 1），其他值视为上游异常，
+避免把主板项目错标成科创板。
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 from typing import Any
 
@@ -24,10 +28,8 @@ from .base import (
     get_bytes,
     get_json,
     infer_inquiry_round,
-    map_board,
-    optional_date,
     optional_text,
-    require_date,
+    parse_date,
     require_field,
     require_int,
     require_list,
@@ -38,22 +40,19 @@ from .base import (
 
 SSE_API = "https://query.sse.com.cn/commonSoaQuery.do"
 SSE_STATIC = "https://static.sse.com.cn"
-SSE_REFERER = "https://www.sse.com.cn/"
+SSE_STOCK_PREFIX = "/stock"
+SSE_REFERER = "https://kcb.sse.com.cn/"
 
-# spec 10.1 文件类型代号：I0011 申报稿、I0012 上会稿、I0013 注册稿；问询函/回复用 I0020/I0021。
-FILE_TYPE_DOC_TYPES: dict[str, str] = {
-    "I0011": "prospectus_filing",
-    "I0012": "prospectus_hearing",
-    "I0013": "prospectus_registration",
-    "I0020": "inquiry_letter",
-    "I0021": "inquiry_response",
-}
-
-BOARDS: dict[str, BoardName] = {
-    "科创板": "star",
-    "主板": "main",
-    "star": "star",
-    "main": "main",
+#: ``currStatus`` → 交易所状态文本（数字含义来自真实响应的数量分布，UAT 时复核）。
+_AUDIT_STATUS: dict[int, str] = {
+    1: "已受理",
+    2: "已问询",
+    3: "上市委会议",
+    4: "提交注册",
+    5: "注册生效",
+    6: "不予注册",
+    7: "中止",
+    8: "终止",
 }
 
 
@@ -79,7 +78,7 @@ class SseCollector:
         payload = get_json(
             self.client,
             SSE_API,
-            params={"sqlId": "SH_XM_LB", "companyFullName": q, **_page_params(page, size)},
+            params={"sqlId": "SH_XM_LB", "stockAuditName": q, **_page_params(page, size)},
             headers=self._headers(),
             context=context,
         )
@@ -124,21 +123,24 @@ class SseCollector:
         for row in rows:
             if not isinstance(row, Mapping):
                 raise upstream(context, "field 'pageHelp.data[]' is not an object")
-            title = require_text(row, "fileName", context=context)
+            real_title = optional_text(row, "fileTitle")
+            # Real responses always carry fileTitle; fileName is the physical file name.
+            title = real_title or require_text(row, "fileName", context=context)
             file_path = require_text(row, "filePath", context=context)
-            file_type = optional_text(row, "fileType")
-            doc_type = FILE_TYPE_DOC_TYPES.get((file_type or "").upper()) or doc_type_from_title(title)
+            doc_type = doc_type_from_title(title)
             inquiry_round = infer_inquiry_round(title) if doc_type in INQUIRY_DOC_TYPES else None
             files.append(
                 RemoteFile(
                     title=title,
-                    url=_static_url(file_path),
+                    url=_static_url(file_path, with_stock_prefix=real_title is not None),
                     doc_type=doc_type,
-                    published_at=optional_date(row, "publishDate", context=context),
+                    published_at=_compact_date(
+                        row, "fileUpdTime", context=context, required=False, fallback_key="publishDate"
+                    ),
                     inquiry_round=inquiry_round,
                 )
             )
-        # Duplicate versions (same fileName, different publishDate) are intentionally kept.
+        # Duplicate versions (same file, different fileUpdTime) are intentionally kept.
         return sort_remote_files(files)
 
     def download(self, f: RemoteFile) -> bytes:
@@ -152,17 +154,65 @@ class SseCollector:
     def _candidate(self, row: Any, *, context: str) -> IssuerCandidate:
         if not isinstance(row, Mapping):
             raise upstream(context, "field 'pageHelp.data[]' is not an object")
-        board = map_board(require_text(row, "board", context=context), mapping=BOARDS, context=context)
+        market_type = require_int(row, "issueMarketType", context=context)
+        if market_type != 1:
+            raise upstream(context, f"field 'issueMarketType' has unsupported value {market_type!r}")
+        board: BoardName = "star"
+        status_code = require_int(row, "currStatus", context=context)
+        updated_on = _compact_date(row, "updateDate", context=context, required=True)
+        assert updated_on is not None  # required=True already raised otherwise
         return IssuerCandidate(
             exchange=Exchange("sse"),
-            external_ref=require_text(row, "stockAuditNum", context=context),
-            name=require_text(row, "companyFullName", context=context),
+            external_ref=str(require_int(row, "stockAuditNum", context=context)),
+            name=require_text(row, "stockAuditName", context=context),
             board=Board(board),
-            audit_status=require_text(row, "currStatus", context=context),
-            sponsor=optional_text(row, "sponsor"),
-            accepted_on=optional_date(row, "auditApplyDate", context=context),
-            updated_on=require_date(row, "updateDate", context=context),
+            audit_status=_AUDIT_STATUS.get(status_code, str(status_code)),
+            sponsor=_sponsor(row),
+            accepted_on=_compact_date(row, "auditApplyDate", context=context),
+            updated_on=updated_on,
         )
+
+
+def _sponsor(row: Mapping[str, Any]) -> str | None:
+    """First 保荐机构 entry (``i_intermediaryType == 1``); other intermediary kinds are ignored."""
+    intermediaries = row.get("intermediary")
+    if not isinstance(intermediaries, list):
+        return None
+    for entry in intermediaries:
+        if not isinstance(entry, Mapping):
+            continue
+        raw_kind = entry.get("i_intermediaryType")
+        if raw_kind is None:
+            continue
+        try:
+            kind = int(raw_kind)
+        except (TypeError, ValueError):
+            continue
+        if kind == 1:
+            return optional_text(entry, "i_intermediaryName")
+    return None
+
+
+def _compact_date(
+    row: Mapping[str, Any],
+    key: str,
+    *,
+    context: str,
+    required: bool = False,
+    fallback_key: str | None = None,
+) -> dt.date | None:
+    """SSE timestamps are ``yyyyMMddHHmmss``; the date is the first eight characters."""
+    value = row.get(key)
+    if value in (None, "") and fallback_key is not None:
+        value = row.get(fallback_key)
+    if value in (None, ""):
+        if required:
+            raise upstream(context, f"response is missing field '{key}'")
+        return None
+    text = str(value).strip()
+    if text.isdigit() and len(text) >= 8:
+        text = text[:8]
+    return parse_date(text, field=key, context=context)
 
 
 def _page_params(page: int, size: int) -> dict[str, str]:
@@ -175,8 +225,9 @@ def _page_params(page: int, size: int) -> dict[str, str]:
     }
 
 
-def _static_url(file_path: str) -> str:
+def _static_url(file_path: str, *, with_stock_prefix: bool = True) -> str:
     path = file_path.strip()
     if not path.startswith("/"):
         path = f"/{path}"
-    return f"{SSE_STATIC}{path}"
+    prefix = SSE_STOCK_PREFIX if with_stock_prefix else ""
+    return f"{SSE_STATIC}{prefix}{path}"
