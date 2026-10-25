@@ -95,3 +95,9 @@
 - 退回 worker（新任务 T29，第 5 波）：SSE/SZSE 采集器字段名与真实接口不符。根因是规划阶段的接口样本是按第三方仓库描述手写的合成数据，CI 全绿但连真实接口就 502。已从交易所录制真实响应作为唯一依据
 - SSE currStatus 数字含义来自数量分布推断（5≈注册生效、8≈终止、7≈中止），UAT 时核对
 - 流程教训：外部接口的测试样本必须是**录制的真实响应**，规划阶段就要录；合成样本只用于负例
+
+### X16 · 2026-10-26 · ON CONFLICT 的部分唯一索引谓词必须是字面量
+- 现象：第一个真实项目（深交所 1004348，21 个文件）采集失败："no unique or exclusion constraint matching the ON CONFLICT specification"；CI、e2e 全绿
+- 根因：`index_where=Model.is_deleted == 0` 被编译成 `WHERE is_deleted = $7`。同一连接上执行约 11 次后（psycopg 5 次后改用服务端预编译 + Postgres 再 5 次后切到通用计划），通用计划无法用参数推断出 `WHERE is_deleted = 0` 的部分唯一索引。测试和演示数据都只有几个文件，到不了这个次数
+- 决定：`Repository.upsert` 统一把谓词编译成字面量 SQL（一处修复覆盖 ingest、rules、gateway、auth 的全部 upsert）；回归测试同一连接执行 30 次
+- 流程教训：最终审查必须用真实规模的数据跑一次（不是只跑合成样本），已写入 skill

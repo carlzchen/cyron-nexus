@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, func, select, text, update
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -65,6 +66,21 @@ def session_scope(org_id: uuid.UUID | None) -> Iterator[Session]:
 def _clause(value: Any) -> Any:
     """Accept either SQLAlchemy expressions or raw SQL text (contract/DDL snippets are strings)."""
     return text(value) if isinstance(value, str) else value
+
+
+def _literal_predicate(value: Any) -> Any:
+    """ON CONFLICT ... WHERE must reach Postgres as literal SQL.
+
+    With a bind parameter (``is_deleted = $7``) a prepared statement's generic plan cannot infer the partial
+    unique index, which fails from roughly the 11th execution on one connection (psycopg prepare_threshold 5 +
+    Postgres plan cache 5). Expressions are therefore compiled with their values inlined.
+    """
+    if isinstance(value, str):
+        return text(value)
+    sql = value.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True, "include_table": False}
+    )
+    return text(str(sql))
 
 
 class Repository[M: Base]:
@@ -153,7 +169,7 @@ class Repository[M: Base]:
         set_: dict[str, Any] = {c: getattr(stmt.excluded, c) for c in update_cols}
         conflict: dict[str, Any] = {"index_elements": list(index_elements)}
         if index_where is not None:
-            conflict["index_where"] = _clause(index_where)
+            conflict["index_where"] = _literal_predicate(index_where)
         stmt = stmt.on_conflict_do_update(set_=set_, **conflict).returning(*self.model.__table__.c)
         result = self.session.execute(stmt).one()
         obj = self.session.get(self.model, result.id, populate_existing=True)
