@@ -1,9 +1,0 @@
-{
-  "_note": "合成样本：分页越界（page=5，size=10）。total 仍是 2，data 为空数组，采集器必须返回空 items 而不是报错。",
-  "pageHelp": {
-    "pageNo": 5,
-    "pageSize": 10,
-    "total": 2,
-    "data": []
-  }
-}

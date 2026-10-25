@@ -1,7 +1,8 @@
-"""`/internal/ingest/issuers/*` integration tests (T14 AC4 and the external_ref edge case)."""
+"""`/internal/ingest/issuers/*` integration tests (T14 AC4, T29 AC1 and the external_ref edge case)."""
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from collections.abc import Iterator
@@ -28,7 +29,14 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def load_json(name: str) -> Any:
+    """Real SSE recording; see tests/fixtures/README.md."""
     return json.loads((FIXTURES / "sse" / name).read_text(encoding="utf-8"))
+
+
+def empty_search_payload() -> dict[str, Any]:
+    payload = copy.deepcopy(load_json("real_search_moore.json"))
+    payload["pageHelp"]["data"] = []
+    return payload
 
 
 def headers() -> dict[str, str]:
@@ -58,41 +66,42 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 
 @respx.mock
 def test_search_issuers_returns_candidate_page(client: TestClient) -> None:
-    respx.get(SSE_API).mock(return_value=httpx.Response(200, json=load_json("search_page1.json")))
+    respx.get(SSE_API).mock(return_value=httpx.Response(200, json=load_json("real_search_moore.json")))
 
     response = client.get(
         "/internal/ingest/issuers/search",
-        params={"exchange": "sse", "q": "高凯", "page": 1, "size": 10},
+        params={"exchange": "sse", "q": "摩尔线程", "page": 1, "size": 10},
         headers=headers(),
     )
 
     assert response.status_code == 200
     body = response.json()
-    assert (body["page"], body["size"], body["total"]) == (1, 10, 2)
-    assert body["items"][0]["external_ref"] == "SH-2024-0012"
+    assert (body["page"], body["size"], body["total"]) == (1, 10, 1)
+    assert body["items"][0]["external_ref"] == "2098"
     assert body["items"][0]["exchange"] == "sse"
     assert body["items"][0]["board"] == "star"
+    assert body["items"][0]["name"].startswith("摩尔线程")
 
 
 @respx.mock
 def test_get_issuer_returns_candidate(client: TestClient) -> None:
-    respx.get(SSE_API).mock(return_value=httpx.Response(200, json=load_json("search_page1.json")))
+    respx.get(SSE_API).mock(return_value=httpx.Response(200, json=load_json("real_by_ref_2098.json")))
 
-    response = client.get("/internal/ingest/issuers/sse/SH-2024-0031", headers=headers())
+    response = client.get("/internal/ingest/issuers/sse/2098", headers=headers())
 
     assert response.status_code == 200
     body = response.json()
-    assert body["external_ref"] == "SH-2024-0031"
-    assert body["name"] == "高凯新材料（上海）股份有限公司"
-    assert body["audit_status"] == "上市委会议通过"
+    assert body["external_ref"] == "2098"
+    assert body["name"] == "摩尔线程智能科技（北京）股份有限公司"
+    assert body["audit_status"] == "注册生效"
 
 
 @respx.mock
 def test_unknown_issuer_returns_404_issuer_not_found(client: TestClient) -> None:
     """AC4: the exchange has no such project -> 404 ISSUER_NOT_FOUND."""
-    respx.get(SSE_API).mock(return_value=httpx.Response(200, json=load_json("search_page_empty.json")))
+    respx.get(SSE_API).mock(return_value=httpx.Response(200, json=empty_search_payload()))
 
-    response = client.get("/internal/ingest/issuers/sse/SH-9999-0000", headers=headers())
+    response = client.get("/internal/ingest/issuers/sse/9999", headers=headers())
 
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/problem+json")

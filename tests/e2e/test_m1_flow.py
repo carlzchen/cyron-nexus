@@ -57,7 +57,7 @@ from nexus_extract_worker.tasks import extract_document, resolve_project
 from nexus_graph.app import create_app as create_graph_app
 from nexus_graph.neo4j_store import reset_neo4j_store
 from nexus_graph.tasks import build_project
-from nexus_ingest.adapters.sse import SSE_API, SSE_STATIC
+from nexus_ingest.adapters.sse import SSE_API, SSE_STATIC, SSE_STOCK_PREFIX
 from nexus_ingest.tasks import collect_project
 from nexus_parse_worker.service import parsers
 from nexus_parse_worker.tasks import parse_document
@@ -222,6 +222,7 @@ def _rows(org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[Project, ProjectRun
 
 
 def _listing(files: list[dict[str, Any]]) -> dict[str, Any]:
+    """SSE ``GP_COMMON_FILE_SEARCH`` response in the real recorded shape (T29)."""
     return {
         "pageHelp": {
             "pageNo": 1,
@@ -229,11 +230,14 @@ def _listing(files: list[dict[str, Any]]) -> dict[str, Any]:
             "total": len(files),
             "data": [
                 {
+                    "auditId": "demo",
                     "fileId": f"file-{index}",
-                    "fileType": item["file_type"],
-                    "fileName": item["title"],
-                    "publishDate": item["published_at"],
+                    "fileName": f"demo-{index}.pdf",
+                    "fileTitle": item["title"],
+                    "fileType": "",
+                    "fileUpdTime": item["published_at"].replace("-", "") + "000000",
                     "filePath": item["path"],
+                    "marketType": 1,
                 }
                 for index, item in enumerate(files)
             ],
@@ -251,7 +255,10 @@ def _mock_exchange() -> None:
         return httpx.Response(404, json={"error": "unexpected SSE request"})
 
     def download_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=contents[request.url.path])
+        path = request.url.path
+        if path.startswith(SSE_STOCK_PREFIX):
+            path = path[len(SSE_STOCK_PREFIX) :]
+        return httpx.Response(200, content=contents[path])
 
     respx.get(SSE_API).mock(side_effect=list_handler)
     respx.get(url__regex=re.escape(SSE_STATIC) + r"/.*").mock(side_effect=download_handler)
