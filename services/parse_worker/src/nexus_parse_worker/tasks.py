@@ -110,25 +110,17 @@ def _mark_parse_failed(document: Document) -> None:
 
 
 def _begin(task_key: str, *, org_uuid: uuid.UUID, project_uuid: uuid.UUID, celery_id: str) -> dict | None:
-    """`nexus_common.tasks.begin`; common-tasks (T06) is a parallel wave-2 task, so tolerate its stub."""
-    try:
-        return begin(
-            task_key=task_key,
-            step=STEP,
-            org_id=org_uuid,
-            project_id=project_uuid,
-            celery_id=celery_id,
-        )
-    except NotImplementedError:
-        logger.debug("common-tasks stub: no pipeline_tasks bookkeeping for this run")
-        return None
+    return begin(
+        task_key=task_key,
+        step=STEP,
+        org_id=org_uuid,
+        project_id=project_uuid,
+        celery_id=celery_id,
+    )
 
 
 def _finish(task_key: str, result: dict) -> dict:
-    try:
-        return finish(task_key=task_key, result=result)
-    except NotImplementedError:
-        return result
+    return finish(task_key=task_key, result=result)
 
 
 __all__ = ["parse_document"]

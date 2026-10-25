@@ -233,23 +233,7 @@ def _clean_cell(value: object) -> str:
 def _count_tokens(text: str) -> int:
     if not text:
         return 0
-    try:
-        return int(count_tokens(text, _COUNT_MODEL_NAME))
-    except NotImplementedError:
-        # nexus_common.llm is a parallel wave-1 task; its documented M1 formula is used until then.
-        return _estimate_tokens(text)
-
-
-def _estimate_tokens(text: str) -> int:
-    cjk = 0
-    other = 0
-    for char in text:
-        code = ord(char)
-        if 0x3400 <= code <= 0x4DBF or 0x4E00 <= code <= 0x9FFF or 0xF900 <= code <= 0xFAFF:
-            cjk += 1
-        else:
-            other += 1
-    return cjk + (other + 3) // 4
+    return int(count_tokens(text, _COUNT_MODEL_NAME))
 
 
 def _bm25_tokens(text: str) -> str:

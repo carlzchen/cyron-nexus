@@ -41,17 +41,13 @@ def _inputs_digest(org_id: uuid.UUID, project_id: uuid.UUID) -> str:
 
 def _build_project(org_id: uuid.UUID, project_id: uuid.UUID, run_no: int, celery_id: str) -> dict:
     task_key = f"{project_id}:graph:{_inputs_digest(org_id, project_id)}:v{TASK_VERSION}"
-    try:
-        cached = common_tasks.begin(
-            task_key=task_key,
-            step="graph",
-            org_id=org_id,
-            project_id=project_id,
-            celery_id=celery_id,
-        )
-    except NotImplementedError:
-        # T06 (common-tasks) is an independent wave-2 task; graph must work without it.
-        cached = None
+    cached = common_tasks.begin(
+        task_key=task_key,
+        step="graph",
+        org_id=org_id,
+        project_id=project_id,
+        celery_id=celery_id,
+    )
     if cached is not None:
         return cached
 
@@ -61,8 +57,5 @@ def _build_project(org_id: uuid.UUID, project_id: uuid.UUID, run_no: int, celery
         run_no=run_no,
         trace_id="",
     )
-    try:
-        common_tasks.finish(task_key=task_key, result=result)
-    except NotImplementedError:
-        pass
+    common_tasks.finish(task_key=task_key, result=result)
     return result

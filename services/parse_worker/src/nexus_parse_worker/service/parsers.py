@@ -112,12 +112,7 @@ def _parse_with_fallback(data: bytes, doc: Any, page_count: int) -> list[ParsedP
 
 
 def _call_mineru(data: bytes) -> list[ParsedPage]:
-    try:
-        return call_with_breaker("mineru", _parse_with_mineru, data)
-    except NotImplementedError:
-        # nexus_common.resilience is a parallel wave-1 task. Keep the same call path once it exists,
-        # but do not make the parse core unusable while its stub is still in place.
-        return _parse_with_mineru(data)
+    return call_with_breaker("mineru", _parse_with_mineru, data)
 
 
 def _parse_with_mineru(data: bytes) -> list[ParsedPage]:
