@@ -16,10 +16,10 @@ _PAGE_NUMBER_PATTERNS = (
 )
 
 
-def printed_page_offset(parsed: ParsedDoc) -> int:
+def printed_page_offset(parsed: ParsedDoc) -> int | None:
     """Return ``printed_page_no - pdf_page_no`` using the most common footer number.
 
-    Returns 0 when no printed page number can be recognised. Only the bottom lines of each page are
+    Returns None when no printed page number can be recognised (0 is a real offset). Only the bottom lines of each page are
     inspected so that body numbers do not win.
     """
     offsets: list[int] = []
@@ -31,7 +31,7 @@ def printed_page_offset(parsed: ParsedDoc) -> int:
                 offsets.append(printed - page.page_no)
                 break
     if not offsets:
-        return 0
+        return None
     return Counter(offsets).most_common(1)[0][0]
 
 

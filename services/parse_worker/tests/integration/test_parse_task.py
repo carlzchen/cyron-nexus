@@ -27,6 +27,7 @@ from nexus_common.models import Chunk, DocTable, Document, Page, Project, Projec
 from nexus_common.resilience import reset_breakers
 from nexus_common.resilience._redis import redis_client, reset_clients
 from nexus_parse_worker import tasks as parse_tasks
+from nexus_parse_worker.repo import persistence
 from nexus_parse_worker.service import parsers
 
 pytestmark = pytest.mark.integration
@@ -469,3 +470,39 @@ def test_edge_page_needing_manual_makes_the_document_partial(pg_urls: dict[str, 
         chunks = list(session.scalars(select(Chunk).where(Chunk.document_id == document_id)).all())
         assert chunks
         assert all(chunk.page_start == 1 and chunk.page_end == 1 for chunk in chunks)
+
+
+@respx.mock
+def test_reparse_soft_deletes_rows_the_new_parse_no_longer_produces(
+    pg_urls: dict[str, str], minio: None
+) -> None:
+    """Planner regression (X11/T15): a shorter re-parse must not leave the old tail live."""
+    respx.post(_embed_url()).mock(side_effect=_embed_ok)
+    org_id = _make_org(pg_urls)
+    project_id = _make_project(org_id)
+    document_id = _upload_public_pdf(_prospectus_pdf())
+    first = _run(document_id, org_id, project_id)
+    assert first["chunks"] >= 2
+    assert first["pages"] >= 2
+
+    with session_scope(None) as session:
+        persistence.retire_leftovers(
+            session,
+            document_id,
+            page_nos={1},
+            section_ordinals={0},
+            table_ordinals=set(),
+            chunk_ordinals={0},
+        )
+
+    with session_scope(None) as session:
+        live_pages = session.scalars(
+            select(Page.page_no).where(Page.document_id == document_id, Page.is_deleted == 0)
+        ).all()
+        live_chunks = session.scalars(
+            select(Chunk.ordinal).where(Chunk.document_id == document_id, Chunk.is_deleted == 0)
+        ).all()
+        all_chunks = session.scalars(select(Chunk.id).where(Chunk.document_id == document_id)).all()
+    assert list(live_pages) == [1]
+    assert list(live_chunks) == [0]
+    assert len(all_chunks) == first["chunks"]  # soft delete keeps ids resolvable

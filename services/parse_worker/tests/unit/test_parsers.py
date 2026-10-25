@@ -157,8 +157,18 @@ def test_printed_page_offset_is_minus_four(monkeypatch) -> None:
     assert printed_page_offset(parsed) == -4
 
 
-def test_printed_page_offset_defaults_to_zero(monkeypatch) -> None:
+def test_printed_page_offset_is_none_without_footer_numbers(monkeypatch) -> None:
     data = _text_pdf(["没有页码的正文。"])
+    monkeypatch.setattr(parsers, "_parse_with_mineru", lambda _data: _raise_runtime())
+    monkeypatch.setattr(parsers, "_parse_with_docling", _raise_docling)
+
+    parsed = parsers.parse_pdf(data)
+
+    assert printed_page_offset(parsed) is None
+
+
+def test_printed_page_offset_zero_is_kept(monkeypatch) -> None:
+    data = _text_pdf(["正文一", "正文二"], ["1", "2"])
     monkeypatch.setattr(parsers, "_parse_with_mineru", lambda _data: _raise_runtime())
     monkeypatch.setattr(parsers, "_parse_with_docling", _raise_docling)
 

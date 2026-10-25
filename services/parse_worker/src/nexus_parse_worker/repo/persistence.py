@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from nexus_common.models import Chunk, DocTable, Document, Page, Section
@@ -131,7 +131,7 @@ def persist_document(
                 "text_source": text_source,
                 "parser": page.parser,
                 "status": page.status,
-                "printed_page_no": str(page.page_no + offset) if offset else None,
+                "printed_page_no": str(page.page_no + offset) if offset is not None else None,
                 "ocr_engine": ocr_engine,
                 "image_object_key": page_image_keys.get(page.page_no),
             }
@@ -202,6 +202,15 @@ def persist_document(
             }
         )
 
+    retire_leftovers(
+        session,
+        document.id,
+        page_nos={page.page_no for page in parsed.pages},
+        section_ordinals={node.ordinal for node in sections},
+        table_ordinals=set(range(len(tables))),
+        chunk_ordinals={spec.ordinal for spec in chunks},
+    )
+
     parse_status: ParseStatus = (
         "partial" if any(page.status == "needs_manual" for page in parsed.pages) else "parsed"
     )
@@ -220,6 +229,32 @@ def persist_document(
         embedded=embedded,
         degraded_level=degraded_level,
     )
+
+
+def retire_leftovers(
+    session: Session,
+    document_id: uuid.UUID,
+    *,
+    page_nos: set[int],
+    section_ordinals: set[int],
+    table_ordinals: set[int],
+    chunk_ordinals: set[int],
+) -> None:
+    """Soft-delete rows from an earlier parse that this parse no longer produced.
+
+    Rows are upserted by business key, so a re-parse that yields fewer pages/sections/tables/chunks would
+    otherwise leave the old tail live. Soft delete keeps ids referenced by facts resolvable.
+    """
+    for model, column, keep in (
+        (Page, Page.page_no, page_nos),
+        (Section, Section.ordinal, section_ordinals),
+        (DocTable, DocTable.ordinal, table_ordinals),
+        (Chunk, Chunk.ordinal, chunk_ordinals),
+    ):
+        statement = update(model).where(model.document_id == document_id, model.is_deleted == 0)
+        if keep:
+            statement = statement.where(column.not_in(keep))
+        session.execute(statement.values(is_deleted=1))
 
 
 def _parse_status(value: str) -> ParseStatus:
