@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from prometheus_client import REGISTRY
 
-from nexus_common import degrade, nacos, resilience
+from nexus_common import degrade, nacos
 from nexus_common.observability import metrics
 
 
@@ -134,32 +134,80 @@ def test_nacos_global_and_org_levels_are_read(monkeypatch: pytest.MonkeyPatch) -
     assert [source.source for source in degrade.level_sources(org)] == ["nacos:global", "nacos:org"]
 
 
-def test_breaker_sources_map_to_spec_levels(monkeypatch: pytest.MonkeyPatch) -> None:
-    class FakeBreaker:
-        def __init__(self, state: str) -> None:
-            self.current_state = state
+def test_automatic_sources_map_to_spec_levels(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.hashes: dict[str, dict[str, str]] = {}
 
-    open_names: set[str] = {"neo4j", "deepseek"}
-    monkeypatch.setattr(
-        resilience,
-        "breaker",
-        lambda name: FakeBreaker("open" if name in open_names else "closed"),
-    )
+        def hset(self, key: str, field: str, value: str) -> int:
+            self.hashes.setdefault(key, {})[field] = value
+            return 1
 
+        def expire(self, key: str, seconds: int) -> bool:
+            return True
+
+        def hgetall(self, key: str) -> dict[str, str]:
+            return dict(self.hashes.get(key, {}))
+
+        def hdel(self, key: str, *fields: str) -> int:
+            for field in fields:
+                self.hashes.get(key, {}).pop(field, None)
+            return len(fields)
+
+    fake = FakeRedis()
+    monkeypatch.setattr(degrade, "redis_client", lambda: fake)
+
+    degrade.mark_auto_degrade("deepseek", 3)
+    degrade.mark_auto_degrade("neo4j", 3)
     sources = degrade._breaker_sources()
     assert {(s.source, s.level) for s in sources} == {
-        ("breaker:neo4j", 3),
-        ("breaker:deepseek", 3),
+        ("auto:neo4j", 3),
+        ("auto:deepseek", 3),
     }
 
-    open_names = {"deepseek", "vllm", "qcc_mcp"}
+    degrade.mark_auto_degrade("vllm", 3)
+    degrade.mark_auto_degrade("qcc_mcp", 2)
     sources = degrade._breaker_sources()
     assert {(s.source, s.level) for s in sources} == {
-        ("breaker:deepseek", 3),
-        ("breaker:vllm", 3),
-        ("breaker:models", 4),
-        ("breaker:qcc_mcp", 2),
+        ("auto:deepseek", 3),
+        ("auto:vllm", 3),
+        ("auto:models", 4),
+        ("auto:qcc_mcp", 2),
+        ("auto:neo4j", 3),
     }
+
+    # Expired automatic observations disappear immediately.
+    fake.hashes[degrade.AUTO_LEVEL_KEY]["deepseek"] = "3:0"
+    sources = degrade._breaker_sources()
+    assert ("auto:deepseek", 3) not in {(s.source, s.level) for s in sources}
+
+
+def test_note_records_an_automatic_observation(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.values: dict[str, str] = {}
+
+        def hset(self, key: str, field: str, value: str) -> int:
+            self.values[field] = value
+            return 1
+
+        def expire(self, key: str, seconds: int) -> bool:
+            return True
+
+        def hgetall(self, key: str) -> dict[str, str]:
+            return dict(self.values)
+
+        def hdel(self, key: str, *fields: str) -> int:
+            for field in fields:
+                self.values.pop(field, None)
+            return len(fields)
+
+    fake = FakeRedis()
+    monkeypatch.setattr(degrade, "redis_client", lambda: fake)
+
+    degrade.note(3, "deepseek breaker open", component="deepseek")
+    sources = degrade._breaker_sources()
+    assert ("auto:deepseek", 3) in {(s.source, s.level) for s in sources}
 
 
 def test_same_component_manual_and_auto_takes_higher_and_records_both(

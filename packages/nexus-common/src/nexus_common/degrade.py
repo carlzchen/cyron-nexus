@@ -7,7 +7,9 @@
 * Redis ``degrade:level`` / ``degrade:level:<org>`` (manual switch used before Nacos existed and still the
   fallback when Nacos is unavailable)
 * breaker state (automatic): reranker/mineru -> L1, qcc_mcp -> L2, deepseek/vllm/neo4j -> L3 and both
-  model providers open -> L4
+  model providers degraded -> L4.  Providers call :func:`note` when they hit an open breaker; the note is
+  remembered in Redis (``degrade:auto``) for a short TTL so a stale pybreaker ``open`` value is never
+  mistaken for a permanent degradation.
 
 Level semantics (spec 17.3):
 
@@ -26,6 +28,7 @@ immediately for Nacos-driven manual changes and fault injection.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -41,16 +44,9 @@ from nexus_common.resilience._redis import redis_client
 
 GLOBAL_LEVEL_KEY = "degrade:level"
 ORG_LEVEL_KEY = "degrade:level:{org_id}"
-
-#: Breaker name -> degradation level mandated by spec 17.3.
-BREAKER_LEVELS: dict[str, int] = {
-    "model_server": 1,
-    "mineru": 1,
-    "qcc_mcp": 2,
-    "deepseek": 3,
-    "vllm": 3,
-    "neo4j": 3,
-}
+#: Automatic levels observed by the application (breaker trips, forced failover), component -> "level:expiry".
+AUTO_LEVEL_KEY = "degrade:auto"
+AUTO_LEVEL_TTL_S = 120
 
 #: Human-readable semantics, kept in sync with ``nexus_contracts.DEGRADE_LEVELS``.
 LEVEL_DESCRIPTIONS: dict[int, str] = {
@@ -211,28 +207,64 @@ def _redis_sources(org_id: uuid.UUID | None) -> list[LevelSource]:
     return sources
 
 
-def _breaker_sources() -> list[LevelSource]:
-    """Automatic levels from open breakers (state shared through Redis by pybreaker)."""
-    try:
-        import pybreaker
+def mark_auto_degrade(component: str, level: int, ttl_s: int = AUTO_LEVEL_TTL_S) -> None:
+    """Remember an automatic degradation (breaker trip / forced failover) for ``ttl_s`` seconds.
 
-        from nexus_common import resilience
-    except Exception:  # pragma: no cover - import errors are not a degradation reason
+    ``current_level`` folds these observations into the effective level. Using a short-lived Redis hash keeps
+    the automatic source process-independent while still expiring on its own when the upstream recovers; a
+    stale pybreaker ``open`` value in Redis alone is not treated as a permanent degradation.
+    """
+    effective = clamp_level(level)
+    if effective < 1:
+        return
+    try:
+        client = redis_client()
+        client.hset(AUTO_LEVEL_KEY, component, f"{effective}:{time.time() + max(1, int(ttl_s))}")
+        client.expire(AUTO_LEVEL_KEY, max(1, int(ttl_s)) * 2)
+    except redis.RedisError as exc:
+        logger.debug("degrade: cannot persist automatic level ({exc})", exc=type(exc).__name__)
+
+
+def _auto_sources() -> list[LevelSource]:
+    """Automatic levels recorded by :func:`mark_auto_degrade` (breaker trips, forced fallbacks)."""
+    try:
+        raw = redis_client().hgetall(AUTO_LEVEL_KEY)
+    except redis.RedisError as exc:
+        logger.warning("degrade: redis unavailable while reading auto levels ({exc})", exc=type(exc).__name__)
         return []
+    now = time.time()
     sources: list[LevelSource] = []
-    open_names: set[str] = set()
-    for name, level in BREAKER_LEVELS.items():
+    expired: list[str | bytes] = []
+    active_components: set[str] = set()
+    for component, value in raw.items():
+        name = component.decode() if isinstance(component, bytes) else str(component)
+        text = value.decode() if isinstance(value, bytes) else str(value)
+        level_text, _, expiry_text = text.partition(":")
         try:
-            state = resilience.breaker(name).current_state
-        except Exception as exc:  # Redis down, unknown breaker, ...
-            logger.warning("degrade: cannot read breaker {name} ({exc})", name=name, exc=type(exc).__name__)
+            expiry = float(expiry_text) if expiry_text else now + 1
+        except ValueError:
+            expiry = 0.0
+        if expiry <= now:
+            expired.append(component)
             continue
-        if state == pybreaker.STATE_OPEN:
-            open_names.add(name)
-            sources.append(LevelSource(level, f"breaker:{name}", f"breaker {name} open"))
-    if {"deepseek", "vllm"} <= open_names:
-        sources.append(LevelSource(4, "breaker:models", "deepseek and vllm breakers both open"))
+        level = clamp_level(level_text)
+        if level < 1:
+            continue
+        active_components.add(name)
+        sources.append(LevelSource(level, f"auto:{name}", f"automatic degradation: {name}"))
+    if expired:
+        try:
+            redis_client().hdel(AUTO_LEVEL_KEY, *expired)
+        except redis.RedisError:  # pragma: no cover - best effort cleanup
+            pass
+    if {"deepseek", "vllm"} <= active_components:
+        sources.append(LevelSource(4, "auto:models", "deepseek and vllm both degraded"))
     return sources
+
+
+def _breaker_sources() -> list[LevelSource]:
+    """Backwards-compatible name for the automatic source (breaker trips are recorded via notes)."""
+    return _auto_sources()
 
 
 def level_sources(org_id: uuid.UUID | None) -> tuple[LevelSource, ...]:
@@ -271,6 +303,8 @@ def note(
     )
     _notes_var.set((key, (*existing, entry)))
     DEGRADE_EVENTS.labels(level=str(entry.level), reason=reason).inc()
+    if entry.level >= 1:
+        mark_auto_degrade(entry.component, entry.level)
 
 
 def noted_level() -> int:
@@ -331,6 +365,8 @@ def record_event(
     DEGRADE_EVENTS.labels(level=str(entry.level), reason=reason).inc()
     if entry.level < 1:
         return entry
+    if trigger != "manual":
+        mark_auto_degrade(component, entry.level)
     writer = _event_writer or _write_event_row
     try:
         writer(

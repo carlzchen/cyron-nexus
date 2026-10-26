@@ -2,6 +2,12 @@
 
 from prometheus_client import Counter, Gauge, Histogram
 
+
+def _gauge(name: str, description: str, label_names: tuple[str, ...]) -> Gauge:
+    """Build a gauge through a factory (keeps registration in one place)."""
+    return Gauge(name, description, label_names)
+
+
 HTTP_REQUESTS = Counter(
     "nexus_http_requests_total", "HTTP requests", ["service", "route", "method", "status"]
 )
@@ -10,7 +16,7 @@ BREAKER_STATE = Gauge("nexus_breaker_state", "Breaker state (0 closed, 1 half-op
 DEGRADE_EVENTS = Counter("nexus_degrade_events_total", "Degradation events", ["level", "reason"])
 QUOTA_REMAINING = Gauge("nexus_provider_quota_remaining", "Remaining provider quota today", ["provider"])
 # Collected periodically by a worker (Celery inspect / RabbitMQ management); never per request.
-CELERY_QUEUE_DEPTH = Gauge("nexus_celery_queue_depth", "Messages waiting in a Celery queue", ["queue"])
+CELERY_QUEUE_DEPTH = _gauge("nexus_celery_queue_depth", "Messages waiting in a Celery queue", ("queue",))
 CELERY_TASK_SECONDS = Histogram("nexus_celery_task_seconds", "Celery task duration", ["task", "outcome"])
 
 #: Names owned by this module. Tests assert they are unique in the default Prometheus registry.
