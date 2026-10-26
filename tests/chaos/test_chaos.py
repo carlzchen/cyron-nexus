@@ -151,6 +151,23 @@ def test_loader_rejects_unknown_compose_file(tmp_path: Path) -> None:
         CHAOS.load_scenario_file(path, repo_root=REPO_ROOT)
 
 
+def test_chaos_overrides_only_patch_base_services() -> None:
+    """The drill overrides must not invent services that shadow real compose ones (spec 8.3)."""
+    base = set(yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))["services"])
+    overrides = sorted((REPO_ROOT / "scripts" / "chaos" / "compose").glob("*.yml"))
+    assert overrides, "no chaos compose overrides found"
+    for path in overrides:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        services = data.get("services") if isinstance(data, dict) else None
+        assert isinstance(services, dict)
+        assert services, f"{path.name}: no services"
+        # fake-deepseek is drill-only; every other key must be a real compose service.
+        extra = set(services) - base
+        assert extra <= {"fake-deepseek"}, f"{path.name}: unknown service(s) {extra}"
+    fake = yaml.safe_load((REPO_ROOT / "scripts/chaos/compose/deepseek-503.yml").read_text(encoding="utf-8"))
+    assert fake["services"]["fake-deepseek"]["networks"] == ["backend"]
+
+
 # --------------------------------------------------------------------------- AC2: dry-run
 
 
