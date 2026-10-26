@@ -25,6 +25,7 @@ from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.http import client, outbound_principal
 from nexus_common.models import (
+    Document,
     EntityCandidate,
     EntityLink,
     Fact,
@@ -44,6 +45,37 @@ RULE_SET_BY_SCENARIO: dict[str, str] = {
     "hk_ipo": "hk_14a",
     "kyb": "kyb_ubo",
 }
+
+#: Supplemental ruleset for projects that embed private (uploaded) material (contracts/rulesets/cn_private.yaml).
+PRIVATE_RULE_SET = "cn_private"
+
+
+def has_private_documents(session: Any, project_id: uuid.UUID) -> bool:
+    """True when the project links at least one org-owned (uploaded) document.
+
+    ``documents.org_id IS NULL`` marks public exchange documents; ``NOT NULL`` marks private uploads
+    (data-model.md#documents).
+    """
+    statement = (
+        select(ProjectDocument.id)
+        .join(Document, Document.id == ProjectDocument.document_id)
+        .where(
+            ProjectDocument.project_id == project_id,
+            ProjectDocument.is_deleted == 0,
+            Document.is_deleted == 0,
+            Document.org_id.is_not(None),
+        )
+        .limit(1)
+    )
+    return session.execute(statement).first() is not None
+
+
+def rule_set_codes(session: Any, project_id: uuid.UUID, scenario: str) -> list[str]:
+    """Rulesets to run for one project: the scenario ruleset first, then ``cn_private`` if applicable."""
+    codes = [RULE_SET_BY_SCENARIO.get(scenario, "cn_ipo")]
+    if has_private_documents(session, project_id):
+        codes.append(PRIVATE_RULE_SET)
+    return codes
 
 
 # --------------------------------------------------------------------------- dispatch (patchable)
@@ -357,7 +389,12 @@ def _call_rules(principal: Principal, project_id: uuid.UUID, rule_set_code: str)
 
 
 def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:
-    """Run rules synchronously while the project is reviewing (reviewing -> ruling -> reviewing)."""
+    """Run rules synchronously while the project is reviewing (reviewing -> ruling -> reviewing).
+
+    The scenario ruleset runs first; when the project has private material, ``cn_private`` runs after
+    it. The response (contracts/openapi.yaml#/RuleRunResult is a single run) is the scenario result,
+    so a failed supplemental ruleset never masks it (T97).
+    """
     org_id = principal.org_id
     with session_scope(org_id) as session:
         project = session.execute(
@@ -369,13 +406,25 @@ def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:
             raise NexusError("RULES_RERUNNING", "rules are already being re-run")
         if project.status != "reviewing":
             raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
-        rule_set_code = RULE_SET_BY_SCENARIO.get(project.scenario, "cn_ipo")
+        codes = rule_set_codes(session, project_id, project.scenario)
 
     with task_context(org_id, principal.actor, trace_id=trace_id_var.get(), project_id=project_id):
         if not projects.transition(project_id, "reviewing", "ruling"):
             raise NexusError("RULES_RERUNNING", "rules are already being re-run")
         try:
-            return _call_rules(principal, project_id, rule_set_code)
+            result = _call_rules(principal, project_id, codes[0])
+            for code in codes[1:]:
+                try:
+                    _call_rules(principal, project_id, code)
+                except Exception as exc:
+                    logger.warning(
+                        "rerun-rules {}: supplemental ruleset {} failed: {}: {}",
+                        project_id,
+                        code,
+                        type(exc).__name__,
+                        exc,
+                    )
+            return result
         finally:
             projects.transition(project_id, "ruling", "reviewing")
 
@@ -384,6 +433,8 @@ __all__ = [
     "complete_review",
     "dispatch_resume",
     "dispatch_run",
+    "has_private_documents",
     "rerun_rules",
+    "rule_set_codes",
     "start_run",
 ]
