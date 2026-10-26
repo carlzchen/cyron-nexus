@@ -266,8 +266,6 @@ def create_project(
     if body.confidentiality is not None and body.confidentiality.root == "restricted":
         raise NexusError("NOT_IMPLEMENTED", "restricted projects are not implemented in M1")
     exchange = body.exchange.root
-    if exchange in ("bse", "hkex"):
-        raise NexusError("NOT_IMPLEMENTED", f"{exchange} projects are not implemented in M1")
 
     with session_scope(current.org_id) as session:
         group = session.execute(

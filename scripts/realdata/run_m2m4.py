@@ -1834,6 +1834,11 @@ def _download(url: str, flow: FlowResult) -> bytes:
 
 def _ensure_reviewer(runner: Runner, flow: FlowResult, project_id: str) -> bool:
     """Add the demo reviewer as a project member (idempotent) and switch to a reviewer token."""
+    # A user's roles are recorded when they first call the API; touch /me with the reviewer token first.
+    ApiClient(
+        runner.config.base_url,
+        dev_token(runner.config.org, "reviewer", runner.config.group, runner.config.reviewer),
+    ).get("/me")
     users = runner.api.get("/org/users", params={"role": "reviewer"})
     reviewer = next(
         (row for row in users.items() if str(row.get("user_id")) != runner.analyst_user_id),
