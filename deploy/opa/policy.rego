@@ -24,8 +24,9 @@ package nexus.authz
 # `user.id`/`user.actor` are optional extras used only for the four-eyes check; `analyst_ids` already
 # includes the creator in the gateway's input builder, so older clients remain correct.
 
-actions := {name |
-	some name in object.get(object.get(object.get(data, "nexus", {}), "authz", {}), "actions", [])
+allowed_action if {
+	some candidate in data.nexus.authz.actions
+	candidate == action
 }
 
 user := object.get(input, "user", {})
@@ -215,7 +216,7 @@ visibility_deny_reason := "not_found:restricted_not_listed" if {
 decision := {"allow": false, "reason": "not_found:p1_org_mismatch"} if {
 	not is_org_match
 } else := {"allow": false, "reason": "forbidden:action_not_allowed"} if {
-	not actions[action]
+	not allowed_action
 } else := {"allow": true, "reason": "ok:p5_org_admin_manage"} if {
 	action == "manage_members"
 	has_role("org_admin")
@@ -253,9 +254,7 @@ decision := {"allow": false, "reason": "not_found:p1_org_mismatch"} if {
 	not export_eligible
 } else := {"allow": true, "reason": "ok:p4_export_reviewer"} if {
 	action == "export_approve"
-} else := {"allow": false, "reason": "forbidden:missing_role"} if {
-	true
-}
+} else := {"allow": false, "reason": "forbidden:missing_role"}
 
 allow := decision.allow
 reason := decision.reason

@@ -9,7 +9,7 @@ mk(org, user_org, roles, groups, project_group, confidentiality, reviewers, anal
 		"actor": "user:u-1",
 		"org_id": user_org,
 		"roles": roles,
-		"project_groups": groups
+		"project_groups": groups,
 	},
 	"project": {
 		"org_id": org,
@@ -17,9 +17,9 @@ mk(org, user_org, roles, groups, project_group, confidentiality, reviewers, anal
 		"confidentiality": confidentiality,
 		"reviewer_ids": reviewers,
 		"analyst_ids": analysts,
-		"created_by": created_by
+		"created_by": created_by,
 	},
-	"action": action
+	"action": action,
 }
 
 # ------------------------------------------------------------------ P1
