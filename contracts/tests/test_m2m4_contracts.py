@@ -206,13 +206,36 @@ def test_rulesets_have_semver_and_unique_rule_ids() -> None:
             assert len(rule["title"]) <= 60, f"{name}: {rule['id']} title 超过 60 字"
 
 
-def test_cn_ipo_adds_cn_05_06_07() -> None:
+CN_IPO_M1_IDS = {"CN-01", "CN-02", "CN-03", "CN-04", "CN-08", "CN-09", "CN-10", "CN-11"}
+CN_IPO_M2_IDS = {"CN-05", "CN-06", "CN-07"}
+
+#: CN-05～07 与它们的 executor（counterparty_condition）必须**同批**激活：提前升 1.1.0 会让 M1 的
+#: `POST /internal/rules/runs` 抛 unknown executor，并把 e2e 与 5 个断言 1.0.0/8 条规则的 M1 测试打红。
+#: T37 负责把 cn_ipo 升到 1.1.0 + 实现执行器 + 同步那 5 个断言，全部在一个任务里落地。
+STAGED_CN_IPO_TASK = "T37"
+
+
+def test_cn_ipo_rules_are_staged_with_their_executor() -> None:
     definition = _load_yaml(CONTRACTS / "rulesets" / "cn_ipo.yaml")
-    assert definition["version"] == "1.1.0"
-    ids = {r["id"] for r in definition["rules"]}
-    assert {"CN-05", "CN-06", "CN-07"} <= ids
-    # M1 的规则一条都不能少
-    assert {"CN-01", "CN-02", "CN-03", "CN-04", "CN-08", "CN-09", "CN-10", "CN-11"} <= ids
+    ids = {rule["id"] for rule in definition["rules"]}
+    executors = {rule["executor"] for rule in definition["rules"]}
+    m1_executors = {"path", "fact_filter", "overlap", "pairwise_path", "officer_concurrent_post"}
+
+    if definition["version"] == "1.0.0":
+        # 分阶段：M1 内容原样，不能出现当前引擎跑不了的 executor（否则 rules 服务直接 500）
+        assert ids == CN_IPO_M1_IDS, f"1.0.0 应只有 M1 的 8 条规则，实际 {sorted(ids)}"
+        assert executors <= m1_executors, f"1.0.0 出现了新 executor，引擎还不认识：{executors - m1_executors}"
+        tasks = {t["id"]: t for t in _tasks()}
+        task = tasks[STAGED_CN_IPO_TASK]
+        assert task.get("planner_delegate") is True, f"{STAGED_CN_IPO_TASK} 要改 contracts/，必须 planner_delegate"
+        assert "contracts/rulesets/cn_ipo.yaml" in task["owned_paths"]
+        text = _text_of(task)
+        for rule_id in CN_IPO_M2_IDS:
+            assert rule_id in text, f"{STAGED_CN_IPO_TASK} 的任务描述里没有 {rule_id}"
+    else:
+        # 已合并：1.1.0 必须同时具备 11 条规则与正确的版本号
+        assert definition["version"] == "1.1.0"
+        assert ids == CN_IPO_M1_IDS | CN_IPO_M2_IDS
 
 
 def test_new_executors_have_params_schema() -> None:

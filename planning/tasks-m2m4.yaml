@@ -348,10 +348,11 @@ tasks:
       - services/ingest/tests/unit/test_adapters_bse.py
 
   - id: T37
-    title: 规则执行器扩展（CN-05～07、hk_14a、hk_cornerstone、cn_private、kyb_ubo）
+    title: 规则执行器扩展 + cn_ipo 1.1.0（CN-05～07、hk_14a、hk_cornerstone、cn_private、kyb_ubo）
     wave: 7
     complexity: 9
     risk: high
+    planner_delegate: true
     depends_on: []
     owned_paths:
       - services/rules/src/nexus_rules/service/sets.py
@@ -360,6 +361,8 @@ tasks:
       - services/rules/tests/unit/test_executors_m2m4.py
       - services/rules/tests/unit/test_loader.py
       - services/rules/tests/integration/test_runs_api.py
+      - services/gateway/tests/integration/test_review_api.py
+      - contracts/rulesets/cn_ipo.yaml
     refs:
       - contracts/types/ruleset.schema.json
       - contracts/rulesets/cn_ipo.yaml
@@ -380,6 +383,34 @@ tasks:
         - ubo 执行器通过 GraphPort 的 `compute_ubo`（T51 提供，测试用假实现）拿到穿透结果，自己只做阈值过滤、
           实际控制合并、兜底与环形标注。
       纯函数、无 IO；金额与比例一律 Decimal；同一 (subject, object) 去重；coverage 的 layers 按 provider 计数。
+
+      **cn_ipo 升 1.1.0 必须与本任务的执行器同批落地**（T30 刻意没有在这里改 cn_ipo：1.1.0 里的 CN-05～07
+      用的是新 executor，提前激活会让 `POST /internal/rules/runs` 直接抛 `unknown executor`，把 M1 的
+      e2e 与 2 个集成测试打红；另外 5 个 M1 测试断言 `cn_ipo` 是 1.0.0 / 8 条规则，也要在同一批里改成 1.1.0 / 11 条）。
+      具体改动：
+        a. `contracts/rulesets/cn_ipo.yaml`：version 1.0.0 → 1.1.0；thresholds 追加
+           `newly_established_months: "12"`、`new_customer_min_share: "0.05"`、
+           `deregistered_lookback_years: "3"`、`former_employee_lookback_years: "5"`；
+           在 CN-04 之后、CN-08 之前插入下面三条（逐字照抄，缩进 2 空格）：
+           `- id: CN-05` / title `报告期内关联方注销或转让后仍有交易` / severity high /
+           sac_refs ["5-12-13","5-12-14-6"] / requires_all ["registry:basic","registry:change_record"] /
+           requires_any [top_customer,top_supplier] / executor counterparty_condition /
+           params {targets: counterparties, check: deregistered_after_transaction, lookback_years: 3,
+           require_transaction_after_change: true}
+           `- id: CN-06` / title `新成立不久即成为大客户或供应商` / severity medium / sac_refs ["5-12-14-1"] /
+           requires_all ["registry:basic"] / requires_any [top_customer,top_supplier] /
+           executor counterparty_condition / params {targets: counterparties, check: newly_established,
+           established_within_months: 12, min_share: "0.05"}
+           `- id: CN-07` / title `前员工或其近亲属持股或任职于客户供应商` / severity high / sac_refs ["5-12-14"] /
+           requires_all [officer] / requires_any [top_customer,top_supplier] / executor counterparty_condition /
+           params {targets: counterparties, check: former_employee, lookback_years: 5}
+           （每条的 explanation 用 `{subject}`/`{object}`/`{detail}` 占位符，写法参照现有 CN-01～CN-11。）
+        b. 五个硬编码 1.0.0 的 M1 断言同步改成 1.1.0 / 11 条：
+           `services/rules/tests/unit/test_loader.py`（version 与规则 id 列表）、
+           `services/rules/tests/integration/test_runs_api.py`（`flag.rule_version`、rulesets 的 version 与条数）、
+           `services/gateway/tests/integration/test_review_api.py::test_latest_rule_run_returns_coverage`
+           （`rule_set_version`）。`services/agent/tests/integration/conftest.py` 与
+           `test_review_api.py` 里构造 fixture 用的 `rule_version="1.0.0"` 不用改（那只是假数据）。
     acceptance:
       - id: AC1
         given: '一个 cn_ipo 图（含一个已注销关联方、一个成立 6 个月的大客户、一个前员工持股的供应商）'
@@ -406,9 +437,14 @@ tasks:
         when: '运行 cn_private'
         then: 'PV-01～PV-05 输出 data_insufficient（severity=info，dedupe_key=`PV-01:-:-`），不是"未发现"'
       - id: AC7
-        given: 'cn_ipo 升到 1.1.0 后，M1 的两个测试仍断言 1.0.0 与 8 条规则'
-        when: '跑 test_loader.py 与 test_runs_api.py'
-        then: '改成断言 1.1.0 与 11 条规则（CN-01～CN-11），语义不变；这两个文件已划进本任务的 owned_paths'
+        given: 'cn_ipo.yaml 升到 1.1.0 并加入 CN-05～07'
+        when: '跑 test_loader.py、test_runs_api.py、test_review_api.py 与 tests/e2e/test_m1_flow.py'
+        then: 'M1 的断言同步改成 1.1.0 / 11 条规则（CN-01～CN-11），e2e 仍然只断言 CN-01/CN-04/CN-09 命中且全绿'
+      - id: AC8
+        given: '浏览器/CI 加载 cn_ipo 1.1.0'
+        when: 'POST /internal/rules/runs（M1 的测试图）'
+        then: '不再出现 unknown executor；CN-05～07 在当前图上输出 data_insufficient（图里没有 registry:basic），
+              CN-01～CN-11 的 coverage 全部有行'
     edge_cases:
       - 环形持股：A 持 B 60%、B 持 A 40% → 不递归到超时，路径被截断并标近似
       - 同一自然人经两条路径持股（10% + 20%）→ 求和 30%，只输出一条

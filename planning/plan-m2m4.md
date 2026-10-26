@@ -14,7 +14,7 @@
 | 内部 API | `contracts/internal.yaml` | 12 条新路径（ingest/registry/graph/rules/vault/agent） |
 | Celery | `contracts/tasks.yaml` | 5 个新任务；`parse.parse_document` 返回 3 个可选字段（version 不变） |
 | 类型 | `contracts/types/facts.schema.json`、`llm/extraction.schema.json`、`ruleset.schema.json` | 4 个新事实类型；7 个新 executor；11 个新实体集合；7 个 params 定义 |
-| 规则集 | `contracts/rulesets/*.yaml` | `cn_ipo` 升 1.1.0（+CN-05/06/07）；新增 `cn_private`、`hk_14a`、`hk_cornerstone`、`kyb_ubo` |
+| 规则集 | `contracts/rulesets/*.yaml` | 新增 `cn_private`、`hk_14a`、`hk_cornerstone`、`kyb_ubo`；`cn_ipo` **仍是 1.0.0**——CN-05～07 与它们的 `counterparty_condition` 执行器必须由 **T37 同批**加进去（见「已知缺口 3c」） |
 | 分阶段 | `contracts/openapi.yaml` 的 `FactKind` | **仍只有 14 个 M1 类型**：4 个新类型已写进 `facts.schema.json` / `extraction.schema.json` / 0002 的 CHECK，但 openapi 枚举要等 **T67** 与两个 web 标签表（`Record<FactKind, string>`）一起扩，否则 `tsc` 直接失败（T30 不能改那两个 M1 页面） |
 | 生成物 | `contracts/python/.../generated/*.py`、`contracts/ts/api.d.ts` | `make contracts` 重新生成并提交 |
 | 真实样本 | `services/{ingest,registry}/tests/fixtures/{bse,hkex,gleif,akshare}/` | 2026-10-26 录制的真实响应 + README（URL、参数、坑、没录到的原因） |
@@ -25,6 +25,14 @@
 1. **`nexus_common.errors.ErrorCode` 需要同步 18 个新码**（T31 的验收 AC2）。在 T31 合并前，
    `packages/nexus-common/tests/unit/test_planner_error_codes.py::test_error_codes_match_contract` 会红：
    契约先加、代码后同步是任务条目明示的顺序（"错误码新增后，nexus_common.errors 的同步由规划者做"）。
+   最小补丁：在 `ErrorCode` 的字面量末尾追加 18 行（EXPORT_NOT_FOUND、EXPORT_NOT_READY、TEMPLATE_NOT_FOUND、
+   TEMPLATE_INVALID、UPLOAD_NOT_FOUND、UNSUPPORTED_FILE_TYPE、FILE_TOO_LARGE、BANK_IMPORT_NOT_FOUND、
+   BANK_MAPPING_NOT_FOUND、INVALID_BANK_MAPPING、INVALID_BANK_IMPORT_STATE、QA_SESSION_NOT_FOUND、
+   MODEL_VERSION_NOT_FOUND、MODEL_UNAVAILABLE、EVAL_RUN_NOT_FOUND、EVAL_RUNNING、REVIEW_INCOMPLETE、
+   CONFIG_KEY_UNKNOWN），并在 `DEFAULT_STATUS` 补 `TEMPLATE_INVALID: 422`、`UNSUPPORTED_FILE_TYPE: 415`、
+   `FILE_TOO_LARGE: 413`、`INVALID_BANK_MAPPING: 422`、`INVALID_BANK_IMPORT_STATE: 409`、
+   `MODEL_UNAVAILABLE: 503`、`EVAL_RUNNING: 409`、`REVIEW_INCOMPLETE: 409`、`CONFIG_KEY_UNKNOWN: 400`
+   （`*_NOT_FOUND` 由 `NexusError` 的后缀默认 404 覆盖）。
    新码与 HTTP 状态的对应：
    `EXPORT_NOT_FOUND` 404、`EXPORT_NOT_READY` 409、`TEMPLATE_NOT_FOUND` 404、`TEMPLATE_INVALID` 422、
    `UPLOAD_NOT_FOUND` 404、`UNSUPPORTED_FILE_TYPE` 415、`FILE_TOO_LARGE` 413、
@@ -39,7 +47,9 @@
 2b. **`services/gateway/tests/unit/test_planner_openapi.py::test_gateway_routes_equal_contract_operations`
    在 T59 合并前是红的**（它要求 gateway 的已注册路由与契约**完全相等**，而 T30 只是先把 M2–M4 的 28 条路由
    写进契约）。T59 的 AC1 就是让这条转绿（逐条挂 router）。如果规划者希望 T30 单独就能过门禁，
-   最小改法是把该测试改成"契约的 M1 路由 ⊆ gateway"（T30 不改受保护文件，故未动）。
+   最小改法（一行）：删掉 `assert want - have == set()`，保留 `assert have - want == set()`（gateway 不得serve
+   契约之外的路径）；反向的"契约每条都有实现"由 T59 的 `test_m2m4_routes.py::test_every_contract_operation_id_mounted`
+   接回。或者直接把 `want` 限定为 M1 的 27 条路径。T30 不改受保护文件，故未动。
 2c. **`cn_ipo` 升到 1.1.0 会让 M1 的两个规则测试先红**：
    `services/rules/tests/unit/test_loader.py::test_loads_the_cn_ipo_rule_set_in_yaml_order` 与
    `services/rules/tests/integration/test_runs_api.py::test_ac4_list_rulesets_returns_cn_ipo_1_0_0_with_eight_rules`
@@ -55,6 +65,16 @@
    枚举一扩 `tsc` 就报 TS2739，而这两个文件不在 T30 的路径里。**T67**（`planner_delegate`）一次性改
    openapi + 生成物 + 两张标签表 + 清空 `contracts/tests/test_m2m4_contracts.py` 的 `STAGED_FACT_KINDS`。
    在那之前，M3 的私有资料抽取（T54）、KYB（T57）、gateway 过滤（T59）、港股抽取（T66）都 depends_on T67。
+3c. **`cn_ipo` 1.1.0 与执行器同批（不能提前）**：T30 没有改 `contracts/rulesets/cn_ipo.yaml`。原因有两个，
+   都是合并即坏：
+   ① 1.1.0 的 CN-05～07 用的是新 executor `counterparty_condition`，现有 rules 引擎不认识，
+   `POST /internal/rules/runs` 会抛 `unknown executor` → M1 的 e2e 与 2 个集成测试直接红；
+   ② 5 个 M1 断言硬编码 `cn_ipo` 是 1.0.0 / 8 条规则（`test_loader.py`、`test_runs_api.py` 两处、
+   `test_review_api.py::test_latest_rule_run_returns_coverage`）。
+   所以 **T37** 一次性做三件事：实现 7 个 executor、把 cn_ipo 升 1.1.0 加 CN-05～07（YAML 逐字写在任务描述里）、
+   同步那 5 个断言。T37 因此标 `planner_delegate: true` 并拥有 `contracts/rulesets/cn_ipo.yaml`。
+   契约测试守着这个顺序：`test_cn_ipo_rules_are_staged_with_their_executor`（1.0.0 时不得出现新 executor，
+   且分阶段的规则必须写在 T37 的任务里；升到 1.1.0 后必须 11 条）。
 4. **vLLM / Docker Desktop K8s / LoRA 训练**需要用户本人操作（安装 `vllm-metal`、启用 K8s、跑训练）。
    对应任务都有降级路径，**没有这些条件也能用 fake 测试通过**。
 
@@ -237,8 +257,10 @@ consumes：`tests/fixtures/bse/real_*.json`、`nexus_common.http.client("bse")`�
 **Algorithm** POST form + 三个必需头 → 剥 `null(...)` → Jackson 日期用 `.time` 毫秒；doc_type 按标题关键词 + 键名双重判定。
 **Tests** `test_adapters_bse.py::test_search_from_recorded_response`、`::test_list_files_classifies_prospectus_and_inquiry`、`::test_403_html_raises_transient`、`::test_required_headers_sent`、`::test_item_no_lookup`。
 
-### T37 规则执行器扩展
-**Files** `services/rules/src/nexus_rules/service/{sets,executors}.py`；`tests/unit/test_sets_m2m4.py`、`test_executors_m2m4.py`
+### T37 规则执行器扩展 + cn_ipo 1.1.0
+**Files** `services/rules/src/nexus_rules/service/{sets,executors}.py`、`contracts/rulesets/cn_ipo.yaml`；`tests/unit/test_sets_m2m4.py`、`test_executors_m2m4.py`；
+另外同步 `services/rules/tests/{unit/test_loader.py,integration/test_runs_api.py}` 与
+`services/gateway/tests/integration/test_review_api.py` 里硬编码的 1.0.0 / 8 条规则
 **Interfaces** produces：`build_sets(facts: FactsPort, graph: GraphPort, thresholds) -> EntitySets`（新增 10 个集合，见 §3）；
 `class Executor(Protocol): def run(self, rule: Rule, ctx: ExecContext) -> RuleOutcome`，注册表 `EXECUTORS: dict[str, Executor]` 增加
 `connected_party`、`disclosure_gap`、`counterparty_condition`、`bank_pattern`、`terms_deviation`、`address_overlap`、`ubo`。
