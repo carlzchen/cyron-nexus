@@ -1034,3 +1034,122 @@ tasks:
       - 公开接口录不到时 README 写明原因，测试跳过该文件但不能伪造
       - 新错误码在 openapi.yaml 的 ErrorCode 枚举里
     tests: [contracts/tests/test_m2m4_contracts.py]
+
+  # ---------------------------------------------------------------- wave 6 (parallel with T30): infra that needs no new contracts
+  - id: T90
+    title: Prometheus + Grafana（ops profile，独立 compose 文件）
+    wave: 6
+    complexity: 4
+    risk: low
+    depends_on: [T29]
+    owned_paths: [deploy/compose/observability.compose.yml, deploy/observability/, tests/deploy/observability/]
+    refs: [deploy/compose/docker-compose.yml, packages/nexus-common/src/nexus_common/observability/, planning/architecture.md]
+    description: |
+      新建 deploy/compose/observability.compose.yml（只用 profile `ops`，不改 docker-compose.yml；以后用 `-f` 叠加）：prometheus（v2.x 固定版本、mem_limit 256m）和 grafana（固定版本、mem_limit 256m，匿名只读关闭，admin 密码从环境变量 GRAFANA_ADMIN_PASSWORD 读、缺省时启动失败）。
+      deploy/observability/prometheus.yml：抓取 docker-compose.yml 里每个 HTTP 服务的 /metrics（gateway、ingest、registry、graph、rules、agent，端口从 compose 文件读，写死前先核对）；celery worker 没有 HTTP 端口的不抓。
+      deploy/observability/grafana/：provisioning（数据源 + 仪表盘目录）和 2 个仪表盘 JSON：服务概览（请求量、延迟 p95、错误率、熔断器状态 nexus_breaker_state）、流水线（各步骤任务数和失败数——用 nexus_common.observability.metrics 里已有的指标名，先 grep 确认）。
+    acceptance:
+      - id: AC1
+        given: "observability.compose.yml 和 docker-compose.yml"
+        when: "合并解析（yaml）"
+        then: "prometheus、grafana 只在 ops profile；所有镜像固定版本；都有 mem_limit"
+      - id: AC2
+        given: "prometheus.yml"
+        when: "和 docker-compose.yml 的服务名、端口比对"
+        then: "每个有 HTTP 端口的服务都有抓取目标，且没有不存在的目标"
+      - id: AC3
+        given: "仪表盘 JSON"
+        when: "解析并收集 expr 里的指标名"
+        then: "每个指标名都能在 nexus_common/observability 源码里找到定义"
+    edge_cases:
+      - GRAFANA_ADMIN_PASSWORD 未设置时 compose 配置用 `${GRAFANA_ADMIN_PASSWORD:?}` 失败
+    tests: [tests/deploy/observability/test_observability.py]
+
+  - id: T91
+    title: K8s（Docker Desktop）清单 + Kuboard 部署说明
+    wave: 6
+    complexity: 5
+    risk: medium
+    depends_on: [T29]
+    owned_paths: [deploy/k8s/, tests/deploy/k8s/, docs/k8s.md]
+    refs: [deploy/compose/docker-compose.yml, deploy/compose/env/common.env, docs/dev-setup.md]
+    description: |
+      deploy/k8s/ 用 kustomize（base + overlays/docker-desktop）：把 docker-compose.yml 的 core profile 每个服务转成 Deployment（+ 有端口的 Service），资源 requests/limits 取 compose 的 mem_limit，就绪/存活探针用 /readyz、/healthz；postgres、redis、rabbitmq、minio、neo4j 用 StatefulSet + PVC；一次性 migrate 用 Job（其余服务用 initContainer 等它完成或靠探针重试）。
+      所有密钥用 Secret（secretGenerator 从 .env 读，**不把任何密码写进清单**），非密钥配置用 ConfigMap（来自 env/common.env）。镜像名 nexus/<svc>:dev，imagePullPolicy: Never（Docker Desktop 本地镜像）。
+      docs/k8s.md：启用 Docker Desktop Kubernetes、`kubectl apply -k deploy/k8s/overlays/docker-desktop`、安装 Kuboard（官方 kuboard v3 的 docker run 命令）并导入集群、回滚方法。用户本人操作的步骤单独列出。
+    acceptance:
+      - id: AC1
+        given: "deploy/k8s 全部 yaml"
+        when: "解析"
+        then: "compose core profile 的每个服务都有对应 Deployment/StatefulSet/Job"
+      - id: AC2
+        given: "全部清单"
+        when: "扫描字面量"
+        then: "没有任何密码/密钥字面量；Secret 只来自 secretGenerator"
+      - id: AC3
+        given: "每个容器"
+        when: "检查"
+        then: "都有 resources.limits.memory，HTTP 服务都有 readiness/liveness 探针"
+    edge_cases:
+      - compose 新增服务而清单没有时测试失败（测试从 docker-compose.yml 动态读服务列表）
+    tests: [tests/deploy/k8s/test_k8s_manifests.py]
+
+  - id: T92
+    title: 故障注入脚本（断依赖、慢网络、杀进程）与降级验证
+    wave: 6
+    complexity: 5
+    risk: low
+    depends_on: [T29]
+    owned_paths: [scripts/chaos/, tests/chaos/, docs/chaos.md]
+    refs: [planning/spec.md, packages/nexus-common/src/nexus_common/resilience/, packages/nexus-common/src/nexus_common/degrade.py, deploy/compose/docker-compose.yml]
+    description: |
+      scripts/chaos/：场景定义（YAML）+ 执行器（Python，调用 docker CLI；默认 --dry-run 只打印命令）。至少这些场景：停 neo4j（期望规则仍产出、降级 L2）、停 MinIO（期望下载失败转 missing、项目 incomplete）、停 model_server（期望无向量但切片入库、L1）、Redis 不可达（期望熔断退化到进程内状态）、DeepSeek 接口 503（用环境变量把 base_url 指向本地返回 503 的假服务，期望重试后 TransientError）、杀 worker（期望 acks_late 重投、LangGraph 从检查点继续——10-26 已实测成功）。
+      每个场景：注入命令、恢复命令、期望（读 API 的 project.degraded_level / completeness / 任务状态）、超时。执行器在真实环境跑时输出 Markdown 报告到 planning/ 以外的路径（docs/chaos-report-<date>.md 由用户触发）。
+      docs/chaos.md：怎么跑、每个场景期望什么、对应 spec 第 17 节哪条。
+    acceptance:
+      - id: AC1
+        given: "场景文件"
+        when: "加载"
+        then: "每个场景都有注入、恢复、期望、超时，服务名都存在于 docker-compose.yml"
+      - id: AC2
+        given: "执行器 --dry-run"
+        when: "运行全部场景"
+        then: "只打印 docker 命令、不执行，恢复命令在注入命令之后"
+      - id: AC3
+        given: "期望检查函数"
+        when: "喂入模拟的 API 响应"
+        then: "满足/不满足都判断正确"
+    edge_cases:
+      - 注入后脚本异常退出也必须执行恢复命令（finally）
+    tests: [tests/chaos/test_chaos.py]
+
+  - id: T93
+    title: 微调数据集构建与 LoRA 训练脚本（mlx-lm，用户本机执行）
+    wave: 6
+    complexity: 6
+    risk: medium
+    depends_on: [T29]
+    owned_paths: [scripts/finetune/, tests/finetune/, docs/finetune.md]
+    refs: [planning/spec.md, contracts/types/llm/extraction.schema.json, contracts/types/facts.schema.json, services/extract_worker/src/nexus_extract_worker/prompts/extract/]
+    description: |
+      目标（spec §20、M4）：用 DeepSeek 抽取出的**已校验**事实蒸馏 Qwen3-1.7B 抽取模型（LoRA）。
+      scripts/finetune/build_dataset.py：从 Postgres 读 facts（verify_status in verified/verified_fuzzy）+ 对应切片原文，按 prompts/extract/<kind>.v2.md 的输入格式组装成 chat 格式 JSONL（system=提示词，user=切片 JSON，assistant={"facts":[...]}）；按文档划分 train/valid/test（同一文档不跨集合，防泄漏）；去掉含私有资料的文档（documents.org_id 非空）。纯函数部分（组装、划分、过滤）和 DB 读取分开，便于测试。
+      scripts/finetune/train_lora.sh + config.yaml：mlx-lm LoRA 训练命令（Apple Silicon），参数可调，默认适合 16GB 内存。
+      scripts/finetune/eval.py：在 test 集上比较微调模型与 DeepSeek 标签：按事实类型的精确率/召回率/F1（按 merge_key 匹配）、JSON 合法率、校验通过率。模型调用走 OpenAI 兼容接口（vllm/mlx_lm.server），URL 从参数读。
+      docs/finetune.md：用户本机步骤（装 mlx-lm、跑训练大概多久、把 adapter 挂到 vLLM）。不在 CI 里训练。
+    acceptance:
+      - id: AC1
+        given: "一组事实和切片"
+        when: "组装数据集"
+        then: "每条样本 system/user/assistant 齐全，assistant 符合 extraction.schema.json"
+      - id: AC2
+        given: "3 个文档的样本"
+        when: "划分"
+        then: "同一文档只出现在一个集合；私有文档被排除"
+      - id: AC3
+        given: "预测与标签"
+        when: "eval 计算"
+        then: "精确率/召回率/F1 与手算一致；非法 JSON 计为失败"
+    edge_cases:
+      - 没有任何已校验事实时脚本给出明确提示并退出码非 0
+    tests: [tests/finetune/test_finetune.py]
