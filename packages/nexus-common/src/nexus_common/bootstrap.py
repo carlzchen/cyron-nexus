@@ -129,6 +129,8 @@ def minio_buckets(names: tuple[str, ...] = ("docs-public", "page-images", "langf
 
 
 def main() -> None:
+    from nexus_agent.templates.seed import seed_builtin_templates
+
     s = get_settings()
     bootstrap_cluster(
         s.database_superuser_url,
@@ -138,6 +140,7 @@ def main() -> None:
     print("migrations:", apply_all(s.database_owner_url, s.app_db_password.get_secret_value()))
     print("langgraph:", setup_langgraph(s.database_owner_url))
     print("rulesets:", load_rulesets(s.database_owner_url))
+    print("templates:", seed_builtin_templates())
     print("neo4j statements:", neo4j_constraints())
     minio_buckets()
     print("bootstrap done")
