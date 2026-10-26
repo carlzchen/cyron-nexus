@@ -669,6 +669,16 @@ def local_gate(ctx: Ctx, task: dict, wt: Path) -> Gate:
     return Gate("ok" if not problems else "fail", problems)
 
 
+def _out_of_balance(ctx: Ctx, tid: str) -> bool:
+    """402 from DeepSeek: every further round would fail the same way, so stop instead of burning reworks."""
+    log = ctx.root / STATE_DIR / "logs" / f"{tid}.log"
+    try:
+        tail = log.read_text(encoding="utf-8", errors="replace")[-20000:]
+    except OSError:
+        return False
+    return "Insufficient Balance" in tail
+
+
 def work_until_green(ctx: Ctx, task: dict, wt: Path, first_message: str | None, rounds: int) -> Gate:
     """先发 first_message（可为空），然后反复：门禁 → 不过就把问题发回 worker。"""
     tid = task["id"]
@@ -679,6 +689,8 @@ def work_until_green(ctx: Ctx, task: dict, wt: Path, first_message: str | None, 
         ctx.state.update(tid, session=session)
         if code != 0:
             say(f"OpenCode 退出码 {code}（详见 .pipeline/logs/{tid}.log），继续检查结果。", tid)
+        if _out_of_balance(ctx, tid):
+            return Gate("blocked", blocked_text="DeepSeek 余额不足（402 Insufficient Balance）：请充值后重跑。")
     gate = local_gate(ctx, task, wt)
     for i in range(rounds):
         if gate.status != "fail":
