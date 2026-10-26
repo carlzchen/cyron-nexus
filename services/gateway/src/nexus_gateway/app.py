@@ -37,11 +37,8 @@ def healthz() -> dict[str, str]:
     return {"status": "ok", "service": "gateway"}
 
 
-# ``crossIssuerLookup`` lives on the M1 graph router as a NOT_IMPLEMENTED stub. T59 owns the M2–M4
-# implementation in ``routers.entities``; drop the stub so the contract operation is served exactly once.
-graph.router.routes = [
-    route for route in graph.router.routes if getattr(route, "operation_id", None) != "crossIssuerLookup"
-]
+# ``crossIssuerLookup`` remains the M1 graph-router stub: its own task owns the traversal and the M1
+# regression suite (services/gateway/tests/integration/test_read_api.py) asserts the NOT_IMPLEMENTED response.
 
 
 def create_app() -> FastAPI:

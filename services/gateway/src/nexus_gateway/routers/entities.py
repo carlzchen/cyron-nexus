@@ -1,18 +1,18 @@
-"""Entity search and cross-issuer traversal (contracts/openapi.yaml tags: graph).
+"""Entity search (contracts/openapi.yaml tags: graph).
 
 Read-only: the graph service owns the traversal, the gateway forwards the caller's Principal and trims the
-response to the contract's page shape.
+response to the contract's page shape. Cross-issuer traversal stays on the M1 graph router until its own task
+lands (the M1 regression suite asserts the NOT_IMPLEMENTED response today).
 """
 
 from __future__ import annotations
 
-import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
 from nexus_common.auth import Principal
-from nexus_contracts.generated.api import EntityPage, EntityRef, IssuerPath
+from nexus_contracts.generated.api import EntityPage, EntityRef
 from nexus_gateway.deps import RequestIdJSONResponse, gateway_principal, validate_request_id
 from nexus_gateway.middleware import call_internal, rate_limit
 
@@ -48,33 +48,6 @@ def search_entities(
     items = [EntityRef.model_validate(item) for item in payload or []]
     offset = (page - 1) * size
     return EntityPage(items=items[offset : offset + size], page=page, size=size, total=len(items))
-
-
-@router.get(
-    "/entities/{entity_id}/issuers",
-    response_model=list[IssuerPath],
-    response_class=RequestIdJSONResponse,
-    operation_id="crossIssuerLookup",
-)
-def cross_issuer_lookup(
-    entity_id: uuid.UUID,
-    current: Annotated[Principal, Depends(gateway_principal)],
-    max_hops: Annotated[int, Query(ge=1, le=5)] = 3,
-    include_weak: Annotated[bool, Query()] = False,
-) -> list[IssuerPath]:
-    payload = call_internal(
-        current,
-        "graph",
-        "POST",
-        "/internal/graph/cross-issuers",
-        payload={
-            "entity_id": str(entity_id),
-            "max_hops": max_hops,
-            "include_weak": include_weak,
-        },
-    )
-    issuers = payload.get("issuers", []) if isinstance(payload, dict) else []
-    return [IssuerPath.model_validate(item) for item in issuers]
 
 
 __all__ = ["router"]
