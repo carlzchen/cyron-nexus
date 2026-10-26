@@ -142,6 +142,23 @@ def load_context(session: Session, document_id: uuid.UUID) -> ExtractionContext 
     )
 
 
+def retire_facts_of_other_runs(
+    session: Session, *, document_id: uuid.UUID, fact_kind: str, keep_run_id: uuid.UUID
+) -> int:
+    """Soft-delete live facts of `document_id`/`fact_kind` written by any other extraction run."""
+    result = session.execute(
+        update(Fact)
+        .where(
+            Fact.document_id == document_id,
+            Fact.kind == fact_kind,
+            Fact.extraction_run_id != keep_run_id,
+            Fact.is_deleted == 0,
+        )
+        .values(is_deleted=1)
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 def write_facts(
     session: Session,
     *,

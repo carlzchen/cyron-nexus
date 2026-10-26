@@ -24,6 +24,7 @@ from nexus_common.models import Fact, Project
 from nexus_extract_worker.repo import contracts
 from nexus_extract_worker.repo import extraction as extraction_repo
 from nexus_extract_worker.repo import resolution as resolution_repo
+from nexus_extract_worker.service.batching import batch_slices, slice_for_fact
 from nexus_extract_worker.service.merge import FACT_KINDS, RawFact, merge_facts
 from nexus_extract_worker.service.normalize import normalize_text
 from nexus_extract_worker.service.planning import plan_extraction_chunks
@@ -157,6 +158,11 @@ def _extract_document(
                 model=model,
             )
             merged = merge_facts(raw)
+            with _document_session(document_org_id) as session:
+                # A newer extraction replaces older facts of the same document and kind (X17).
+                extraction_repo.retire_facts_of_other_runs(
+                    session, document_id=document_id, fact_kind=kind, keep_run_id=run_id
+                )
             if merged:
                 with _document_session(document_org_id) as session:
                     written.extend(
@@ -242,34 +248,29 @@ def _map_chunks(
     org_id: uuid.UUID,
     model: str,
 ) -> list[RawFact]:
+    """One LLM call per batch of slices (X17); a batch whose output is unusable is split in half and retried."""
     prompt = contracts.prompt_text(kind, PROMPT_VERSION)
+    max_tokens, max_slices = contracts.extract_batching()
     raw: list[RawFact] = []
-    for chunk in chunks:
-        messages = [
-            {"role": "system", "content": prompt},
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "fact_kind": kind,
-                        "section_path": chunk.section_path,
-                        "page_start": chunk.page_start,
-                        "page_end": chunk.page_end,
-                        "is_table": chunk.is_table,
-                        "text": chunk.text,
-                    },
-                    ensure_ascii=False,
-                ),
-            },
-        ]
-        response = complete_json(
-            purpose="extract",
-            messages=messages,
-            schema=contracts.extraction_schema(),
-            source_document_ids=[document_id],
-            org_id=org_id,
-            prompt_version=PROMPT_VERSION,
-        )
+    pending = batch_slices(chunks, max_tokens, max_slices)
+    calls = 0
+    while pending:
+        batch = pending.pop(0)
+        calls += 1
+        try:
+            response = _complete_batch(kind, prompt, batch, document_id, org_id)
+        except NexusError as exc:
+            if exc.code != "LLM_OUTPUT_INVALID" or len(batch) == 1:
+                raise
+            half = len(batch) // 2
+            logger.warning(
+                "extract: {kind} batch of {n} slices unusable ({detail}); splitting",
+                kind=kind,
+                n=len(batch),
+                detail=exc.detail[:120],
+            )
+            pending[:0] = [batch[:half], batch[half:]]
+            continue
         raw.extend(
             _facts_from_response(
                 response,
@@ -277,10 +278,52 @@ def _map_chunks(
                 context=context,
                 document_id=document_id,
                 model=model,
-                chunk_ordinal=chunk.ordinal,
+                batch=batch,
             )
         )
+    if chunks:
+        logger.info(
+            "extract: {kind} {slices} slices in {calls} calls",
+            kind=kind,
+            slices=len(chunks),
+            calls=calls,
+        )
     return raw
+
+
+def _complete_batch(
+    kind: str, prompt: str, batch: list[Any], document_id: uuid.UUID, org_id: uuid.UUID
+) -> dict[str, Any]:
+    messages = [
+        {"role": "system", "content": prompt},
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "fact_kind": kind,
+                    "slices": [
+                        {
+                            "section_path": chunk.section_path,
+                            "page_start": chunk.page_start,
+                            "page_end": chunk.page_end,
+                            "is_table": chunk.is_table,
+                            "text": chunk.text,
+                        }
+                        for chunk in batch
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+    return complete_json(
+        purpose="extract",
+        messages=messages,
+        schema=contracts.extraction_schema(),
+        source_document_ids=[document_id],
+        org_id=org_id,
+        prompt_version=PROMPT_VERSION,
+    )
 
 
 def _facts_from_response(
@@ -290,7 +333,7 @@ def _facts_from_response(
     context: Any,
     document_id: uuid.UUID,
     model: str,
-    chunk_ordinal: int,
+    batch: list[Any],
 ) -> list[RawFact]:
     items = response.get("facts")
     if not isinstance(items, list):
@@ -356,7 +399,7 @@ def _facts_from_response(
                 similarity=check.similarity,
                 model=model,
                 prompt_version=PROMPT_VERSION,
-                chunk_ordinal=chunk_ordinal,
+                chunk_ordinal=slice_for_fact(batch, page_start, quote).ordinal,
             )
         )
     return facts

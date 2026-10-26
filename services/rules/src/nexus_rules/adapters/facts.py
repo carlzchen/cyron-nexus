@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from nexus_common.db import session_scope
+from nexus_common.documents import superseded_in_project
 from nexus_common.errors import NexusError
 from nexus_common.models import Fact, Project, ProjectDocument
 from nexus_rules.service.sets import VERIFIED_STATUSES, FactView
@@ -38,6 +39,9 @@ class PostgresFactsPort:
                     Fact.verify_status.in_(sorted(VERIFIED_STATUSES)),
                 )
             )
+            stale = superseded_in_project(session, self._project_id)  # X17: only the latest prospectus
+            if stale:
+                stmt = stmt.where(Fact.document_id.not_in(stale))
             rows = list(session.execute(stmt).scalars().all())
             return [
                 FactView(

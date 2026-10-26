@@ -3,7 +3,9 @@
 # fine-tuned LoRA adapter from M4; the served model name stays nexus-qwen3-1.7b-extract.
 purposes:
   extract:
-    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }
+    # batch_*: slices packed per call (X17). Input stays well under the budget so that the output of a
+    # table-heavy batch (~100 tokens per fact) fits max_output_tokens; truncated batches are split in half.
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 8000, batch_input_tokens: 4000, batch_max_slices: 16 }
     fallback: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000, degrade_level: 3 }
   qa:
     primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 8000, max_output_tokens: 1500 }

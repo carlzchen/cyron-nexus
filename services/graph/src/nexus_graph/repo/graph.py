@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from nexus_common.context import actor_var
 from nexus_common.db import Repository
+from nexus_common.documents import superseded_in_project
 from nexus_common.models import (
     Entity,
     EntityAlias,
@@ -66,6 +67,9 @@ def project_facts(session: Session, project_id: uuid.UUID, *, include_deleted: b
     )
     if not include_deleted:
         stmt = stmt.where(Fact.is_deleted == 0)
+        stale = superseded_in_project(session, project_id)  # X17: only the latest prospectus version
+        if stale:
+            stmt = stmt.where(Fact.document_id.not_in(stale))
     return list(session.scalars(stmt).all())
 
 

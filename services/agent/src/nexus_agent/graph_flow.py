@@ -36,6 +36,7 @@ from sqlalchemy import select, update
 from nexus_common import projects
 from nexus_common.auth import Principal, encode_principal_header
 from nexus_common.db import session_scope
+from nexus_common.documents import superseded_in_project
 from nexus_common.errors import NexusError
 from nexus_common.http import client, outbound_principal
 from nexus_common.models import Project, ProjectRun
@@ -509,10 +510,24 @@ def parse_node(state: AgentState) -> dict[str, Any]:
     return {"issues": issues, "degrade": degrade, "completeness": completeness}
 
 
+def _extraction_document_ids(state: AgentState) -> list[str]:
+    """All project documents except superseded prospectus versions (X17); those stay parsed, not extracted."""
+    document_ids = list(state.get("document_ids", []))
+    with session_scope(_org(state)) as session:
+        stale = {str(item) for item in superseded_in_project(session, _project(state))}
+    if stale:
+        logger.info(
+            "agent run {}: skipping extraction of {} superseded prospectus versions",
+            thread_id(_project(state), _run_no(state)),
+            len(stale & set(document_ids)),
+        )
+    return [document_id for document_id in document_ids if document_id not in stale]
+
+
 def extract_node(state: AgentState) -> dict[str, Any]:
     if not _before_node(state, "extracting"):
         return _halt_cancelled(state)
-    document_ids = list(state.get("document_ids", []))
+    document_ids = _extraction_document_ids(state)
     issues, dead, degrade = _document_step(
         state,
         task_name="extract.extract_document",

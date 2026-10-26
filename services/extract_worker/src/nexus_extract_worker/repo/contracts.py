@@ -11,9 +11,11 @@ import yaml
 
 from nexus_common import llm as common_llm
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"  # v2 (X17): one call carries a batch of slices
 DEFAULT_MODEL = "deepseek/deepseek-chat"
 DEFAULT_CHUNK_BUDGET = 12000
+DEFAULT_BATCH_INPUT_TOKENS = 4000
+DEFAULT_BATCH_MAX_SLICES = 16
 
 
 def repository_root() -> Path:
@@ -68,6 +70,18 @@ def extract_route() -> tuple[str, int]:
         return str(primary["model"]), int(primary["chunk_budget_tokens"])
     except (OSError, KeyError, TypeError, ValueError):
         return DEFAULT_MODEL, DEFAULT_CHUNK_BUDGET
+
+
+@lru_cache(maxsize=1)
+def extract_batching() -> tuple[int, int]:
+    """(input tokens, slice count) per extraction call from routes.yaml (X17)."""
+    routes_path = Path(common_llm.__file__).with_name("routes.yaml")
+    try:
+        with routes_path.open(encoding="utf-8") as handle:
+            primary = yaml.safe_load(handle)["purposes"]["extract"]["primary"]
+        return int(primary["batch_input_tokens"]), int(primary["batch_max_slices"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return DEFAULT_BATCH_INPUT_TOKENS, DEFAULT_BATCH_MAX_SLICES
 
 
 def prompt_text(kind: str, version: str = PROMPT_VERSION) -> str:

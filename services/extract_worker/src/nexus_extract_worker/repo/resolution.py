@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from nexus_common.db import Repository
+from nexus_common.documents import superseded_in_project
 from nexus_common.models import Entity, EntityAlias, EntityCandidate, Fact, Project, ProjectDocument
 from nexus_extract_worker.service.resolution import (
     AliasRef,
@@ -35,7 +36,11 @@ class _CandidateRepo(Repository[EntityCandidate]):
 
 
 def load_project_facts(session: Session, project_id: uuid.UUID) -> list[Fact]:
-    """All live facts of the documents attached to a project (public + current org)."""
+    """All live facts of the documents attached to a project (public + current org).
+
+    Facts of superseded prospectus versions are left out (X17): only the latest version describes the issuer.
+    """
+    stale = superseded_in_project(session, project_id)
     stmt = (
         select(Fact)
         .join(ProjectDocument, ProjectDocument.document_id == Fact.document_id)
@@ -46,6 +51,8 @@ def load_project_facts(session: Session, project_id: uuid.UUID) -> list[Fact]:
         )
         .order_by(Fact.id)
     )
+    if stale:
+        stmt = stmt.where(Fact.document_id.not_in(stale))
     return list(session.execute(stmt).scalars().all())
 
 
