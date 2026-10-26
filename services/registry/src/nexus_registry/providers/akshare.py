@@ -333,6 +333,8 @@ def stock_code_from_text(value: str) -> str | None:
     if match is None:
         return None
     prefix, digits, suffix = (part.lower() if part else None for part in match.groups())
+    if not isinstance(digits, str):
+        return None
     market = suffix or prefix
     if market is None:
         if digits.startswith(("6", "9")):
