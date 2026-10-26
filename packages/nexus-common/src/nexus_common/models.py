@@ -11,7 +11,7 @@ import decimal
 import uuid
 
 from pgvector.sqlalchemy.vector import VECTOR
-from sqlalchemy import Boolean, CHAR, CheckConstraint, Computed, Date, DateTime, ForeignKeyConstraint, Index, Integer, LargeBinary, Numeric, PrimaryKeyConstraint, SmallInteger, Text, Uuid, text
+from sqlalchemy import Boolean, CHAR, CheckConstraint, Computed, Date, DateTime, ForeignKeyConstraint, Index, Integer, LargeBinary, Numeric, PrimaryKeyConstraint, SmallInteger, Text, Uuid, desc, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -25,6 +25,8 @@ class EvalRun(Base):
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='eval_runs_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text])", name='eval_runs_status_check'),
         CheckConstraint("suite ~ '^E(10|[1-9])$'::text", name='eval_runs_suite_check'),
+        ForeignKeyConstraint(['dataset_id'], ['public.eval_datasets.id'], ondelete='SET NULL', name='eval_runs_dataset_id_fkey'),
+        ForeignKeyConstraint(['model_version_id'], ['public.model_versions.id'], ondelete='SET NULL', name='eval_runs_model_version_id_fkey'),
         PrimaryKeyConstraint('id', name='eval_runs_pkey'),
         Index('eval_runs_suite_idx', 'suite', 'started_at'),
         {'schema': 'public'}
@@ -44,6 +46,9 @@ class EvalRun(Base):
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     git_sha: Mapped[Optional[str]] = mapped_column(CHAR(40))
     finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    model_version_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    dataset_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    notes: Mapped[Optional[str]] = mapped_column(Text)
 
     eval_cases: Mapped[list['EvalCase']] = relationship('EvalCase', back_populates='run')
 
@@ -196,6 +201,7 @@ class DdTemplate(Base):
         CheckConstraint("code ~ '^[a-z0-9_]{2,40}$'::text", name='dd_templates_code_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='dd_templates_is_deleted_check'),
         CheckConstraint("kind = ANY (ARRAY['sac_ipo'::text, 'cicpa_1323'::text, 'kyb_ubo'::text, 'generic_dd'::text, 'custom'::text])", name='dd_templates_kind_check'),
+        CheckConstraint("status = ANY (ARRAY['draft'::text, 'validated'::text, 'disabled'::text])", name='dd_templates_status_check'),
         CheckConstraint('version >= 1', name='dd_templates_version_check'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='dd_templates_org_id_fkey'),
         PrimaryKeyConstraint('id', name='dd_templates_pkey'),
@@ -218,6 +224,9 @@ class DdTemplate(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    source_filename: Mapped[Optional[str]] = mapped_column(Text)
+    placeholders: Mapped[list[str]] = mapped_column(ARRAY(Text()), nullable=False, server_default=text("'{}'::text[]"))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'validated'::text"))
 
     org: Mapped[Optional['Org']] = relationship('Org', back_populates='dd_templates')
     exports: Mapped[list['Export']] = relationship('Export', back_populates='template')
@@ -236,6 +245,7 @@ class Document(Base):
         CheckConstraint("source = 'upload'::text OR org_id IS NULL", name='documents_check1'),
         CheckConstraint("source = ANY (ARRAY['sse'::text, 'szse'::text, 'bse'::text, 'hkex'::text, 'upload'::text])", name='documents_source_check'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='documents_org_id_fkey'),
+        ForeignKeyConstraint(['upload_batch_id'], ['public.upload_batches.id'], ondelete='SET NULL', name='documents_upload_batch_id_fkey'),
         PrimaryKeyConstraint('id', name='documents_pkey'),
         Index('documents_parse_idx', 'parse_status', postgresql_where='(is_deleted = 0)'),
         Index('documents_private_sha_uq', 'org_id', 'sha256', postgresql_where='((org_id IS NOT NULL) AND (is_deleted = 0))', unique=True),
@@ -263,6 +273,9 @@ class Document(Base):
     page_count: Mapped[Optional[int]] = mapped_column(Integer)
     description: Mapped[Optional[str]] = mapped_column(Text)
     retention_until: Mapped[Optional[datetime.date]] = mapped_column(Date)
+    upload_batch_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    source_note: Mapped[Optional[str]] = mapped_column(Text)
+    physical_deleted_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
     org: Mapped[Optional['Org']] = relationship('Org', back_populates='documents')
     pages: Mapped[list['Page']] = relationship('Page', back_populates='document')
@@ -423,6 +436,8 @@ class User(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
+    last_login_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
     org: Mapped['Org'] = relationship('Org', back_populates='users')
     project_group_members: Mapped[list['ProjectGroupMember']] = relationship('ProjectGroupMember', back_populates='user')
@@ -541,6 +556,7 @@ class Page(Base):
     ocr_engine: Mapped[Optional[str]] = mapped_column(Text)
     ocr_confidence: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(4, 3))
     image_object_key: Mapped[Optional[str]] = mapped_column(Text)
+    ocr_chain: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
 
     document: Mapped['Document'] = relationship('Document', back_populates='pages')
     org: Mapped[Optional['Org']] = relationship('Org', back_populates='pages')
@@ -592,6 +608,7 @@ class Project(Base):
         ForeignKeyConstraint(['group_id'], ['public.project_groups.id'], ondelete='RESTRICT', name='projects_group_id_fkey'),
         ForeignKeyConstraint(['issuer_entity_id'], ['public.entities.id'], ondelete='RESTRICT', name='projects_issuer_entity_id_fkey'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='projects_org_id_fkey'),
+        ForeignKeyConstraint(['template_id'], ['public.dd_templates.id'], ondelete='SET NULL', name='projects_template_id_fkey'),
         PrimaryKeyConstraint('id', name='projects_pkey'),
         Index('projects_group_idx', 'org_id', 'group_id', 'updated_at', postgresql_where='(is_deleted = 0)'),
         Index('projects_issuer_uq', 'org_id', 'issuer_key', postgresql_where='(is_deleted = 0)', unique=True),
@@ -619,6 +636,7 @@ class Project(Base):
     external_ref: Mapped[Optional[str]] = mapped_column(Text)
     issuer_entity_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     status_reason: Mapped[Optional[str]] = mapped_column(Text)
+    template_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     group: Mapped['ProjectGroup'] = relationship('ProjectGroup', back_populates='projects')
     issuer_entity: Mapped[Optional['Entity']] = relationship('Entity', back_populates='projects')
@@ -844,6 +862,7 @@ class Export(Base):
         CheckConstraint('degraded_level >= 0 AND degraded_level <= 4', name='exports_degraded_level_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='exports_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['pending'::text, 'building'::text, 'awaiting_approval'::text, 'approved'::text, 'failed'::text])", name='exports_status_check'),
+        ForeignKeyConstraint(['approved_by'], ['public.users.id'], ondelete='SET NULL', name='exports_approved_by_fkey'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='exports_org_id_fkey'),
         ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='RESTRICT', name='exports_project_id_fkey'),
         ForeignKeyConstraint(['template_id'], ['public.dd_templates.id'], ondelete='RESTRICT', name='exports_template_id_fkey'),
@@ -867,6 +886,10 @@ class Export(Base):
     manifest: Mapped[Optional[object]] = mapped_column(JSONB)
     manifest_sha256: Mapped[Optional[str]] = mapped_column(CHAR(64))
     error: Mapped[Optional[str]] = mapped_column(Text)
+    template_version: Mapped[Optional[int]] = mapped_column(Integer)
+    item_counts: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    approved_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    approved_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
     org: Mapped['Org'] = relationship('Org', back_populates='exports')
     project: Mapped['Project'] = relationship('Project', back_populates='exports')
@@ -881,6 +904,7 @@ class ExtractionRun(Base):
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='extraction_runs_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text])", name='extraction_runs_status_check'),
         ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='RESTRICT', name='extraction_runs_document_id_fkey'),
+        ForeignKeyConstraint(['model_version_id'], ['public.model_versions.id'], ondelete='SET NULL', name='extraction_runs_model_version_id_fkey'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='extraction_runs_org_id_fkey'),
         ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='extraction_runs_project_id_fkey'),
         PrimaryKeyConstraint('id', name='extraction_runs_pkey'),
@@ -906,6 +930,7 @@ class ExtractionRun(Base):
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     langfuse_trace_id: Mapped[Optional[str]] = mapped_column(Text)
     finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    model_version_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     document: Mapped['Document'] = relationship('Document', back_populates='extraction_runs')
     org: Mapped['Org'] = relationship('Org', back_populates='extraction_runs')
@@ -1211,6 +1236,7 @@ class BankImport(Base):
     proposed_mapping: Mapped[Optional[object]] = mapped_column(JSONB)
     confirmed_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     error: Mapped[Optional[str]] = mapped_column(Text)
+    confirmed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
     account: Mapped[Optional['BankAccount']] = relationship('BankAccount', back_populates='bank_imports')
     users: Mapped[Optional['User']] = relationship('User', back_populates='bank_imports')
@@ -1254,7 +1280,7 @@ class Fact(Base):
     __tablename__ = 'facts'
     __table_args__ = (
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='facts_is_deleted_check'),
-        CheckConstraint("kind = ANY (ARRAY['shareholder'::text, 'officer'::text, 'subsidiary'::text, 'disclosed_related_party'::text, 'top_customer'::text, 'top_supplier'::text, 'related_transaction'::text, 'concert_party'::text, 'voting_proxy'::text, 'trust_or_platform'::text, 'cornerstone_investor'::text, 'inquiry_verification'::text, 'alias'::text, 'contract_term'::text, 'visit_record'::text])", name='facts_kind_check'),
+        CheckConstraint("kind = ANY (ARRAY['shareholder'::text, 'officer'::text, 'subsidiary'::text, 'disclosed_related_party'::text, 'top_customer'::text, 'top_supplier'::text, 'related_transaction'::text, 'concert_party'::text, 'voting_proxy'::text, 'trust_or_platform'::text, 'cornerstone_investor'::text, 'inquiry_verification'::text, 'alias'::text, 'contract_term'::text, 'visit_record'::text, 'confirmation'::text, 'connected_transaction'::text, 'control_arrangement'::text, 'underwriter'::text])", name='facts_kind_check'),
         CheckConstraint('length(quote) >= 1 AND length(quote) <= 2000', name='facts_quote_check'),
         CheckConstraint('page_end >= page_start AND (page_end - page_start) <= 1', name='facts_check'),
         CheckConstraint('page_start >= 1', name='facts_page_start_check'),
@@ -1399,6 +1425,7 @@ class BankTransaction(Base):
     counterparty_entity_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     summary: Mapped[Optional[str]] = mapped_column(Text)
     paired_txn_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    raw: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     account: Mapped['BankAccount'] = relationship('BankAccount', back_populates='bank_transactions')
     counterparty_entity: Mapped[Optional['Entity']] = relationship('Entity', back_populates='bank_transactions')
@@ -1501,3 +1528,387 @@ class QaMessage(Base):
 
     org: Mapped['Org'] = relationship('Org', back_populates='qa_messages')
     session: Mapped['QaSession'] = relationship('QaSession', back_populates='qa_messages')
+
+
+# ---------------------------------------------------------------- 0002_m2m4 (M2–M4)
+
+
+class OrgSsoConfig(Base):
+    __tablename__ = 'org_sso_configs'
+    __table_args__ = (
+        CheckConstraint('length(client_id) >= 1 AND length(client_id) <= 200', name='org_sso_configs_client_id_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='org_sso_configs_is_deleted_check'),
+        CheckConstraint('length(issuer) >= 1 AND length(issuer) <= 500', name='org_sso_configs_issuer_check'),
+        CheckConstraint('length(realm) >= 1 AND length(realm) <= 100', name='org_sso_configs_realm_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='CASCADE', name='org_sso_configs_org_id_fkey'),
+        PrimaryKeyConstraint('org_id', name='org_sso_configs_pkey'),
+        {'schema': 'public'}
+    )
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    issuer: Mapped[str] = mapped_column(Text, nullable=False)
+    client_id: Mapped[str] = mapped_column(Text, nullable=False)
+    realm: Mapped[str] = mapped_column(Text, nullable=False)
+    jwks_uri: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''::text"))
+    redirect_uris: Mapped[list[str]] = mapped_column(ARRAY(Text()), nullable=False, server_default=text("'{}'::text[]"))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+
+
+class ModelVersion(Base):
+    __tablename__ = 'model_versions'
+    __table_args__ = (
+        CheckConstraint("code ~ '^[a-z0-9][a-z0-9._-]{1,60}$'::text", name='model_versions_code_check'),
+        CheckConstraint('context_budget_tokens >= 512 AND context_budget_tokens <= 200000', name='model_versions_context_budget_tokens_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='model_versions_is_deleted_check'),
+        CheckConstraint("kind = ANY (ARRAY['base_chat'::text, 'lora_adapter'::text, 'embedding'::text, 'reranker'::text])", name='model_versions_kind_check'),
+        CheckConstraint("provider = ANY (ARRAY['vllm'::text, 'deepseek'::text, 'model_server'::text])", name='model_versions_provider_check'),
+        CheckConstraint("status = ANY (ARRAY['available'::text, 'unavailable'::text, 'disabled'::text])", name='model_versions_status_check'),
+        CheckConstraint("kind <> 'lora_adapter'::text OR base_model_code IS NOT NULL AND adapter_object_key IS NOT NULL", name='model_versions_check'),
+        PrimaryKeyConstraint('id', name='model_versions_pkey'),
+        Index('model_versions_code_uq', 'code', postgresql_where='(is_deleted = 0)', unique=True),
+        Index('model_versions_name_uq', 'provider', 'model_name', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    context_budget_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('12000'))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'available'::text"))
+    metrics: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    base_model_code: Mapped[Optional[str]] = mapped_column(Text)
+    adapter_object_key: Mapped[Optional[str]] = mapped_column(Text)
+    quantization: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class ModelRoute(Base):
+    __tablename__ = 'model_routes'
+    __table_args__ = (
+        CheckConstraint("data_class = ANY (ARRAY['public'::text, 'private'::text])", name='model_routes_data_class_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='model_routes_is_deleted_check'),
+        CheckConstraint("purpose = ANY (ARRAY['extract'::text, 'qa'::text, 'draft'::text, 'map_columns'::text])", name='model_routes_purpose_check'),
+        CheckConstraint('fallback_model_id IS NULL OR fallback_model_id <> primary_model_id', name='model_routes_check'),
+        ForeignKeyConstraint(['fallback_model_id'], ['public.model_versions.id'], ondelete='RESTRICT', name='model_routes_fallback_model_id_fkey'),
+        ForeignKeyConstraint(['primary_model_id'], ['public.model_versions.id'], ondelete='RESTRICT', name='model_routes_primary_model_id_fkey'),
+        PrimaryKeyConstraint('id', name='model_routes_pkey'),
+        Index('model_routes_uq', 'purpose', 'data_class', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    data_class: Mapped[str] = mapped_column(Text, nullable=False)
+    primary_model_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    fallback_model_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class DegradeEvent(Base):
+    __tablename__ = 'degrade_events'
+    __table_args__ = (
+        CheckConstraint('level >= 1 AND level <= 4', name='degrade_events_level_check'),
+        CheckConstraint("trigger = ANY (ARRAY['auto'::text, 'manual'::text, 'fault_injection'::text])", name='degrade_events_trigger_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='degrade_events_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='degrade_events_project_id_fkey'),
+        PrimaryKeyConstraint('id', name='degrade_events_pkey'),
+        Index('degrade_events_org_idx', 'org_id', desc('created_at')),
+        Index('degrade_events_project_idx', 'project_id', desc('created_at')),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    component: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    trigger: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class FaultInjection(Base):
+    __tablename__ = 'fault_injections'
+    __table_args__ = (
+        CheckConstraint("component = ANY (ARRAY['deepseek'::text, 'vllm'::text, 'neo4j'::text, 'model_server'::text, 'mineru'::text, 'qcc_mcp'::text, 'akshare'::text, 'gleif'::text, 'sse'::text, 'szse'::text, 'bse'::text, 'hkex'::text])", name='fault_injections_component_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='fault_injections_is_deleted_check'),
+        CheckConstraint("mode = ANY (ARRAY['off'::text, 'timeout'::text, 'error'::text, 'circuit_open'::text, 'slow'::text])", name='fault_injections_mode_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='CASCADE', name='fault_injections_org_id_fkey'),
+        PrimaryKeyConstraint('id', name='fault_injections_pkey'),
+        Index('fault_injections_component_idx', 'component', 'active_until'),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    component: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+    params: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    active_until: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class ConfigChange(Base):
+    __tablename__ = 'config_changes'
+    __table_args__ = (
+        CheckConstraint("source = ANY (ARRAY['nacos'::text, 'api'::text, 'bootstrap'::text])", name='config_changes_source_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='config_changes_org_id_fkey'),
+        PrimaryKeyConstraint('id', name='config_changes_pkey'),
+        Index('config_changes_key_idx', 'key', desc('created_at')),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    old_value: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'null'::jsonb"))
+    new_value: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'null'::jsonb"))
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    actor: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class ProviderQuotaDay(Base):
+    __tablename__ = 'provider_quota_days'
+    __table_args__ = (
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='provider_quota_days_is_deleted_check'),
+        CheckConstraint("provider = ANY (ARRAY['qcc_mcp'::text, 'akshare'::text, 'gleif'::text])", name='provider_quota_days_provider_check'),
+        CheckConstraint('quota >= 0', name='provider_quota_days_quota_check'),
+        CheckConstraint('used >= 0', name='provider_quota_days_used_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='CASCADE', name='provider_quota_days_org_id_fkey'),
+        PrimaryKeyConstraint('id', name='provider_quota_days_pkey'),
+        Index(
+            'provider_quota_days_uq',
+            'provider',
+            'day',
+            text("COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            postgresql_where='(is_deleted = 0)',
+            unique=True,
+        ),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    day: Mapped[datetime.date] = mapped_column(Date, nullable=False)
+    used: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    quota: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class ExportItem(Base):
+    __tablename__ = 'export_items'
+    __table_args__ = (
+        CheckConstraint('length(code) >= 1 AND length(code) <= 40', name='export_items_code_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='export_items_is_deleted_check'),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'::text", name='export_items_sha256_check'),
+        CheckConstraint("status = ANY (ARRAY['generated'::text, 'manual_required'::text, 'not_applicable'::text, 'failed'::text])", name='export_items_status_check'),
+        CheckConstraint("status = 'generated'::text OR reason IS NOT NULL", name='export_items_check'),
+        CheckConstraint("status <> 'generated'::text OR object_key IS NOT NULL AND sha256 IS NOT NULL", name='export_items_check1'),
+        ForeignKeyConstraint(['export_id'], ['public.exports.id'], ondelete='CASCADE', name='export_items_export_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='export_items_org_id_fkey'),
+        PrimaryKeyConstraint('id', name='export_items_pkey'),
+        Index('export_items_org_idx', 'org_id', 'export_id'),
+        Index('export_items_uq', 'export_id', 'code', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    export_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    reason: Mapped[Optional[str]] = mapped_column(Text)
+    object_key: Mapped[Optional[str]] = mapped_column(Text)
+    sha256: Mapped[Optional[str]] = mapped_column(CHAR(64))
+
+
+class UploadBatch(Base):
+    __tablename__ = 'upload_batches'
+    __table_args__ = (
+        CheckConstraint('file_count >= 0', name='upload_batches_file_count_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='upload_batches_is_deleted_check'),
+        CheckConstraint("status = ANY (ARRAY['open'::text, 'processing'::text, 'imported'::text, 'failed'::text])", name='upload_batches_status_check'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='upload_batches_org_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='upload_batches_project_id_fkey'),
+        PrimaryKeyConstraint('id', name='upload_batches_pkey'),
+        Index('upload_batches_project_idx', 'project_id', desc('created_at'), postgresql_where='(is_deleted = 0)'),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'open'::text"))
+    file_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    note: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class OcrRun(Base):
+    __tablename__ = 'ocr_runs'
+    __table_args__ = (
+        CheckConstraint('confidence >= 0::numeric AND confidence <= 1::numeric', name='ocr_runs_confidence_check'),
+        CheckConstraint('duration_ms >= 0', name='ocr_runs_duration_ms_check'),
+        CheckConstraint("engine = ANY (ARRAY['mineru'::text, 'docling'::text, 'easyocr'::text])", name='ocr_runs_engine_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='ocr_runs_is_deleted_check'),
+        CheckConstraint('page_no >= 1', name='ocr_runs_page_no_check'),
+        CheckConstraint("status = ANY (ARRAY['ok'::text, 'failed'::text, 'skipped'::text])", name='ocr_runs_status_check'),
+        CheckConstraint("status <> 'ok'::text OR confidence IS NOT NULL", name='ocr_runs_check'),
+        ForeignKeyConstraint(['document_id'], ['public.documents.id'], ondelete='CASCADE', name='ocr_runs_document_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='ocr_runs_org_id_fkey'),
+        PrimaryKeyConstraint('id', name='ocr_runs_pkey'),
+        Index('ocr_runs_uq', 'document_id', 'page_no', 'engine', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    page_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    engine: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    org_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    confidence: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(4, 3))
+    duration_ms: Mapped[Optional[int]] = mapped_column(Integer)
+    table_structure_ok: Mapped[Optional[bool]] = mapped_column(Boolean)
+    error: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class UboResult(Base):
+    __tablename__ = 'ubo_results'
+    __table_args__ = (
+        CheckConstraint("control_type = ANY (ARRAY['equity_25'::text, 'voting_proxy'::text, 'concert_action'::text, 'agreement_control'::text, 'senior_management_fallback'::text])", name='ubo_results_control_type_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='ubo_results_is_deleted_check'),
+        CheckConstraint('ratio >= 0::numeric AND ratio <= 1::numeric', name='ubo_results_ratio_check'),
+        CheckConstraint("person_entity_id IS NOT NULL OR control_type = 'senior_management_fallback'::text", name='ubo_results_check'),
+        ForeignKeyConstraint(['entity_id'], ['public.entities.id'], ondelete='CASCADE', name='ubo_results_entity_id_fkey'),
+        ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='ubo_results_org_id_fkey'),
+        ForeignKeyConstraint(['person_entity_id'], ['public.entities.id'], ondelete='CASCADE', name='ubo_results_person_entity_id_fkey'),
+        ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='ubo_results_project_id_fkey'),
+        ForeignKeyConstraint(['rule_run_id'], ['public.rule_runs.id'], ondelete='SET NULL', name='ubo_results_rule_run_id_fkey'),
+        PrimaryKeyConstraint('id', name='ubo_results_pkey'),
+        Index('ubo_results_project_idx', 'project_id', postgresql_where='(is_deleted = 0)'),
+        Index(
+            'ubo_results_uq',
+            'project_id',
+            'entity_id',
+            text("COALESCE(person_entity_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            'control_type',
+            postgresql_where='(is_deleted = 0)',
+            unique=True,
+        ),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    person_name: Mapped[str] = mapped_column(Text, nullable=False)
+    ratio: Mapped[decimal.Decimal] = mapped_column(Numeric(9, 6), nullable=False, server_default=text('0'))
+    control_type: Mapped[str] = mapped_column(Text, nullable=False)
+    path: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    incomplete: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    person_entity_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    missing_note: Mapped[Optional[str]] = mapped_column(Text)
+    rule_run_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class EvalDataset(Base):
+    __tablename__ = 'eval_datasets'
+    __table_args__ = (
+        CheckConstraint('case_count >= 0', name='eval_datasets_case_count_check'),
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='eval_datasets_is_deleted_check'),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'::text", name='eval_datasets_sha256_check'),
+        CheckConstraint("suite ~ '^E(10|[1-9])$'::text", name='eval_datasets_suite_check'),
+        PrimaryKeyConstraint('id', name='eval_datasets_pkey'),
+        Index('eval_datasets_uq', 'suite', 'version', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    suite: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    case_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    note: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class FinetuneRun(Base):
+    __tablename__ = 'finetune_runs'
+    __table_args__ = (
+        CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='finetune_runs_is_deleted_check'),
+        CheckConstraint("status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text])", name='finetune_runs_status_check'),
+        PrimaryKeyConstraint('id', name='finetune_runs_pkey'),
+        Index('finetune_runs_code_uq', 'code', postgresql_where='(is_deleted = 0)', unique=True),
+        {'schema': 'public'}
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    base_model: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_version: Mapped[str] = mapped_column(Text, nullable=False)
+    params: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    metrics: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'queued'::text"))
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
+    adapter_object_key: Mapped[Optional[str]] = mapped_column(Text)
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))

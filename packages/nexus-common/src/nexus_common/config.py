@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     model_server_url: str = "http://localhost:8100"
     vllm_url: str = "http://localhost:8200/v1"
     mineru_url: str = "http://localhost:8300"
+    opa_url: str = "http://localhost:8181"
+    nacos_url: str = "http://localhost:8848"
+
+    # configuration center (M3)
+    nacos_username: str = "nacos"
+    nacos_password: SecretStr = SecretStr("")
+    nacos_namespace: str = "public"
+    degrade_poll_interval_s: int = Field(default=30, ge=1)
 
     # auth
     auth_mode: Literal["dev", "oidc"] = "dev"
@@ -65,6 +73,14 @@ class Settings(BaseSettings):
     langfuse_host: str = ""
     langfuse_public_key: str = ""
     langfuse_secret_key: SecretStr = SecretStr("")
+    vllm_model: str = "qwen3-1.7b-4bit"  # M4 local base model name on the vLLM server
+    local_model_required: bool = False  # true -> private data may only use the local model
+
+    # exports & private uploads (M2–M3)
+    export_max_bytes: int = Field(default=524288000, ge=1)  # 500 MiB zip limit
+    private_max_upload_bytes: int = Field(default=104857600, ge=1)  # 100 MiB per file
+    upload_max_files: int = Field(default=20, ge=1)
+    ocr_confidence_threshold: float = Field(default=0.80, ge=0, le=1)
 
     # resilience defaults
     breaker_fail_max: int = Field(default=5, ge=1)
@@ -76,6 +92,8 @@ class Settings(BaseSettings):
     # external data providers
     qcc_api_key: SecretStr = SecretStr("")
     qcc_daily_quota: int = 500
+    qcc_rate_per_min: int = Field(default=20, ge=1)
+    akshare_enabled: bool = True
 
     # logging
     log_level: str = "INFO"
@@ -93,6 +111,9 @@ class Settings(BaseSettings):
             problems.append("NEXUS_SERVICE_TOKEN must be >= 24 chars")
         if self.env == "prod" and self.auth_mode != "oidc":
             problems.append("NEXUS_AUTH_MODE must be oidc in prod")
+        # M2: OIDC mode delegates authorisation decisions to OPA; never start without a decision point.
+        if self.env == "prod" and self.auth_mode == "oidc" and not self.opa_url.strip():
+            problems.append("NEXUS_OPA_URL must be set when NEXUS_AUTH_MODE is oidc in prod")
         if problems:
             raise ValueError("; ".join(problems))
         return self
