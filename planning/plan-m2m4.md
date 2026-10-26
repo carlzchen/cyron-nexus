@@ -2,7 +2,7 @@
 
 > 依据：`planning/spec.md` §24（M2/M3/M4）、`planning/architecture.md`、`planning/data-model.md`、
 > `planning/data-model-m2m4.md`、`contracts/`（本次新增/修改的契约）。
-> 任务清单：`planning/tasks-m2m4.yaml`（34 个任务，T31–T64）。本文件给每个任务的文件、接口和必须的测试。
+> 任务清单：`planning/tasks-m2m4.yaml`（35 个任务，T31–T65）。本文件给每个任务的文件、接口和必须的测试。
 
 ## 0. 本次提交改了什么（worker 开工前必读）
 
@@ -55,7 +55,7 @@
 
 | wave | 任务 | 为什么在这一波 |
 |---|---|---|
-| 7（19） | T31–T49 | 契约/迁移/fixture 已在本分支定稿；这些任务互不依赖，前端只用 MSW + 已生成的 TS 类型 |
+| 7（20） | T31–T49、T65 | 契约/迁移/fixture 已在本分支定稿；这些任务互不依赖，前端只用 MSW + 已生成的 TS 类型 |
 | 8（14） | T50–T62、T64 | 都要用 T31 的 ORM 模型/配置/错误码（或 T32/T36/T37/T38/T39/T40 的产出）。同一服务的 `app.py`/`tasks.py` 只归一个任务，其余任务只新增文件、测试里自建 FastAPI app 挂 router |
 | 9（1） | T63 | agent 的 `app.py` + `tasks.py` 注册，必须等 T56/T61/T62 的模块存在 |
 
@@ -65,6 +65,7 @@
 T31 ─┬─> T50 (opa_url)          T32 ─> T50/T59/T62
      ├─> T51..T62（模型/错误码）
      └─> T64
+T65 ─> T50/T52/T58/T61/T63（新任务的路由与熔断器名）
 T36 ─> T60（hkex 复用 adapters 的动态发现）
 T37 ─> T57（ubo executor 的端口）
 T38 ─> T52（provider 基类与 data 链顺序）
@@ -437,6 +438,15 @@ consumes：`eval/datasets/`、`eval_runs/eval_cases`。
 `evaluate(adapter: AdapterInfo, dataset_version: str) -> EvalRunResult`；`register(adapter, api_base) -> ModelVersion`。consumes：MLX（用户手动安装）、`eval/datasets/`、`POST /system/models`。
 **Algorithm** 按公司切分 → QLoRA → 评测 → 注册；没装 mlx 时明确报错并给降级路径。
 **Tests** `finetune/tests/test_export_dataset.py::test_only_verified_facts`、`::test_company_split_disjoint`、`::test_small_dataset_warns`、`::test_adapter_dir_no_overwrite`。
+
+### T65 同步 nexus_contracts.constants（planner_delegate）
+**Files** `contracts/python/src/nexus_contracts/constants.py`；`packages/nexus-common/tests/unit/test_contracts_constants.py`
+**Interfaces** produces：`TASK_NAMES` +5 条（`vault.import_document`/`vault.purge_expired` → vault、
+`extract.extract_private_document` → extract、`agent.draft_export`/`eval.run_suite` → agent_control）；
+`BREAKER_NAMES` +`opa`/`nacos`/`akshare`/`gleif`。consumes：`contracts/tasks.yaml`。
+**Algorithm** 逐项与契约对齐（name → queue 双向一致；队列名必须在 `QUEUES` 里），否则 Celery 会静默丢消息 /
+`breaker()` 抛 ValueError。`contracts/` 是受保护路径，所以这个任务标 `planner_delegate: true`。
+**Tests** `test_contracts_constants.py::test_task_names_match_contract`、`::test_task_names_queues_known`、`::test_breaker_names`、`::test_task_keys_render`。
 
 ## 6. 契约点（worker 不能改，只能照做）
 

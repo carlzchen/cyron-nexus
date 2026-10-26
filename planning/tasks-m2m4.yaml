@@ -25,7 +25,6 @@ tasks:
       - packages/nexus-common/src/nexus_common/config.py
       - packages/nexus-common/src/nexus_common/errors.py
       - packages/nexus-common/src/nexus_common/models.py
-      - contracts/python/src/nexus_contracts/constants.py
       - packages/nexus-common/tests/unit/test_m2m4_models.py
       - packages/nexus-common/tests/unit/test_m2m4_settings_errors.py
       - packages/nexus-common/tests/integration/test_m2m4_rls.py
@@ -54,12 +53,7 @@ tasks:
          DEFAULT_STATUS 补 413/415/409/503，另加 `export_items` 等新表的 NexusError 映射不涉及。改完
          `packages/nexus-common/tests/unit/test_planner_error_codes.py::test_error_codes_match_contract` 必须转绿
          （它在本任务之前是红的：T30 只加契约、按任务条目由本任务同步代码）。
-      3. `nexus_contracts.constants`：`TASK_NAMES` 补 5 个新任务（vault.import_document→vault、
-         vault.purge_expired→vault、extract.extract_private_document→extract、agent.draft_export→agent_control、
-         eval.run_suite→agent_control），`BREAKER_NAMES` 补 `opa`、`nacos`、`akshare`、`gleif`
-         （`nexus_common.http.client(name)` 与 `resilience.breaker(name)` 只接受这里列出的名字）。
-         `QUEUES` 不用改（vault 已在）。
-      4. `nexus_common.config.Settings` 新增（全部有默认值，test 环境不需要 .env）：
+      3. `nexus_common.config.Settings` 新增（全部有默认值，test 环境不需要 .env）：
          opa_url、nacos_url、nacos_username、nacos_password、nacos_namespace、degrade_poll_interval_s、
          vllm_model、local_model_required、akshare_enabled、export_max_bytes、private_max_upload_bytes、
          upload_max_files、ocr_confidence_threshold、qcc_rate_per_min。
@@ -80,10 +74,6 @@ tasks:
         given: '0002 的 RLS 策略'
         when: '机构 A 的会话查询 export_items / ocr_runs / ubo_results'
         then: '只看到本机构行；平台会话（org_id=None）看到 0 行（集成测试，标 integration）'
-      - id: AC5
-        given: 'contracts/tasks.yaml 与 contracts/python/src/nexus_contracts/constants.py'
-        when: '对比任务名到队列的映射'
-        then: 'TASK_NAMES 覆盖 contracts/tasks.yaml 的每个任务且队列一致；BREAKER_NAMES 含 opa/nacos/akshare/gleif'
     edge_cases:
       - 部分唯一索引的谓词必须与迁移字面量一致（X16 的教训：ON CONFLICT 谓词不能是参数）
       - facts.kind 的 CHECK 改动必须与 0002 up 完全一致，否则 migration 往返测试失败
@@ -531,7 +521,7 @@ tasks:
     risk: medium
     depends_on: []
     owned_paths:
-      - planning/plan-m2m4.md
+      - eval/datasets/
       - eval/tests/test_datasets.py
     refs:
       - planning/spec.md
@@ -946,7 +936,7 @@ tasks:
     wave: 8
     complexity: 7
     risk: high
-    depends_on: [T31, T32]
+    depends_on: [T31, T32, T65]
     owned_paths:
       - deploy/opa/
       - services/gateway/src/nexus_gateway/authz.py
@@ -1071,7 +1061,7 @@ tasks:
     wave: 8
     complexity: 7
     risk: high
-    depends_on: [T31, T38]
+    depends_on: [T31, T38, T65]
     owned_paths:
       - services/registry/src/nexus_registry/app.py
       - services/registry/src/nexus_registry/routers/search.py
@@ -1432,7 +1422,7 @@ tasks:
     wave: 8
     complexity: 8
     risk: high
-    depends_on: [T31]
+    depends_on: [T31, T65]
     owned_paths:
       - packages/nexus-common/src/nexus_common/nacos.py
       - packages/nexus-common/src/nexus_common/degrade.py
@@ -1614,7 +1604,7 @@ tasks:
     wave: 8
     complexity: 8
     risk: medium
-    depends_on: [T31, T40]
+    depends_on: [T31, T40, T65]
     owned_paths:
       - eval/harness/
       - eval/scripts/
@@ -1725,7 +1715,7 @@ tasks:
     wave: 9
     complexity: 3
     risk: medium
-    depends_on: [T56, T61, T62]
+    depends_on: [T56, T61, T62, T65]
     owned_paths:
       - services/agent/src/nexus_agent/app.py
       - services/agent/src/nexus_agent/tasks.py
@@ -1802,3 +1792,50 @@ tasks:
       - 训练中断 → 保留 checkpoint，可从 --resume 继续
     tests:
       - finetune/tests/test_export_dataset.py
+
+  # ================================================================== wave 7：契约常量同步（planner_delegate）
+  - id: T65
+    title: 同步 nexus_contracts.constants（新 Celery 任务与熔断器名）
+    wave: 7
+    complexity: 3
+    risk: medium
+    planner_delegate: true
+    depends_on: []
+    owned_paths:
+      - contracts/python/src/nexus_contracts/constants.py
+      - packages/nexus-common/tests/unit/test_contracts_constants.py
+    refs:
+      - contracts/tasks.yaml
+      - contracts/python/src/nexus_contracts/constants.py
+      - planning/architecture.md
+      - planning/plan-m2m4.md
+    description: |
+      `contracts/` 是受保护路径，普通任务不能改；本任务由规划者委托，只动一个文件 + 一个测试：
+      1. `TASK_NAMES` 补 contracts/tasks.yaml 的新任务：
+         `vault.import_document` → vault、`vault.purge_expired` → vault、
+         `extract.extract_private_document` → extract、`agent.draft_export` → agent_control、
+         `eval.run_suite` → agent_control。
+      2. `BREAKER_NAMES` 补 `opa`（T50）、`nacos`（T58）、`akshare`、`gleif`（T52）：
+         `nexus_common.http.client(name)` 与 `resilience.breaker(name)` 只接受这里列出的名字，
+         少一个就会在第一次调用时抛 ValueError。
+      3. `QUEUES` 不用改（vault 已在）。
+    acceptance:
+      - id: AC1
+        given: 'contracts/tasks.yaml 的 tasks 与 nexus_contracts.TASK_NAMES'
+        when: '对比 name → queue'
+        then: 'contracts/tasks.yaml 的每个任务都在 TASK_NAMES 里，且 queue 一致（不多不少）'
+      - id: AC2
+        given: 'BREAKER_NAMES'
+        when: '检查 opa / nacos / akshare / gleif'
+        then: '四个都在；`http.client("opa")` 与 `breaker("nacos")` 不再抛 ValueError'
+      - id: AC3
+        given: 'contracts/tasks.yaml 的 task_key 模板'
+        when: '用 test_task_key.py 的占位符渲染每个新任务'
+        then: '都能渲染，且以 project_id 开头（平台级任务用全零 UUID 占位）'
+    edge_cases:
+      - 新任务名重复（同名两条）→ 测试失败
+      - TASK_NAMES 里有 contracts/tasks.yaml 没有的任务 → 测试失败（反向也要对齐）
+      - 队列名不在 QUEUES 里 → 测试失败（Celery 会静默丢消息）
+    tests:
+      - packages/nexus-common/tests/unit/test_contracts_constants.py
+      - packages/nexus-common/tests/unit/test_task_key.py
