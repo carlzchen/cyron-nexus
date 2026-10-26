@@ -301,6 +301,11 @@ class ProviderResult(list[RegistryFactDraft]):
     def facts(self) -> list[RegistryFactDraft]:
         return list(self)
 
+    @property
+    def provider_calls(self) -> list[ProviderCallDraft]:
+        """Alias for `calls`, matching the `provider_calls` table name."""
+        return self.calls
+
 
 @dataclass(frozen=True, slots=True)
 class _Candidate:

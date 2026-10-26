@@ -260,6 +260,7 @@ def test_no_parent_is_not_applicable(provider: GleifProvider) -> None:
     assert [call.operation for call in result.calls] == ["direct-parent", "ultimate-parent"]
     assert all(call.outcome == "ok" for call in result.calls)
     assert all(call.status_code == 404 for call in result.calls)
+    assert result.provider_calls == result.calls
 
 
 # -- AC4: retryable upstream failures are not swallowed ----------------------------------
