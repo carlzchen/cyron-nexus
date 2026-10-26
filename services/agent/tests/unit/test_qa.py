@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+import nexus_common.llm as llm_module
 from nexus_agent.routers import qa as qa_router
 from nexus_agent.service import qa
 from nexus_common import degrade
@@ -53,6 +54,9 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     """No database/Redis/model-server/network in unit tests; FakeLLM only."""
     degrade.reset()
     set_document_org_lookup(lambda _document_id: None)
+    # The gate runs this file after integration tests that leave the shared "deepseek" breaker open in
+    # Redis; keep the QA suite hermetic so AC4 measures only the reranker degradation (L1).
+    monkeypatch.setattr(llm_module, "_call_through_breaker", lambda _name, fn: fn())
     monkeypatch.setattr(degrade, "current_level", lambda _org_id: 0)
     monkeypatch.setattr(qa, "load_history", lambda _session_id, _limit=6: [])
     monkeypatch.setattr(qa, "append_history", lambda _session_id, _turn: None)
