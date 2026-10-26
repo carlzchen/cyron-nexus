@@ -1,0 +1,57 @@
+# Observability overlay: Prometheus + Grafana.  Not standalone — it must be merged on top of docker-compose.yml:
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/observability.compose.yml \
+#     --profile ops up -d
+# Both services only run with the `ops` profile, so `core` / `full` are unaffected.  They join the `backend`
+# network from docker-compose.yml so Prometheus can resolve the internal service names (gateway:8000, ...).
+# Memory budget: 256m + 256m (docs/dev-setup.md#内存预算).
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090"]
+    mem_limit: 256m
+    networks: [backend]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    restart: unless-stopped
+    profiles: [ops]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Fail fast when .env does not define the password — never fall back to a default credential.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set in .env}
+      # No anonymous / read-only anonymous access, no self-service signup.
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/service-overview.json
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:${NEXUS_GRAFANA_PORT:-3001}:3000"]
+    depends_on:
+      prometheus: { condition: service_started }
+    mem_limit: 256m
+    networks: [backend]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    restart: unless-stopped
+    profiles: [ops]
+
+volumes: { prometheus-data: {}, grafana-data: {} }

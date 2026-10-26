@@ -1,0 +1,41 @@
+# Prometheus scrape config for the Nexus stack (merged via deploy/compose/observability.compose.yml).
+# Target ports are the container ports from deploy/compose/docker-compose.yml: only services that expose
+# an HTTP app (`uvicorn ... --port N` + PORT=N) have `/metrics`.  Celery workers and the vite dev server
+# have no HTTP metrics endpoint and are deliberately not scraped.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: nexus
+
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["gateway:8000"]
+
+  - job_name: ingest
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ingest:8001"]
+
+  - job_name: registry
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["registry:8002"]
+
+  - job_name: graph
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["graph:8003"]
+
+  - job_name: rules
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["rules:8004"]
+
+  - job_name: agent
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["agent:8005"]
