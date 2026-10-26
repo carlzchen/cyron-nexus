@@ -1,0 +1,217 @@
+# T92 fault-injection scenarios. Read by scripts/chaos/chaos.py; documented in docs/chaos.md.
+#
+# Every scenario has an inject command, a restore command, expectations read from the public API and a
+# timeout. Service names are validated against deploy/compose/docker-compose.yml at load time. All
+# commands go through the docker CLI so a dry-run is a literal list of the commands that would run.
+#
+# verify_before_restore: true  -> expect while the dependency is down, then restore (degradation drill)
+# verify_before_restore: false -> restore first, then expect recovery (worker-kill drill)
+version: 1
+compose_file: deploy/compose/docker-compose.yml
+api_base_url: http://127.0.0.1:8000
+poll_interval_s: 10
+
+scenarios:
+  - id: neo4j-down
+    title: 停 Neo4j —— 规则改走 Postgres 边表快照，仍产出红旗（L3）
+    spec_ref: spec §4 SC-5、§17.2 熔断与隔离、§17.3 L3、UC-1 E3
+    services: [neo4j]
+    inject:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml stop neo4j
+    restore:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml start neo4j
+    verify_before_restore: true
+    timeout_s: 1200
+    expectations:
+      - path: project.status
+        op: in
+        value: [ruling, reviewing, drafting, done, partial]
+        description: 流程没有卡死，规则之后的状态仍可推进
+      - path: project.degraded_level
+        op: gte
+        value: 3
+        description: Neo4j 熔断是 L3（spec 17.3），不是 L2
+      - path: rule_run.status
+        op: eq
+        value: succeeded
+        description: 规则仍然跑完并产出结果
+      - path: rule_run.backend
+        op: eq
+        value: pg_snapshot
+        description: 图谱查询已切换到 Postgres 边表
+      - path: rule_run.degraded_level
+        op: gte
+        value: 3
+      - path: rule_run.coverage
+        op: nonempty
+        description: 有覆盖率数据，红旗为空时也能说明检查了什么
+    notes: |
+      注入后另开一个终端触发一次运行（POST /api/v1/projects/<id>/runs），执行器会轮询到规则跑完。
+      任务描述里的“降级 L2”与 spec §17.3、services/rules/.../adapters/graph.py:28 的 L3 定义冲突，
+      本场景按 spec 断言 L3；差异记录在 docs/chaos.md“已知差异”。
+
+  - id: minio-down
+    title: 停 MinIO —— 文档无法落库，采集任务失败、项目标为不完整
+    spec_ref: spec §4 SC-5、§17.4 幂等与重试、US-02 AC2
+    services: [minio]
+    inject:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml stop minio
+    restore:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml start minio
+    verify_before_restore: true
+    timeout_s: 1200
+    expectations:
+      - path: project.completeness
+        op: eq
+        value: incomplete
+        description: 有文件没能入库，项目不能标记 complete
+      - path: project.status
+        op: in
+        value: [partial, failed]
+        description: 采集失败后项目停在 partial/failed，而不是继续往下跑
+      - path: tasks[step=ingest].status
+        op: any_in
+        value: [failed, dead]
+        description: 采集中止，任务被记为 failed/dead
+      - path: issues.failed_tasks
+        op: nonempty
+        description: issues 接口能列出失败任务
+    notes: |
+      MinIO 宕机时文件下载成功但 put_object 失败，当前实现不会把这一条写进
+      issues.missing_documents（gateway 的 get_project_issues 恒返回空数组），因此本场景用
+      failed_tasks + completeness 判定；详见 docs/chaos.md“已知差异”。
+
+  - id: model-server-down
+    title: model-server 不可达 —— 切片照常入库，只是没有向量（L1）
+    spec_ref: spec §4 SC-5、§17.3 L1、§20 模型降级、§8.3 本机原生进程
+    services: [parse-worker]
+    inject:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml -f scripts/chaos/compose/model-server-down.yml up -d --no-deps --force-recreate parse-worker
+    restore:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml up -d --no-deps --force-recreate parse-worker
+    verify_before_restore: true
+    timeout_s: 1200
+    expectations:
+      - path: tasks[step=parse].status
+        op: all_in
+        value: [succeeded]
+        description: 没有向量不能导致解析失败
+      - path: project.degraded_level
+        op: gte
+        value: 1
+        description: 解析任务记录了 L1 降级
+      - path: project.status
+        op: in
+        value: [extracting, enriching, graphing, ruling, reviewing, drafting, done, partial]
+        description: 解析之后的流程继续推进
+    notes: |
+      model-server 是宿主机原生进程（spec §8.3），不在 compose 里；场景通过 override 文件把
+      parse-worker 的 NEXUS_MODEL_SERVER_URL 指向本机未监听端口来模拟宕机，因此场景声明的服务是
+      parse-worker（存在于 docker-compose.yml）。注入后触发一次新运行；无向量但切片入库可在
+      Postgres 里用 “SELECT count(*) FROM chunks WHERE embedding IS NULL” 复核。
+
+  - id: redis-down
+    title: 停 Redis —— 网关限流与熔断退化为进程内状态，API 仍可用
+    spec_ref: spec §4 SC-5、§17.2 熔断与隔离、§8.2 Redis、US-15
+    services: [redis]
+    inject:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml stop redis
+    restore:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml start redis
+    verify_before_restore: true
+    timeout_s: 300
+    expectations:
+      - path: ready.checks.redis
+        op: eq
+        value: false
+        description: 依赖确实已经断开（/readyz 报 redis=false）
+      - path: ready.checks.db
+        op: eq
+        value: true
+        description: 只有 Redis 受影响，数据库仍健康
+      - path: health.status
+        op: eq
+        value: ok
+        description: 公共 API 没有整体 500
+      - path: project.status
+        op: in
+        value: [created, ingesting, parsing, extracting, enriching, graphing, ruling, reviewing, drafting, done, partial]
+        description: 项目读取仍可用且没有因 Redis 故障被判 failed
+      - path: issues.completeness
+        op: in
+        value: [complete, incomplete]
+        description: issues 接口仍能返回
+    notes: |
+      Redis 只存可丢失的数据（spec §8.2）：degrade.current_level 在读 Redis 失败时返回 0，
+      resilience.breaker() 在 Redis 不可用时退化为 CircuitMemoryStorage，gateway 限流失败时放行
+      （deps.py _take）。这些行为可在服务日志里看到 “using in-process state” / “redis unavailable”。
+      运行中的异步任务可能因为 Celery 结果后端不可用而停在原地，恢复 Redis 后继续，这不算失败。
+
+  - id: deepseek-503
+    title: DeepSeek 返回 503 —— 熔断后抽取失败，项目标为不完整
+    spec_ref: spec §4 SC-5、§17.1 出口限流、§17.2 熔断与隔离、§17.3 L3/L4、§20 模型
+    services: [extract-worker]
+    inject:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml -f scripts/chaos/compose/deepseek-503.yml up -d --no-deps fake-deepseek
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml -f scripts/chaos/compose/deepseek-503.yml up -d --no-deps --force-recreate extract-worker
+    restore:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml up -d --no-deps --force-recreate extract-worker
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml -f scripts/chaos/compose/deepseek-503.yml rm -sf fake-deepseek
+    verify_before_restore: true
+    timeout_s: 1200
+    expectations:
+      - path: tasks[step=extract].status
+        op: any_in
+        value: [failed, dead]
+        description: 抽取任务重试后仍然失败
+      - path: tasks[step=extract].error_code
+        op: any_in
+        value: [upstream_unavailable, timeout]
+        description: 失败被归类为上游不可用/超时
+      - path: project.completeness
+        op: eq
+        value: incomplete
+        description: 缺抽取结果的项目不能是 complete
+      - path: project.status
+        op: in
+        value: [partial, failed]
+    notes: |
+      假服务是 scripts/chaos/compose/deepseek-503.yml 里的 fake-deepseek（Python 标准库，所有请求返回
+      503），extract-worker 通过 NEXUS_DEEPSEEK_BASE_URL 指向它，全程不需要联网。注入后触发一次新运行。
+      实现里 503 先触发 pybreaker，再由 call_with_breaker 转成 NexusError(UPSTREAM_UNAVAILABLE)
+      （services/.../llm/__init__.py 的 complete_json 回退到本地 vLLM；本地不可用则最终抛
+      UPSTREAM_UNAVAILABLE），所以任务记为 failed/dead + error_code=upstream_unavailable，而不是
+      Celery 层的 TransientError 重试。差异记录在 docs/chaos.md“已知差异”。
+
+  - id: worker-kill
+    title: SIGKILL 抽取 worker —— acks_late 重投、LangGraph 从检查点继续
+    spec_ref: spec §4 SC-5、§17.4 幂等与重试、UC-1 主流程、docs/dev-setup.md#内存预算
+    services: [extract-worker]
+    inject:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml kill -s SIGKILL extract-worker
+    restore:
+      - docker compose --env-file .env -f deploy/compose/docker-compose.yml start extract-worker
+    verify_before_restore: false
+    timeout_s: 1200
+    expectations:
+      - path: tasks[step=extract].attempts
+        op: max_gte
+        value: 2
+        description: 被杀掉的任务至少被重投一次（acks_late + reject_on_worker_lost）
+      - path: tasks[step=extract].status
+        op: all_in
+        value: [succeeded]
+        description: 重投后全部抽取任务完成
+      - path: project.status
+        op: in
+        value: [reviewing, drafting, done, partial]
+        description: LangGraph 从 Postgres 检查点继续走到复核/完成
+      - path: issues.failed_tasks
+        op: count_eq
+        value: 0
+        description: 没有任务遗留在 failed/dead
+    notes: |
+      先触发一次运行，等 extract worker 正在处理文档时再执行本场景（执行器会立刻重启 worker 并轮询
+      恢复结果，不做“注入时等待”）。SIGKILL 后 RabbitMQ quorum 队列会重投未 ack 的消息，
+      nexus_common.tasks.begin 会把 attempts 加一；LangGraph checkpoint 在 Postgres，
+      agent-run-worker 会从断点继续，无需人工 retry。2026-10-26 已在真实环境实测成功。

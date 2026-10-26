@@ -1,0 +1,38 @@
+# Chaos-drill override (T92): a local OpenAI-compatible endpoint that answers every request with 503, and
+# an extract-worker pointed at it instead of the real DeepSeek API. Nothing leaves the machine and no API
+# key is used.
+#
+# Used only by scripts/chaos/scenarios.yaml#deepseek-503. Both services join the compose `backend` network
+# so `fake-deepseek` resolves from extract-worker.
+services:
+  fake-deepseek:
+    image: python:3.12-alpine
+    command:
+      - python
+      - -c
+      - |
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def _fail(self):
+                body = b'{"error": {"message": "chaos: service unavailable", "type": "server_error"}}'
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = _fail
+            do_POST = _fail
+
+            def log_message(self, *args):
+                pass
+
+        ThreadingHTTPServer(("0.0.0.0", 5030), Handler).serve_forever()
+    networks: [backend]
+    mem_limit: 64m
+    restart: "no"
+  extract-worker:
+    environment:
+      NEXUS_DEEPSEEK_BASE_URL: http://fake-deepseek:5030
+      NEXUS_DEEPSEEK_API_KEY: chaos-drill-not-a-real-key
