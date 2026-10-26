@@ -3084,7 +3084,7 @@ tasks:
     complexity: 3
     risk: medium
     depends_on: [T94]
-    owned_paths: [services/gateway/src/nexus_gateway/routers/issuers.py, services/gateway/tests/unit/test_issuers_exchanges.py]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/issuers.py, services/gateway/tests/unit/test_issuers_exchanges.py, services/ingest/src/nexus_ingest/routers/issuers.py]
     refs: [docs/realdata-report.md, contracts/openapi.yaml, contracts/internal.yaml, services/ingest/src/nexus_ingest/adapters/]
     description: |
       docs/realdata-report.md F1/F2：issuers.py 的 M1_EXCHANGES 只有 sse/szse，bse/hkex 直接 501。ingest 已有 bse、hkex 采集器（M2/M3 任务）。
@@ -3099,7 +3099,7 @@ tasks:
         when: "搜索"
         then: "合并 sse、szse、bse、hkex 结果，total 为各交易所之和"
     edge_cases:
-      - 某个交易所 ingest 返回 502 时，其余交易所结果照常返回，并在响应里体现降级（按契约字段）
+      - 某个交易所 ingest 返回 502 时，其余交易所结果照常返回，并把它列进 IssuerCandidatePage.unavailable_exchanges（契约 2026-10-27 已新增；ingest 契约已改为支持 bse、hkex）
     tests: [services/gateway/tests/unit/test_issuers_exchanges.py]
 
   - id: T96

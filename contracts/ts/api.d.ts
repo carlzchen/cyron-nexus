@@ -1144,6 +1144,7 @@ export interface components {
         };
         IssuerCandidatePage: {
             items: components["schemas"]["IssuerCandidate"][];
+            unavailable_exchanges?: components["schemas"]["Exchange"][];
             page: number;
             size: number;
             total: number;
@@ -2364,7 +2365,7 @@ export interface operations {
     searchIssuers: {
         parameters: {
             query: {
-                /** @description 缺省时同时搜索 M1 支持的交易所（sse、szse） */
+                /** @description 缺省时同时搜索全部已支持的交易所（sse、szse、bse、hkex），合并分页 */
                 exchange?: components["schemas"]["Exchange"];
                 q: string;
                 page?: components["parameters"]["Page"];
@@ -2387,15 +2388,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             422: components["responses"]["ValidationError"];
-            /** @description NOT_IMPLEMENTED（M1 指定 bse 或 hkex） */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
             502: components["responses"]["UpstreamError"];
         };
     };

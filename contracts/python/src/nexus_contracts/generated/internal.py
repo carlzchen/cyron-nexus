@@ -302,6 +302,7 @@ class IssuerCandidate(BaseModel):
 
 class IssuerCandidatePage(BaseModel):
     items: list[IssuerCandidate]
+    unavailable_exchanges: list[Exchange] | None = None
     page: int
     size: int
     total: int

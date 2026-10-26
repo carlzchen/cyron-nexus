@@ -61,7 +61,7 @@ paths:
       operationId: searchIssuers
       summary: 在交易所审核项目列表中搜索发行人（转发 ingest）
       parameters:
-        - { name: exchange, in: query, required: false, description: 缺省时同时搜索 M1 支持的交易所（sse、szse）, schema: { $ref: "#/components/schemas/Exchange" } }
+        - { name: exchange, in: query, required: false, description: 缺省时同时搜索全部已支持的交易所（sse、szse、bse、hkex），合并分页, schema: { $ref: "#/components/schemas/Exchange" } }
         - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/Size"
@@ -71,11 +71,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/IssuerCandidatePage" }
-        "501":
-          description: NOT_IMPLEMENTED（M1 指定 bse 或 hkex）
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationError" }
         "502": { $ref: "#/components/responses/UpstreamError" }
@@ -1718,6 +1713,8 @@ components:
       required: [items, page, size, total]
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/IssuerCandidate" } }
+        # 本次搜索中不可用（上游失败）的交易所；缺省/为空表示全部正常（2026-10-27 新增，降级时部分结果照常返回）
+        unavailable_exchanges: { type: array, items: { $ref: "#/components/schemas/Exchange" } }
         page: { type: integer }
         size: { type: integer }
         total: { type: integer }

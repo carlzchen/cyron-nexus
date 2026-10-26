@@ -347,7 +347,13 @@ def test_issuer_search_out_of_range_page_is_empty(owner_engine: Engine, client: 
         headers=_creator_headers(seed),
     )
     assert response.status_code == 200
-    assert response.json() == {"items": [], "page": 0, "size": 20, "total": 0}
+    body = response.json()
+    assert {k: body[k] for k in ("items", "page", "size", "total")} == {
+        "items": [],
+        "page": 0,
+        "size": 20,
+        "total": 0,
+    }
 
 
 # --------------------------------------------------------------------------- create

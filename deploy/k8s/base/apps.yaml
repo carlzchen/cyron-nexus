@@ -1819,7 +1819,7 @@ spec:
             requests:
               memory: 160Mi
             limits:
-              memory: 320Mi
+              memory: 512Mi
 ---
 apiVersion: apps/v1
 kind: Deployment
