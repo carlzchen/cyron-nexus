@@ -1,39 +1,18 @@
-# LLM routing table (architecture.md 4.7). Planner-owned defaults; M3 moves overrides to Nacos.
-# Routes are keyed by purpose x data_class (planning/data-model-m2m4.md model_routes):
-#   public  -> DeepSeek primary; the local model may be the L3 fallback for extract/qa.
-#   private -> the local vLLM model ONLY (spec US-23 AC3). The served name is the BASE Qwen3-1.7B
-#              from M3 and the fine-tuned LoRA adapter from M4; the served model name stays
-#              nexus-qwen3-1.7b-extract so routes do not change when the adapter is loaded.
-# A private route must have provider: vllm. nexus_common.llm never falls back to DeepSeek for
-# private data unless org_settings.allow_cloud_llm_for_private is true.
+# LLM routing table (architecture.md 4.7). Planner-owned; M3 moves overrides to Nacos.
+# The local model served by vllm-metal is the BASE Qwen3-1.7B from M3 (needed for private data) and the
+# fine-tuned LoRA adapter from M4; the served model name stays nexus-qwen3-1.7b-extract.
 purposes:
   extract:
     # batch_*: slices packed per call (X17). Input stays well under the budget so that the output of a
     # table-heavy batch (~100 tokens per fact) fits max_output_tokens; truncated batches are split in half.
-    public:
-      primary: { provider: deepseek, data_class: public, model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 8000, batch_input_tokens: 4000, batch_max_slices: 16 }
-      fallback: { provider: vllm, data_class: public, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000, degrade_level: 3 }
-    private:
-      primary: { provider: vllm, data_class: private, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000 }
-      fallback: null
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 8000, batch_input_tokens: 4000, batch_max_slices: 16 }
+    fallback: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000, degrade_level: 3 }
   qa:
-    public:
-      primary: { provider: deepseek, data_class: public, model: "deepseek/deepseek-chat", chunk_budget_tokens: 8000, max_output_tokens: 1500 }
-      fallback: { provider: vllm, data_class: public, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 800, degrade_level: 3 }
-    private:
-      primary: { provider: vllm, data_class: private, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 800 }
-      fallback: null
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 8000, max_output_tokens: 1500 }
+    fallback: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 800, degrade_level: 3 }
   draft:
-    public:
-      primary: { provider: deepseek, data_class: public, model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }
-      fallback: null   # unavailable -> L4 (generation paused)
-    private:
-      primary: { provider: vllm, data_class: private, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000 }
-      fallback: null
+    primary: { model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }
+    fallback: null   # unavailable -> L4 (generation paused)
   map_columns:
-    public:
-      primary: { provider: vllm, data_class: public, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 2000, max_output_tokens: 800 }
-      fallback: null
-    private:
-      primary: { provider: vllm, data_class: private, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 2000, max_output_tokens: 800 }
-      fallback: null
+    primary: { model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 2000, max_output_tokens: 800 }
+    fallback: null

@@ -11,8 +11,6 @@ import base64
 import binascii
 import hmac
 import json
-import logging
-import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,23 +31,6 @@ ROLES: tuple[Role, ...] = ("platform_admin", "org_admin", "analyst", "reviewer")
 
 PRINCIPAL_HEADER = "X-Nexus-Principal"
 SERVICE_TOKEN_HEADER = "X-Nexus-Service-Token"
-
-#: Keycloak JWKS keys are cached for five minutes (task T32).
-JWKS_CACHE_TTL_S = 300
-#: Service-to-service principal headers are short lived (task T32: exp <= 60s).
-PRINCIPAL_HEADER_MAX_TTL_S = 60
-_OIDC_CERTS_PATH = "/protocol/openid-connect/certs"
-
-logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class _JwksEntry:
-    keys: dict[str, Any]
-    fetched_at: float
-
-
-_jwks_cache: dict[str, _JwksEntry] = {}
 
 
 @dataclass(frozen=True)
@@ -180,151 +161,6 @@ def _email(claims: dict, sub: str) -> str:
     return f"{sub}@dev.local".lower()
 
 
-def clear_jwks_cache() -> None:
-    """Drop the cached Keycloak signing keys (tests; key rotation after a config reload)."""
-    _jwks_cache.clear()
-
-
-def jwks_url() -> str:
-    """Configured JWKS URL, or Keycloak's conventional certs endpoint derived from the issuer."""
-    settings = get_settings()
-    if settings.oidc_jwks_url:
-        return settings.oidc_jwks_url
-    if settings.oidc_issuer:
-        return settings.oidc_issuer.rstrip("/") + _OIDC_CERTS_PATH
-    raise _unauthorized("OIDC JWKS URL is not configured")
-
-
-def _fetch_jwks(url: str) -> dict[str, Any]:
-    """Fetch and parse one JWKS document into ``{kid: public_key}``."""
-    from nexus_common.http import client  # local import: nexus_common.http imports this module
-
-    with client("jwks", base_url=url) as http:
-        response = http.get(url)
-        response.raise_for_status()
-        payload = response.json()
-
-    raw_keys = payload.get("keys") if isinstance(payload, dict) else None
-    if not isinstance(raw_keys, list) or not raw_keys:
-        raise ValueError("JWKS document has no keys")
-
-    keys: dict[str, Any] = {}
-    unnamed: list[Any] = []
-    for item in raw_keys:
-        if not isinstance(item, dict) or item.get("kty") != "RSA":
-            continue
-        try:
-            key = jwt.PyJWK(item, algorithm="RS256").key
-        except Exception as exc:
-            logger.debug("ignoring unusable JWKS key %r: %s", item.get("kid"), exc)
-            continue
-        kid = item.get("kid")
-        if isinstance(kid, str) and kid:
-            keys[kid] = key
-        else:
-            unnamed.append(key)
-    if not keys and len(unnamed) == 1:
-        keys[""] = unnamed[0]
-    if not keys:
-        raise ValueError("JWKS document has no usable RSA signing keys")
-    return keys
-
-
-def _load_jwks(url: str) -> dict[str, Any]:
-    keys = _fetch_jwks(url)
-    _jwks_cache[url] = _JwksEntry(keys=keys, fetched_at=time.time())
-    return keys
-
-
-def _jwks_keys(url: str) -> dict[str, Any]:
-    """Cached JWKS keys. A failed refresh falls back to the last good keys; an empty cache is 401."""
-    entry = _jwks_cache.get(url)
-    if entry is not None and time.time() - entry.fetched_at < JWKS_CACHE_TTL_S:
-        return entry.keys
-    try:
-        return _load_jwks(url)
-    except NexusError:
-        raise
-    except Exception as exc:
-        if entry is not None and entry.keys:
-            logger.warning("OIDC JWKS refresh failed; continuing with cached keys: %s", exc)
-            return entry.keys
-        raise _unauthorized("OIDC signing keys are unavailable") from exc
-
-
-def _signing_key(token: str, url: str) -> Any:
-    try:
-        header = jwt.get_unverified_header(token)
-    except jwt.InvalidTokenError as exc:
-        raise _unauthorized("invalid token") from exc
-    if header.get("alg") != "RS256":
-        raise _unauthorized("unsupported token algorithm")
-    kid = header.get("kid")
-
-    keys = _jwks_keys(url)
-    if isinstance(kid, str) and kid and kid in keys:
-        return keys[kid]
-
-    # Unknown kid while the cache is fresh: Keycloak may have rotated keys. Refresh once; on failure
-    # keep the cached keys (and reject the unknown kid) instead of failing every request.
-    entry = _jwks_cache.get(url)
-    if entry is not None and time.time() - entry.fetched_at < JWKS_CACHE_TTL_S:
-        try:
-            keys = _load_jwks(url)
-        except Exception:
-            keys = entry.keys
-        if isinstance(kid, str) and kid and kid in keys:
-            return keys[kid]
-
-    if not kid and len(keys) == 1:
-        return next(iter(keys.values()))
-    raise _unauthorized("unknown signing key")
-
-
-def verify_oidc_token(token: str) -> dict:
-    """Verify a Keycloak RS256 token against JWKS (iss/aud/exp/nbf) and return normalised claims.
-
-    Expired tokens raise NexusError("TOKEN_EXPIRED"); bad signature, issuer, audience or missing
-    required claims raise NexusError("UNAUTHORIZED"). JWKS fetch failures never escape as 500s.
-    """
-    settings = get_settings()
-    url = jwks_url()
-    try:
-        key = _signing_key(token, url)
-        claims: dict[str, Any] = jwt.decode(
-            token,
-            key,
-            algorithms=["RS256"],
-            audience=settings.jwt_audience,
-            issuer=settings.oidc_issuer or None,
-            options={"require": ["exp"]},
-        )
-    except NexusError:
-        raise
-    except jwt.ExpiredSignatureError as exc:
-        raise NexusError("TOKEN_EXPIRED", "token expired") from exc
-    except jwt.InvalidTokenError as exc:
-        raise _unauthorized("invalid token") from exc
-    except Exception as exc:  # malformed JWKS key, unexpected decode error
-        raise _unauthorized("invalid token") from exc
-
-    if not isinstance(claims, dict):
-        raise _unauthorized("invalid token claims")
-    return _normalize_claims(claims)
-
-
-def _normalize_claims(claims: dict) -> dict:
-    _required_str(claims, "sub")
-    _required_str(claims, "org_code")
-
-    realm = claims.get("realm_access")
-    if realm is not None and not isinstance(realm, dict):
-        raise _unauthorized("invalid realm_access")
-    claims["realm_access"] = {"roles": sorted(_filter_roles(claims))}
-    claims["groups"] = sorted(_string_set(claims.get("groups"), "groups"))
-    return claims
-
-
 def verify_token(token: str) -> dict:
     """Verify a bearer JWT (dev HS256 or OIDC RS256 per settings.auth_mode) and return its claims.
 
@@ -333,11 +169,7 @@ def verify_token(token: str) -> dict:
     """
     settings = get_settings()
     if settings.auth_mode == "oidc":
-        if not settings.oidc_issuer and not settings.oidc_jwks_url:
-            # No Keycloak endpoint configured: keep the pre-OIDC response for callers that only
-            # flip NEXUS_AUTH_MODE without provisioning Keycloak (T02 behaviour).
-            raise NexusError("NOT_IMPLEMENTED", "OIDC verification is not configured")
-        return verify_oidc_token(token)
+        raise NexusError("NOT_IMPLEMENTED", "OIDC verification is not available in M1")
 
     try:
         claims: dict[str, Any] = jwt.decode(
@@ -354,7 +186,16 @@ def verify_token(token: str) -> dict:
 
     if not isinstance(claims, dict):
         raise _unauthorized("invalid token claims")
-    return _normalize_claims(claims)
+
+    _required_str(claims, "sub")
+    _required_str(claims, "org_code")
+
+    realm = claims.get("realm_access")
+    if realm is not None and not isinstance(realm, dict):
+        raise _unauthorized("invalid realm_access")
+    claims["realm_access"] = {"roles": sorted(_filter_roles(claims))}
+    claims["groups"] = sorted(_string_set(claims.get("groups"), "groups"))
+    return claims
 
 
 def make_dev_token(
@@ -417,8 +258,8 @@ def internal_principal(request: Request) -> Principal:
     return resolved
 
 
-def encode_principal_header(p: Principal, exp_seconds: int = PRINCIPAL_HEADER_MAX_TTL_S) -> str:
-    """base64url(JSON) of Principal for X-Nexus-Principal, with a short-lived ``exp`` (default 60s)."""
+def encode_principal_header(p: Principal) -> str:
+    """base64url(JSON) of Principal for X-Nexus-Principal."""
     payload = {
         "user_id": str(p.user_id) if p.user_id is not None else None,
         "org_id": str(p.org_id),
@@ -426,7 +267,6 @@ def encode_principal_header(p: Principal, exp_seconds: int = PRINCIPAL_HEADER_MA
         "roles": sorted(p.roles),
         "group_codes": sorted(p.group_codes),
         "actor": p.actor,
-        "exp": int(time.time()) + int(exp_seconds),
     }
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
@@ -456,21 +296,8 @@ def _header_uuid(data: dict[str, Any], name: str, *, required: bool) -> uuid.UUI
         raise _unauthorized(f"invalid principal field {name}") from None
 
 
-def _header_expiry(data: dict[str, Any]) -> None:
-    """Reject principal headers without an ``exp`` or with a lifetime longer than 60s."""
-    value = data.get("exp")
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise _unauthorized("missing principal field exp")
-    now = time.time()
-    if float(value) <= now:
-        raise _unauthorized("expired principal header")
-    if float(value) - now > PRINCIPAL_HEADER_MAX_TTL_S:
-        raise _unauthorized("principal header lifetime exceeds 60s")
-
-
 def decode_principal_header(value: str) -> Principal:
     data = _decode_json(value)
-    _header_expiry(data)
     user_id = _header_uuid(data, "user_id", required=False)
     org_id = _header_uuid(data, "org_id", required=True)
     assert org_id is not None  # required=True guarantees it

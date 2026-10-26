@@ -19,7 +19,7 @@ from loguru import logger
 from nexus_common import degrade
 from nexus_common.config import get_settings
 from nexus_common.context import trace_id_var
-from nexus_common.errors import NexusError, TransientError
+from nexus_common.errors import NexusError
 from nexus_common.llm.testing import FakeLLM, active_fake
 from nexus_common.resilience import call_with_breaker
 
@@ -60,100 +60,33 @@ def complete_json(
     Langfuse: private calls send metadata only (purpose, model, prompt_version, token counts) - no message text.
     settings.llm_fake -> use nexus_common.llm.testing.FakeLLM."""
     data_class = _derive_data_class(source_document_ids, org_id)
-    if data_class == "private":
-        return _complete_private(purpose, messages, schema, org_id=org_id, prompt_version=prompt_version)
-    return _complete_public(
-        purpose,
-        messages,
-        schema,
-        data_class="public",
-        prompt_version=prompt_version,
-        allowed_by_org=False,
-    )
+    config = _purpose_config(purpose)
+    allow_cloud = data_class == "public" or _allow_cloud_for_private(org_id)
 
-
-def _complete_private(
-    purpose: Purpose,
-    messages: list[dict[str, str]],
-    schema: dict[str, Any],
-    *,
-    org_id: uuid.UUID | None,
-    prompt_version: str,
-) -> dict[str, Any]:
-    """Private data: local vLLM first; cloud only when the org explicitly allows it."""
-    local_error: BaseException | None = None
-    transient_error: TransientError | None = None
-    route = _optional_model_config(_route_config(purpose, "private"), "primary")
-
-    if route is None:
-        local_error = NexusError("LOCAL_MODEL_UNAVAILABLE", f"no local model configured for {purpose}")
-    elif _route_provider(route) != "vllm":
-        # Fail closed: a private route that points at a cloud provider is a configuration error.
-        local_error = NexusError("LOCAL_MODEL_UNAVAILABLE", f"private route for {purpose} is not local")
-    else:
+    if data_class == "private" and not allow_cloud:
+        local = _local_route(config)
+        if local is None:
+            degrade.note(4, f"llm: no local model for private purpose {purpose}")
+            raise NexusError("LOCAL_MODEL_UNAVAILABLE", f"no local model configured for {purpose}")
         try:
             return _call_route(
                 purpose,
-                route,
+                local,
                 messages,
                 schema,
-                data_class="private",
+                data_class=data_class,
                 prompt_version=prompt_version,
-                allowed_by_org=False,
             )
         except NexusError as exc:
             if exc.code == "LLM_OUTPUT_INVALID":
-                # Never repair/retry an invalid local answer on the cloud model.
                 raise
-            if exc.code == "UPSTREAM_UNAVAILABLE":
-                local_error = exc
-            else:
-                raise
+            cause: BaseException = exc
         except Exception as exc:
-            if _is_transient_error(exc):
-                transient_error = exc if isinstance(exc, TransientError) else TransientError(str(exc))
-            else:
-                local_error = exc
+            cause = exc
+        degrade.note(4, f"llm: local model unavailable for private purpose {purpose}")
+        raise NexusError("LOCAL_MODEL_UNAVAILABLE", f"local model failed for {purpose}: {cause}") from cause
 
-    if transient_error is not None:
-        # A 5xx/timeout from the local server is retried by the task runner; private content is
-        # never replayed on a cloud model because of a transient local failure.
-        degrade.note(4, f"llm: local model transient failure for private purpose {purpose}")
-        raise transient_error
-
-    allow_cloud = _allow_cloud_for_private(org_id) and not _local_model_required()
-    if allow_cloud:
-        degrade.note(3, f"llm: private {purpose} allowed on cloud by the organisation")
-        return _complete_public(
-            purpose,
-            messages,
-            schema,
-            data_class="private",
-            prompt_version=prompt_version,
-            allowed_by_org=True,
-        )
-    if local_error is None:
-        local_error = NexusError("LOCAL_MODEL_UNAVAILABLE", f"local model failed for {purpose}")
-    degrade.note(4, f"llm: local model unavailable for private purpose {purpose}")
-    raise NexusError(
-        "LOCAL_MODEL_UNAVAILABLE", f"local model failed for {purpose}: {local_error}"
-    ) from local_error
-
-
-def _complete_public(
-    purpose: Purpose,
-    messages: list[dict[str, str]],
-    schema: dict[str, Any],
-    *,
-    data_class: DataClass,
-    prompt_version: str,
-    allowed_by_org: bool,
-) -> dict[str, Any]:
-    """Public route (also used for private data when the org allows cloud LLMs)."""
-    config = _route_config(purpose, "public")
-    primary = _optional_model_config(config, "primary")
-    if primary is None:
-        raise NexusError("UPSTREAM_UNAVAILABLE", f"no primary model configured for {purpose}")
+    primary = _model_config(config, "primary")
     try:
         return _call_route(
             purpose,
@@ -162,7 +95,6 @@ def _complete_public(
             schema,
             data_class=data_class,
             prompt_version=prompt_version,
-            allowed_by_org=allowed_by_org,
         )
     except NexusError as exc:
         if exc.code == "LLM_OUTPUT_INVALID":
@@ -185,7 +117,6 @@ def _complete_public(
             schema,
             data_class=data_class,
             prompt_version=prompt_version,
-            allowed_by_org=allowed_by_org,
         )
     except NexusError as exc:
         if exc.code == "LLM_OUTPUT_INVALID":
@@ -205,16 +136,12 @@ def count_tokens(text: str, model: str) -> int:
 
 
 def chunk_budget(purpose: Purpose, model: str) -> int:
-    """Input-token budget per chunk from routes.yaml (public and private routes)."""
+    """Input-token budget per chunk from routes.yaml."""
     config = _purpose_config(purpose)
-    for data_class in ("public", "private"):
-        section = config.get(data_class)
-        if not isinstance(section, dict):
-            continue
-        for key in ("primary", "fallback"):
-            route = _optional_model_config(section, key)
-            if route is not None and route["model"] == model:
-                return int(route["chunk_budget_tokens"])
+    for key in ("primary", "fallback"):
+        route = _optional_model_config(config, key)
+        if route is not None and route["model"] == model:
+            return int(route["chunk_budget_tokens"])
     raise ValueError(f"model {model!r} is not configured for purpose {purpose!r}")
 
 
@@ -256,12 +183,6 @@ def _model_config(config: dict[str, Any], key: str) -> dict[str, Any]:
     return route
 
 
-def _route_config(purpose: Purpose, data_class: DataClass) -> dict[str, Any]:
-    """The primary/fallback block for one (purpose, data_class) pair; empty when not configured."""
-    section = _purpose_config(purpose).get(data_class)
-    return section if isinstance(section, dict) else {}
-
-
 def _local_route(config: dict[str, Any]) -> dict[str, Any] | None:
     for key in ("primary", "fallback"):
         route = _optional_model_config(config, key)
@@ -271,44 +192,12 @@ def _local_route(config: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _is_local(route: dict[str, Any]) -> bool:
-    return _route_provider(route) == "vllm" or bool(route.get("api_base_setting"))
-
-
-def _route_provider(route: dict[str, Any]) -> str:
-    provider = route.get("provider")
-    if isinstance(provider, str) and provider:
-        return provider
-    model = str(route.get("model", ""))
-    return "deepseek" if model.startswith("deepseek/") else "vllm"
+    return bool(route.get("api_base_setting"))
 
 
 def _breaker_name(route: dict[str, Any]) -> str:
-    return "deepseek" if _route_provider(route) == "deepseek" else "vllm"
-
-
-def _local_model_required() -> bool:
-    """T31 setting; absent on older checkouts -> False (routing table already forces vllm)."""
-    return bool(getattr(get_settings(), "local_model_required", False))
-
-
-def _is_transient_error(exc: BaseException) -> bool:
-    """5xx/429/timeouts from the local server are transient; connection failures are unavailability."""
-    if isinstance(exc, TransientError):
-        return True
-    if isinstance(exc, TimeoutError):
-        return True
-    transient_names = {
-        "Timeout",
-        "APITimeoutError",
-        "ConnectTimeout",
-        "ReadTimeout",
-        "WriteTimeout",
-        "PoolTimeout",
-        "InternalServerError",
-        "ServiceUnavailableError",
-        "RateLimitError",
-    }
-    return any(cls.__name__ in transient_names for cls in type(exc).__mro__)
+    model = str(route["model"])
+    return "deepseek" if model.startswith("deepseek/") else "vllm"
 
 
 # --- data classification -------------------------------------------------------------------------
@@ -456,9 +345,8 @@ def _call_route(
     *,
     data_class: DataClass,
     prompt_version: str,
-    allowed_by_org: bool,
 ) -> dict[str, Any]:
-    model = _route_model(route)
+    model = str(route["model"])
     breaker_name = _breaker_name(route)
     attempt_messages = messages
     for attempt in range(2):
@@ -471,15 +359,7 @@ def _call_route(
         try:
             parsed = _parse_response(raw)
         except Exception as exc:
-            _report(
-                purpose,
-                model,
-                prompt_version,
-                data_class,
-                attempt_messages,
-                None,
-                allowed_by_org=allowed_by_org,
-            )
+            _report(purpose, model, prompt_version, data_class, attempt_messages, None)
             if attempt == 0:
                 attempt_messages = [
                     *attempt_messages,
@@ -493,15 +373,7 @@ def _call_route(
         try:
             jsonschema.validate(instance=parsed, schema=schema)
         except jsonschema.ValidationError as exc:
-            _report(
-                purpose,
-                model,
-                prompt_version,
-                data_class,
-                attempt_messages,
-                parsed,
-                allowed_by_org=allowed_by_org,
-            )
+            _report(purpose, model, prompt_version, data_class, attempt_messages, parsed)
             if attempt == 0:
                 attempt_messages = [
                     *attempt_messages,
@@ -513,30 +385,10 @@ def _call_route(
                 f"{purpose}: model output failed schema validation: {exc.message}",
             ) from exc
 
-        _report(
-            purpose,
-            model,
-            prompt_version,
-            data_class,
-            attempt_messages,
-            parsed,
-            allowed_by_org=allowed_by_org,
-        )
+        _report(purpose, model, prompt_version, data_class, attempt_messages, parsed)
         return parsed
 
     raise AssertionError("unreachable: schema repair loop always returns or raises")
-
-
-def _route_model(route: dict[str, Any]) -> str:
-    """Model name for LiteLLM: the routes.yaml entry wins; vllm_model is only a defensive fallback."""
-    model = route.get("model")
-    if isinstance(model, str) and model:
-        return model
-    if _route_provider(route) == "vllm":
-        fallback = getattr(get_settings(), "vllm_model", "")
-        if isinstance(fallback, str) and fallback:
-            return fallback
-    raise ValueError(f"LLM route has no model: {route!r}")
 
 
 def _parse_response(raw: Any) -> dict[str, Any]:
@@ -583,8 +435,6 @@ def _report(
     data_class: DataClass,
     messages: list[dict[str, str]],
     output: dict[str, Any] | None,
-    *,
-    allowed_by_org: bool = False,
 ) -> None:
     prompt_text = "\n".join(str(message.get("content", "")) for message in messages)
     payload: dict[str, Any] = {
@@ -593,7 +443,6 @@ def _report(
         "model": model,
         "prompt_version": prompt_version,
         "data_class": data_class,
-        "allowed_by_org": allowed_by_org,
         "input_tokens": count_tokens(prompt_text, model),
         "output_tokens": count_tokens(json.dumps(output, ensure_ascii=False), model)
         if output is not None
@@ -627,7 +476,6 @@ def _send_langfuse(payload: dict[str, Any]) -> None:
                 "model": payload["model"],
                 "prompt_version": payload["prompt_version"],
                 "data_class": payload["data_class"],
-                "allowed_by_org": payload["allowed_by_org"],
             },
         )
         trace.generation(
