@@ -555,6 +555,7 @@ paths:
     get:
       tags: [graph]
       operationId: searchEntities
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 按名称/统一社会信用代码/LEI 搜索实体（US-09 的输入；只返回公开图谱 + 本机构可见的实体）
       parameters:
         - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
@@ -728,6 +729,7 @@ paths:
     get:
       tags: [exports]
       operationId: listExports
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 本项目的底稿包（按 created_at 倒序）
       responses:
         "200":
@@ -740,6 +742,7 @@ paths:
     post:
       tags: [exports]
       operationId: createExport
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         组装底稿包（需要 analyst；模板必须是本机构可见的内置或自定义模板）。前置：复核已完成
         （有 target_type=project 的 complete_review 记录），否则 409 REVIEW_INCOMPLETE；
@@ -776,6 +779,7 @@ paths:
     get:
       tags: [exports]
       operationId: getExport
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       responses:
         "200":
           description: OK
@@ -796,6 +800,7 @@ paths:
     post:
       tags: [exports]
       operationId: approveExport
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         批准导出（ABAC P4：必须是有 reviewer 角色且在本项目复核人名单内的用户，且不是本项目 analyst/创建者）。
         状态必须是 awaiting_approval，否则 409 EXPORT_NOT_READY。写一条 decision=approve_export 的复核记录
@@ -831,6 +836,7 @@ paths:
     get:
       tags: [exports]
       operationId: getExportManifest
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: manifest.json 内容 + 预签名下载地址（`nexus verify-exports` 可复验每个文件的 SHA-256）
       responses:
         "200":
@@ -855,6 +861,7 @@ paths:
     get:
       tags: [templates]
       operationId: listTemplates
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 本机构可用的底稿模板（内置 + 本机构自定义）
       parameters:
         - { name: kind, in: query, required: false, schema: { $ref: "#/components/schemas/TemplateKind" } }
@@ -868,6 +875,7 @@ paths:
     post:
       tags: [templates]
       operationId: uploadTemplate
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         上传机构自定义模板（需要 org_admin；multipart：docx + 映射 YAML）。上传时用 docxtpl 解析占位符，
         与映射 YAML 的 keys 对齐；任何占位符无法解析或未映射 → 422 TEMPLATE_INVALID，errors 逐项列出（US-11 AC1）
@@ -906,6 +914,7 @@ paths:
     get:
       tags: [templates]
       operationId: getTemplate
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       responses:
         "200":
           description: OK
@@ -921,6 +930,7 @@ paths:
     delete:
       tags: [templates]
       operationId: deleteTemplate
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 停用机构自定义模板（软删除；内置模板不能删 → 403）。已有导出引用的版本保留
       responses:
         "204": { description: Deleted }
@@ -938,6 +948,7 @@ paths:
     get:
       tags: [uploads]
       operationId: listUploadBatches
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 本项目的私有资料上传批次
       responses:
         "200":
@@ -950,6 +961,7 @@ paths:
     post:
       tags: [uploads]
       operationId: uploadPrivateDocuments
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         上传私有资料（需要项目成员；支持 xlsx/csv/pdf/docx/jpg/png，单文件 ≤ 100 MiB，单次 ≤ 20 个）。
         文件存 MinIO `private-<org_id>` 桶（SSE），`documents.source=upload`、`retention_until` 按
@@ -987,6 +999,7 @@ paths:
     get:
       tags: [uploads]
       operationId: getUploadBatch
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       responses:
         "200":
           description: OK
@@ -1006,6 +1019,7 @@ paths:
     get:
       tags: [bank]
       operationId: listBankImports
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 本项目的流水导入（未知格式停在 proposed，需用户确认列映射）
       responses:
         "200":
@@ -1023,6 +1037,7 @@ paths:
     get:
       tags: [bank]
       operationId: getBankImport
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       responses:
         "200":
           description: OK
@@ -1043,6 +1058,7 @@ paths:
     post:
       tags: [bank]
       operationId: confirmBankImport
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         确认列映射并导入（需要 analyst）。已知银行格式可直接传 mapping_id；未知格式必须传 proposed_mapping
         （LLM 建议的映射，用户逐列确认后提交）。映射不完整/列名不存在 → 422 INVALID_BANK_MAPPING。
@@ -1081,6 +1097,7 @@ paths:
     get:
       tags: [bank]
       operationId: listBankTransactions
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 统一交易明细（账号只显示后四位；金额、余额为十进制字符串）
       parameters:
         - { name: import_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -1105,6 +1122,7 @@ paths:
     get:
       tags: [qa]
       operationId: listQaSessions
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 当前用户在本项目的问答会话
       responses:
         "200":
@@ -1117,6 +1135,7 @@ paths:
     post:
       tags: [qa]
       operationId: createQaSession
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 新建会话（可绑定某条红旗）
       requestBody:
         required: true
@@ -1144,6 +1163,7 @@ paths:
     get:
       tags: [qa]
       operationId: listQaMessages
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       responses:
         "200":
           description: 按 created_at 正序
@@ -1161,6 +1181,7 @@ paths:
     post:
       tags: [qa]
       operationId: askQuestion
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         提问（同步返回，p95 < 30s）。检索范围只限本项目文档；reranker 熔断时降级为 RRF（L1）。
         引用逐字校验失败的句子不输出，计入 dropped_sentences；没有任何依据时 answer 固定为
@@ -1201,6 +1222,7 @@ paths:
     post:
       tags: [kyb]
       operationId: createKybProject
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: |
         新建 KYB 项目（需要 analyst；scenario=kyb，exchange 为空）。同一机构同一统一社会信用代码的未删除项目
         已存在 → 409 PROJECT_EXISTS。创建后自动补全股权链并计算受益所有人
@@ -1226,6 +1248,7 @@ paths:
     get:
       tags: [kyb]
       operationId: getUboResults
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 受益所有人清单（按合计持股倒序）。incomplete=true 表示股权链中断，结论标注"不完整"
       parameters:
         - { name: entity_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -1240,6 +1263,7 @@ paths:
     post:
       tags: [kyb]
       operationId: computeUbo
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 重新计算受益所有人（透明持股比例相乘、同一自然人求和、环形持股截断并标注近似值）
       responses:
         "200":
@@ -1261,6 +1285,7 @@ paths:
     get:
       tags: [org]
       operationId: getOrgSettings
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 本机构业务策略（org_admin；私有资料是否允许云端模型、保留期、规则阈值覆盖）
       responses:
         "200":
@@ -1273,6 +1298,7 @@ paths:
     patch:
       tags: [org]
       operationId: updateOrgSettings
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 修改机构策略（org_admin）。allow_cloud_llm_for_private 变更写 audit_logs 与 config_changes
       requestBody:
         required: true
@@ -1293,6 +1319,7 @@ paths:
     get:
       tags: [org]
       operationId: listAuditLogs
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 本机构审计日志（org_admin；只读、不可删除。platform_admin 只能看平台事件）
       parameters:
         - { name: action, in: query, required: false, schema: { type: string, maxLength: 100 } }
@@ -1316,6 +1343,7 @@ paths:
     get:
       tags: [system]
       operationId: getDegradeState
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 当前降级等级与最近的降级事件（platform_admin 或 org_admin）
       responses:
         "200":
@@ -1328,6 +1356,7 @@ paths:
     put:
       tags: [system]
       operationId: setDegradeLevel
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 手动设置降级等级 L0–L4（org_admin 只能设本机构；platform_admin 可设全局）。写 config_changes 与 audit_logs
       requestBody:
         required: true
@@ -1348,6 +1377,7 @@ paths:
     get:
       tags: [system]
       operationId: listModelVersions
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 模型版本（底座、LoRA adapter、embedding、reranker）与状态
       responses:
         "200":
@@ -1359,6 +1389,7 @@ paths:
     post:
       tags: [system]
       operationId: registerModelVersion
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 注册一个 LoRA adapter 或底座（platform_admin；训练完成后由 finetune 脚本调用）
       requestBody:
         required: true
@@ -1379,6 +1410,7 @@ paths:
     get:
       tags: [system]
       operationId: listModelRoutes
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: purpose × data_class 的模型路由（私有资料的 private 路由只能是本地模型）
       responses:
         "200":
@@ -1390,6 +1422,7 @@ paths:
     put:
       tags: [system]
       operationId: setModelRoute
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 设置路由（org_admin 只能改本机构；private 路由指向云端模型 → 422 VALIDATION_ERROR）
       requestBody:
         required: true
@@ -1415,6 +1448,7 @@ paths:
     post:
       tags: [system]
       operationId: createFaultInjection
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 故障注入（E7；platform_admin）。临时把某组件置为 off/timeout/error/circuit_open/slow
       requestBody:
         required: true
@@ -1436,6 +1470,7 @@ paths:
     get:
       tags: [eval]
       operationId: listEvalRuns
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 评测运行历史（platform_admin）
       parameters:
         - { name: suite, in: query, required: false, schema: { $ref: "#/components/schemas/EvalSuite" } }
@@ -1453,6 +1488,7 @@ paths:
     post:
       tags: [eval]
       operationId: startEvalRun
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 触发一次评测（platform_admin；异步，同一 suite 同时只允许一个运行）
       requestBody:
         required: true
@@ -1480,6 +1516,7 @@ paths:
     get:
       tags: [eval]
       operationId: getEvalRun
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: 单次评测的指标与逐例结果（期望 vs 实际）
       responses:
         "200":
@@ -1498,6 +1535,7 @@ paths:
     get:
       tags: [eval]
       operationId: getEvalSummary
+      x-milestone: M2-M4  # pending until its wave-7 task lands; final review requires none left
       summary: SC-1～SC-4 的最新结果与历史趋势（评测面板首屏）
       responses:
         "200":

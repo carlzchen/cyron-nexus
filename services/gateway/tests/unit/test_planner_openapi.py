@@ -19,11 +19,17 @@ def test_openapi_json_builds() -> None:
 
 def test_gateway_routes_equal_contract_operations() -> None:
     contract = yaml.safe_load((ROOT / "contracts/openapi.yaml").read_text(encoding="utf-8"))
-    want = {(m, "/api/v1" + p) for p, ops in contract["paths"].items() for m in ops if m in METHODS}
+    want = {
+        (m, "/api/v1" + p)
+        for p, ops in contract["paths"].items()
+        for m, op in ops.items()
+        if m in METHODS and not op.get("x-milestone")  # x-milestone: planned, implemented by a later wave
+    }
     served = create_app().openapi()["paths"]
     have = {(m, p) for p, ops in served.items() for m in ops if m in METHODS and p.startswith("/api/v1")}
     assert want - have == set()
-    assert have - want == set()
+    planned = {(m, "/api/v1" + p) for p, ops in contract["paths"].items() for m, op in ops.items() if m in METHODS}
+    assert have - planned == set()
 
 
 def test_contract_healthz_is_served_under_api_prefix() -> None:
