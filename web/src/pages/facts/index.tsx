@@ -29,6 +29,10 @@ export const FACT_KIND_LABELS: Record<Schemas["FactKind"], string> = {
   alias: "别名",
   contract_term: "合同条款",
   visit_record: "走访记录",
+  confirmation: "函证",
+  connected_transaction: "港股关连交易",
+  control_arrangement: "控制安排",
+  underwriter: "承销团",
 };
 
 const VERIFY_META: Record<Schemas["VerifyStatus"], { label: string; color: string }> = {

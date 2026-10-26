@@ -242,7 +242,9 @@ def test_cn_ipo_rules_are_staged_with_their_executor() -> None:
         assert executors <= m1_executors, f"1.0.0 出现了新 executor，引擎还不认识：{executors - m1_executors}"
         tasks = {t["id"]: t for t in _tasks()}
         task = tasks[STAGED_CN_IPO_TASK]
-        assert task.get("planner_delegate") is True, f"{STAGED_CN_IPO_TASK} 要改 contracts/，必须 planner_delegate"
+        assert task.get("planner_delegate") is True, (
+            f"{STAGED_CN_IPO_TASK} 要改 contracts/，必须 planner_delegate"
+        )
         assert "contracts/rulesets/cn_ipo.yaml" in task["owned_paths"]
         text = _text_of(task)
         for rule_id in CN_IPO_M2_IDS:
@@ -310,18 +312,11 @@ FACT_KINDS_M1 = {
 }
 FACT_KINDS_M3 = {"confirmation", "connected_transaction", "control_arrangement", "underwriter"}
 
-#: 分阶段落地的 M3 事实类型：payload / 抽取 schema / 迁移 CHECK 已在 T30 定义，但 openapi 的 `FactKind` 还没扩。
-#: 原因：M1 的两个页面用 `Record<Schemas["FactKind"], string>`（`web/src/pages/facts/index.tsx`、
-#: `web/src/pages/graph/elements.ts`），枚举一扩 `tsc` 就会报缺 key，而这两个文件不在 T30 的路径里。
-#: T67（planner_delegate）一次性把 openapi + 生成物 + 两张标签表改完，并从这张表里删掉对应条目。
-#: 这个映射不是"放宽断言"：下面同时断言了 ① 分阶段项必须与 openapi 互斥（T67 落地后必须删表项）
-#: ② 每个分阶段项都必须有任务承接，且该任务的 owned_paths 覆盖 openapi 与两个 web 标签文件。
-STAGED_FACT_KINDS: dict[str, str] = {
-    "confirmation": "T67",
-    "connected_transaction": "T67",
-    "control_arrangement": "T67",
-    "underwriter": "T67",
-}
+#: 分阶段落地的事实类型。T30 把 4 个新类型写进 payload / 抽取 schema / 0002 的 CHECK，但没扩 openapi
+#: 的 `FactKind`：M1 的两个页面用 `Record<Schemas["FactKind"], string>`，枚举一扩 `tsc` 就缺 key。
+#: T67（planner_delegate）已把 openapi + 生成物 + 两张标签表一次性改完，因此这张表必须为空。
+#: 下面同时断言了 ① 分阶段项必须与 openapi 互斥（遗留表项即失败）② 每个分阶段项都有任务承接。
+STAGED_FACT_KINDS: dict[str, str] = {}
 
 
 def _openapi() -> dict[str, Any]:
@@ -385,6 +380,92 @@ def test_openapi_fact_kind_matches_web_labels() -> None:
             assert f"{kind}:" in block, f"{name} 的标签表缺 {kind}（tsc 会报缺 key）"
         for kind in STAGED_FACT_KINDS:
             assert f"{kind}:" not in block, f"{name} 已经加了 {kind}，说明 T67 该落地并从 STAGED 删掉了"
+
+
+#: facts.schema.json 的 $defs 里除 payload 之外的基础类型（被 payload 组合引用，本身不是 FactKind）。
+FACT_PAYLOAD_HELPERS = {"decimal", "money", "ratio", "name", "uscc", "date"}
+
+
+def test_openapi_fact_kind_equals_payload_defs() -> None:
+    """AC1：openapi 的 FactKind 与 facts.schema.json 的 payload $defs 必须完全一致，且没有分阶段项。
+
+    M1 的 15 个类型 + T30 定稿、T67 扩进枚举的 4 个类型；两边多一个少一个都失败。
+    """
+    expected = FACT_KINDS_M1 | FACT_KINDS_M3
+    openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
+    facts_schema = _load_json(CONTRACTS / "types" / "facts.schema.json")
+    payload_kinds = {name for name in facts_schema["$defs"] if name not in FACT_PAYLOAD_HELPERS}
+
+    assert payload_kinds == expected, f"payload $defs 与计划的类型不一致：{payload_kinds ^ expected}"
+    assert openapi_kinds == payload_kinds, (
+        f"openapi FactKind 与 payload $defs 不一致：{openapi_kinds ^ payload_kinds}"
+    )
+    assert not (openapi_kinds & set(STAGED_FACT_KINDS)), "扩展完成后 STAGED_FACT_KINDS 必须为空"
+    for kind in payload_kinds:
+        assert facts_schema["$defs"][kind]["type"] == "object", f"{kind} 的 payload 必须是 object"
+        assert "required" in facts_schema["$defs"][kind], f"{kind} 的 payload 必须有 required 字段"
+
+
+def test_staged_fact_kinds_are_empty_after_t67() -> None:
+    """AC3：T67 已落地，分阶段表必须为空（空表时 test_staged_fact_kinds_have_an_owner_task 即通过）。"""
+    assert STAGED_FACT_KINDS == {}, f"这些类型已经进 openapi，必须从分阶段表删掉：{sorted(STAGED_FACT_KINDS)}"
+
+
+def test_expanded_fact_kinds_are_not_staged() -> None:
+    """edge case：忘了清空 STAGED_FACT_KINDS 时，互斥断言必须失败。"""
+    openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
+    assert not (openapi_kinds & set(STAGED_FACT_KINDS)), (
+        f"这些类型同时出现在 openapi 和分阶段表里：{openapi_kinds & set(STAGED_FACT_KINDS)}"
+    )
+
+
+def _label_keys(source: str) -> set[str]:
+    """从 TS 标签表里取 key（`FACT_KIND_LABELS` 到第一个 `};` 之间的 `  kind:` 行）。"""
+    block = source.split("FACT_KIND_LABELS", 1)[1].split("};", 1)[0]
+    return set(re.findall(r"^\s{2}([a-z_]+):", block, flags=re.MULTILINE))
+
+
+def test_web_fact_kind_labels_match_openapi_exactly() -> None:
+    """AC2 / edge case：两张标签表的 key 集合必须恰好等于 openapi FactKind。
+
+    只加标签不改 openapi（多出未知键）或只改 openapi 不加标签（缺 key）都会在这里失败。
+    """
+    openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
+    sources = {
+        "facts": (ROOT / "web/src/pages/facts/index.tsx").read_text(encoding="utf-8"),
+        "graph": (ROOT / "web/src/pages/graph/elements.ts").read_text(encoding="utf-8"),
+    }
+    for name, source in sources.items():
+        keys = _label_keys(source)
+        assert keys == openapi_kinds, f"{name} 的标签表与 openapi FactKind 不一致：{keys ^ openapi_kinds}"
+
+
+def test_generated_types_include_every_fact_kind() -> None:
+    """edge case：只改 openapi 不重新生成时，api.d.ts / api.py 仍是旧枚举，必须失败。"""
+    openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
+    api_py = (CONTRACTS / "python" / "src" / "nexus_contracts" / "generated" / "api.py").read_text(
+        encoding="utf-8"
+    )
+    py_block = api_py.split("class FactKind(", 1)[1].split("class VerifyStatus", 1)[0]
+    ts = (CONTRACTS / "ts" / "api.d.ts").read_text(encoding="utf-8")
+    ts_union = ts.split("FactKind:", 1)[1].split(";", 1)[0]
+    for kind in openapi_kinds:
+        assert f'"{kind}"' in py_block, f"generated/api.py 的 FactKind 缺 {kind}（忘了 make contracts？）"
+        assert f'"{kind}"' in ts_union, (
+            f"contracts/ts/api.d.ts 的 FactKind 缺 {kind}（忘了 make contracts？）"
+        )
+
+
+def test_generated_artifacts_are_timestamp_free() -> None:
+    """AC4：生成物确定性输出的前提——不得写入生成时间戳（否则重复 make contracts 会永远有 diff）。"""
+    for rel in (
+        "contracts/python/src/nexus_contracts/generated/api.py",
+        "contracts/python/src/nexus_contracts/generated/internal.py",
+        "contracts/ts/api.d.ts",
+    ):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "timestamp:" not in text, f"{rel} 带时间戳，生成物不是确定性的"
+        assert "generated at" not in text.lower(), f"{rel} 带生成时间，生成物不是确定性的"
 
 
 def test_new_error_codes_are_in_errorcode_enum() -> None:
@@ -472,7 +553,6 @@ def test_refs_exist() -> None:
 
 
 def test_every_spec_m2_m4_item_has_a_task() -> None:
-    tasks = _tasks()
     texts = _all_task_texts()
     missing: list[str] = []
     for label, keywords in COVERAGE:
