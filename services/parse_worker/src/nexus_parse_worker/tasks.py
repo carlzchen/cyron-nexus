@@ -24,7 +24,9 @@ from nexus_parse_worker.repo import (
     persist_document,
     write_page_images,
 )
+from nexus_parse_worker.repo.ocr import OcrRunRepo, PageOcrRepo
 from nexus_parse_worker.service.chunking import make_retrieval_chunks
+from nexus_parse_worker.service.ocr import OcrOutcome, apply_ocr, ocr_result_fields, run_ocr_chain
 from nexus_parse_worker.service.parsers import parse_pdf
 from nexus_parse_worker.service.sections import build_sections
 
@@ -79,6 +81,9 @@ def _parse_document(document_id: uuid.UUID, org_uuid: uuid.UUID) -> dict[str, An
         _mark_parse_failed(document)
         return failed_stats(document_id).as_dict()
 
+    ocr_outcome = run_ocr_chain(pdf_bytes, parsed.pages)
+    apply_ocr(parsed, ocr_outcome)
+
     sections = build_sections(parsed)
     chunks = make_retrieval_chunks(parsed, sections)
     embeddings = embed_texts([chunk.text for chunk in chunks])
@@ -99,7 +104,51 @@ def _parse_document(document_id: uuid.UUID, org_uuid: uuid.UUID) -> dict[str, An
             page_image_keys=page_images,
             degraded_level=degrade.noted_level(),
         )
-    return stats.as_dict()
+        _persist_ocr(session, stored.id, stored.org_id, ocr_outcome)
+    result = stats.as_dict()
+    result.update(ocr_result_fields(ocr_outcome))
+    return result
+
+
+def _persist_ocr(session: Any, document_id: uuid.UUID, org_id: uuid.UUID | None, outcome: OcrOutcome) -> None:
+    """Write the OCR result; ``ocr_runs`` rows are only possible for institution-owned documents.
+
+    ``ocr_runs`` is a strict-org table (``org_id = app_org_id()``) while its trigger requires the row's
+    ``org_id`` to equal ``documents.org_id``. Public documents have ``documents.org_id IS NULL`` and are
+    processed in the platform session, so a platform OCR row would violate one of the two rules. Their
+    final result (including ``pages.ocr_chain``) is still persisted; only the per-attempt audit rows are
+    reserved for institution documents.
+    """
+    if not outcome.candidates:
+        return
+    if org_id is not None:
+        run_repo = OcrRunRepo(session)
+        run_repo.retire_for_document(document_id)
+        for attempt in outcome.attempts:
+            run_repo.add_run(
+                document_id=document_id,
+                org_id=org_id,
+                page_no=attempt.page_no,
+                engine=attempt.engine,
+                status=attempt.status,
+                confidence=attempt.confidence,
+                duration_ms=attempt.duration_ms,
+                table_structure_ok=attempt.table_structure_ok,
+                error=attempt.error,
+            )
+    page_repo = PageOcrRepo(session)
+    for result in outcome.pages.values():
+        page_repo.update_ocr(
+            document_id,
+            result.page_no,
+            status=result.status,
+            text_source="ocr" if result.engine is not None else "none",
+            ocr_engine=result.engine,
+            ocr_confidence=result.confidence,
+            ocr_chain=result.chain,
+        )
+        if result.engine is not None:
+            page_repo.mark_chunks_ocr(document_id, result.page_no)
 
 
 def _mark_parse_failed(document: Document) -> None:
