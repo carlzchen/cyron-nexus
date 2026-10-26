@@ -25,6 +25,7 @@ tasks:
       - packages/nexus-common/src/nexus_common/config.py
       - packages/nexus-common/src/nexus_common/errors.py
       - packages/nexus-common/src/nexus_common/models.py
+      - contracts/python/src/nexus_contracts/constants.py
       - packages/nexus-common/tests/unit/test_m2m4_models.py
       - packages/nexus-common/tests/unit/test_m2m4_settings_errors.py
       - packages/nexus-common/tests/integration/test_m2m4_rls.py
@@ -53,7 +54,12 @@ tasks:
          DEFAULT_STATUS 补 413/415/409/503，另加 `export_items` 等新表的 NexusError 映射不涉及。改完
          `packages/nexus-common/tests/unit/test_planner_error_codes.py::test_error_codes_match_contract` 必须转绿
          （它在本任务之前是红的：T30 只加契约、按任务条目由本任务同步代码）。
-      3. `nexus_common.config.Settings` 新增（全部有默认值，test 环境不需要 .env）：
+      3. `nexus_contracts.constants`：`TASK_NAMES` 补 5 个新任务（vault.import_document→vault、
+         vault.purge_expired→vault、extract.extract_private_document→extract、agent.draft_export→agent_control、
+         eval.run_suite→agent_control），`BREAKER_NAMES` 补 `opa`、`nacos`、`akshare`、`gleif`
+         （`nexus_common.http.client(name)` 与 `resilience.breaker(name)` 只接受这里列出的名字）。
+         `QUEUES` 不用改（vault 已在）。
+      4. `nexus_common.config.Settings` 新增（全部有默认值，test 环境不需要 .env）：
          opa_url、nacos_url、nacos_username、nacos_password、nacos_namespace、degrade_poll_interval_s、
          vllm_model、local_model_required、akshare_enabled、export_max_bytes、private_max_upload_bytes、
          upload_max_files、ocr_confidence_threshold、qcc_rate_per_min。
@@ -74,6 +80,10 @@ tasks:
         given: '0002 的 RLS 策略'
         when: '机构 A 的会话查询 export_items / ocr_runs / ubo_results'
         then: '只看到本机构行；平台会话（org_id=None）看到 0 行（集成测试，标 integration）'
+      - id: AC5
+        given: 'contracts/tasks.yaml 与 contracts/python/src/nexus_contracts/constants.py'
+        when: '对比任务名到队列的映射'
+        then: 'TASK_NAMES 覆盖 contracts/tasks.yaml 的每个任务且队列一致；BREAKER_NAMES 含 opa/nacos/akshare/gleif'
     edge_cases:
       - 部分唯一索引的谓词必须与迁移字面量一致（X16 的教训：ON CONFLICT 谓词不能是参数）
       - facts.kind 的 CHECK 改动必须与 0002 up 完全一致，否则 migration 往返测试失败

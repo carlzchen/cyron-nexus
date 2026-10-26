@@ -185,12 +185,14 @@ T56/T61/T62 ─> T63（接线）
 > 格式：**Files** / **Interfaces**（consumes/produces 的精确签名）/ **Algorithm**（一句话）/ **Tests**。
 
 ### T31 M2–M4 数据模型、配置与错误码
-**Files** `nexus_common/{models,errors,config}.py`；`tests/unit/test_m2m4_models.py`、`test_m2m4_settings_errors.py`、`tests/integration/test_m2m4_rls.py`
+**Files** `nexus_common/{models,errors,config}.py`、`nexus_contracts/constants.py`；`tests/unit/test_m2m4_models.py`、`test_m2m4_settings_errors.py`、`tests/integration/test_m2m4_rls.py`
 **Interfaces** produces：`
 `Base.metadata` 中新增 13 个 `Mapped` 类（类名 = 表名驼峰：`OrgSsoConfig`、`ModelVersion`、`ModelRoute`、`DegradeEvent`、`FaultInjection`、`ConfigChange`、`ProviderQuotaDay`、`ExportItem`、`UploadBatch`、`OcrRun`、`UboResult`、`EvalDataset`、`FinetuneRun`）；
-`ErrorCode` +18 值；`Settings` +13 字段（见 §2）。consumes：`db/migrations/0002_m2m4.up.sql`、`planning/data-model-m2m4.md`。
-**Algorithm** 迁移是唯一事实来源，ORM 逐列照抄（含 `server_default`、`CheckConstraint`、部分唯一索引的 `postgresql_where="is_deleted = 0"`）。
-**Tests** `test_m2m4_models.py::test_metadata_tables_match_migration`、`::test_partial_unique_indexes_literal_predicates`、`::test_fact_kind_check_values`；`test_m2m4_settings_errors.py::test_new_settings_defaults`、`::test_error_codes_match_contract`；`test_m2m4_rls.py::test_new_tables_are_org_isolated`（integration）。
+`ErrorCode` +18 值；`Settings` +13 字段（见 §2）；`TASK_NAMES` +5 条（与 `contracts/tasks.yaml` 的 name → queue 一致）、
+`BREAKER_NAMES` +`opa`/`nacos`/`akshare`/`gleif`。consumes：`db/migrations/0002_m2m4.up.sql`、`planning/data-model-m2m4.md`、`contracts/tasks.yaml`。
+**Algorithm** 迁移是唯一事实来源，ORM 逐列照抄（含 `server_default`、`CheckConstraint`、部分唯一索引的 `postgresql_where="is_deleted = 0"`）；
+常量表与契约逐项对齐（否则 `run_step` / `breaker()` 会 KeyError）。
+**Tests** `test_m2m4_models.py::test_metadata_tables_match_migration`、`::test_partial_unique_indexes_literal_predicates`、`::test_fact_kind_check_values`；`test_m2m4_settings_errors.py::test_new_settings_defaults`、`::test_error_codes_match_contract`、`::test_task_names_match_contract`、`::test_breaker_names`；`test_m2m4_rls.py::test_new_tables_are_org_isolated`（integration）。
 
 ### T32 Keycloak OIDC 与本地 vLLM 路由
 **Files** `nexus_common/auth.py`、`nexus_common/llm/`、`native/vllm/`；`tests/unit/test_auth_oidc.py`、`test_llm_local_route.py`
