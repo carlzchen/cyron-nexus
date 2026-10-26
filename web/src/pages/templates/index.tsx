@@ -80,27 +80,67 @@ export function parsePlaceholderErrors(error: unknown): PlaceholderError[] {
   return parsed;
 }
 
-/** Starter mapping YAML generated from a built-in template's placeholders. */
-export function starterMapping(template: Pick<Schemas["Template"], "code" | "placeholders">): string {
+/** Matches both docxtpl syntaxes we may receive: item["5-12-14"].body and item.5-12-14.body. */
+const ITEM_PLACEHOLDER = /^item(?:\.([0-9a-z_-]+)|\[["']([0-9a-z_-]+)["']\])\.([a-z_]+)$/;
+
+/** YAML single-quoted scalar: single quotes are escaped by doubling them. */
+function yamlScalar(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/** Item codes carried by a template's placeholders, in first-seen order, without duplicates. */
+export function itemCodesFromPlaceholders(placeholders: string[]): string[] {
+  const codes: string[] = [];
   const seen = new Set<string>();
-  const items: string[] = [];
-  for (const placeholder of template.placeholders) {
-    const match = placeholder.match(/\{\{\s*item\.([^.}\s]+)\./);
-    const code = match?.[1] ?? placeholder;
-    if (seen.has(code)) continue;
+  for (const placeholder of placeholders) {
+    const expression = placeholder.replace(/^\{\{\s*/, "").replace(/\s*\}\}$/, "").trim();
+    const match = ITEM_PLACEHOLDER.exec(expression);
+    const code = match?.[1] ?? match?.[2];
+    if (!code || seen.has(code)) continue;
     seen.add(code);
-    items.push(
-      [
-        `  - code: ${code}`,
-        `    placeholder: ${placeholder}`,
+    codes.push(code);
+  }
+  return codes;
+}
+
+/**
+ * Starter mapping YAML generated from a built-in template's placeholders.
+ *
+ * The backend (`services/agent/.../template-mapping.schema.json`) expects
+ * `code/kind/name/version/items[]`, where each item's `body` is the exact docxtpl
+ * placeholder `item["<code>"].body`; `status`/`reason` are generated from `code`
+ * and global placeholders such as `project.title` are not catalogue items.
+ */
+export function starterMapping(
+  template: Pick<Schemas["Template"], "code" | "kind" | "name" | "placeholders">,
+): string {
+  const codes = itemCodesFromPlaceholders(template.placeholders);
+  const lines = [
+    `# 从内置模板 ${template.code} 的占位符生成的 mapping 起点`,
+    "# 字段说明见 services/agent/src/nexus_agent/templates/README.md；请补齐 title / source / when_missing / table。",
+    `code: ${yamlScalar(template.code)}`,
+    `kind: ${yamlScalar(template.kind)}`,
+    `name: ${yamlScalar(template.name)}`,
+    "version: '1.0.0'",
+  ];
+
+  if (codes.length === 0) {
+    lines.push("items: []");
+  } else {
+    lines.push("items:");
+    codes.forEach((code, index) => {
+      lines.push(
+        `  - code: ${yamlScalar(code)}`,
+        `    title: ${yamlScalar(`${code}（请补充标题）`)}`,
         "    source: manual",
         "    when_missing: manual_required",
-      ].join("\n"),
-    );
+        `    sort_order: ${(index + 1) * 10}`,
+        `    body: ${yamlScalar(`item["${code}"].body`)}`,
+      );
+    });
   }
 
-  const head = `# 从内置模板 ${template.code} 的占位符生成的映射起点\nversion: 1\n`;
-  return items.length > 0 ? `${head}items:\n${items.join("\n")}\n` : `${head}items: []\n`;
+  return `${lines.join("\n")}\n`;
 }
 
 function downloadMapping(template: Schemas["Template"]): void {

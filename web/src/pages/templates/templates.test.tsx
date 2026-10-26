@@ -2,12 +2,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { auth } from "@/api/client";
-import TemplatesPage, { MAX_TEMPLATE_BYTES, parsePlaceholderErrors } from "@/pages/templates";
+import TemplatesPage, {
+  MAX_TEMPLATE_BYTES,
+  itemCodesFromPlaceholders,
+  parsePlaceholderErrors,
+  starterMapping,
+} from "@/pages/templates";
 import { server } from "@/test/msw/server";
 import {
   customTemplate,
   defaultTemplates,
   listTemplatesHandler,
+  sacIpoTemplate,
   templateInvalidHandler,
   templatePage,
   templateServer,
@@ -125,7 +131,9 @@ describe("templates list", () => {
 
       expect(downloads).toHaveLength(1);
       expect(downloads[0].name).toBe("sac_ipo-mapping.yaml");
-      expect(decodeURIComponent(downloads[0].href)).toContain("item.5-12-14.body");
+      const text = decodeURIComponent(downloads[0].href);
+      expect(text).toContain("code: 'sac_ipo'");
+      expect(text).toContain('body: \'item["5-12-14"].body\'');
     } finally {
       clickSpy.mockRestore();
     }
@@ -271,6 +279,64 @@ describe("parsePlaceholderErrors", () => {
 
     expect(parsePlaceholderErrors({ detail: "no errors" })).toEqual([]);
     expect(parsePlaceholderErrors(null)).toEqual([]);
+  });
+});
+
+describe("starterMapping", () => {
+  test("produces a mapping starter with the template-mapping schema fields", () => {
+    const text = starterMapping(sacIpoTemplate);
+
+    expect(text).toContain("code: 'sac_ipo'");
+    expect(text).toContain("kind: 'sac_ipo'");
+    expect(text).toContain("name: '中证协首次公开发行底稿模板'");
+    expect(text).toContain("version: '1.0.0'");
+    expect(text).toContain("  - code: '5-12-1-1'");
+    expect(text).toContain("    sort_order: 10");
+    expect(text).toContain("  - code: '5-12-14'");
+    expect(text).toContain("    sort_order: 20");
+    expect(text).toContain('    body: \'item["5-12-14"].body\'');
+    // Global placeholders are rendered from project/manifest, not catalogue items.
+    expect(text).not.toContain("project.title");
+    // Never emit an unquoted Jinja expression as a YAML value.
+    expect(text).not.toMatch(/:\s*\{\{/);
+  });
+
+  test("reads bracket placeholders returned by the backend and de-duplicates item codes", () => {
+    const text = starterMapping({
+      ...sacIpoTemplate,
+      placeholders: [
+        "project.title",
+        "manifest.template_version",
+        'item["5-12-14"].body',
+        'item["5-12-14"].status',
+        'item["ubo-owners"].body',
+      ],
+    });
+
+    expect(text.match(/^ {2}- code: /gm)).toHaveLength(2);
+    expect(text).toContain('body: \'item["5-12-14"].body\'');
+    expect(text).toContain('body: \'item["ubo-owners"].body\'');
+    expect(text).not.toContain("project.title");
+  });
+
+  test("an empty placeholder list still yields an empty items list", () => {
+    const text = starterMapping({ ...sacIpoTemplate, placeholders: [] });
+    expect(text).toContain("items: []");
+    expect(text).not.toContain("  - code:");
+  });
+});
+
+describe("itemCodesFromPlaceholders", () => {
+  test("accepts dotted, bracketed and braced forms", () => {
+    expect(
+      itemCodesFromPlaceholders([
+        "{{ item.5-12-14.body }}",
+        'item["5-12-14"].status',
+        "{{ item['1-1-4'].body }}",
+        "project.title",
+        'item["5-12-14"].reason',
+      ]),
+    ).toEqual(["5-12-14", "1-1-4"]);
   });
 });
 
