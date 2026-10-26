@@ -1,0 +1,290 @@
+"""KYB projects and beneficial-owner results (contracts/openapi.yaml tags: kyb).
+
+UBO computation is owned by the rules service (`POST /internal/rules/ubo`); the gateway creates the KYB
+project, enforces the analyst/group rules and reads the persisted ``ubo_results`` projection (A6).
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any, Literal, cast
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from nexus_common.auth import Principal
+from nexus_common.db import session_scope
+from nexus_common.errors import NexusError
+from nexus_common.models import Project, ProjectGroup, ProjectMember, UboResult
+from nexus_contracts.generated.api import (
+    KybProjectCreate,
+    PathStep,
+    UboComputation,
+    UboControlType,
+    UboResultPage,
+)
+from nexus_contracts.generated.api import (
+    Project as ProjectOut,
+)
+from nexus_contracts.generated.api import UboResult as UboResultOut
+from nexus_gateway.authz import authorize
+from nexus_gateway.deps import RequestIdJSONResponse, gateway_principal, validate_request_id
+from nexus_gateway.middleware import (
+    authorize_project,
+    call_internal,
+    load_project_checked,
+    rate_limit,
+    write_audit,
+)
+
+router = APIRouter(
+    tags=["kyb"],
+    dependencies=[Depends(validate_request_id), Depends(rate_limit())],
+)
+
+
+UboControlTypeName = Literal[
+    "equity_25",
+    "voting_proxy",
+    "concert_action",
+    "agreement_control",
+    "senior_management_fallback",
+]
+
+
+def _actor(principal: Principal) -> str:
+    return principal.actor or f"user:{principal.user_id or principal.org_id}"
+
+
+def _project_model(project: Project) -> ProjectOut:
+    return ProjectOut.model_validate(
+        {
+            "id": project.id,
+            "scenario": project.scenario,
+            "exchange": project.exchange,
+            "board": project.board,
+            "external_ref": project.external_ref,
+            "issuer_key": project.issuer_key,
+            "title": project.title,
+            "group_id": project.group_id,
+            "confidentiality": project.confidentiality,
+            "status": project.status,
+            "status_reason": project.status_reason,
+            "degraded_level": project.degraded_level,
+            "completeness": project.completeness,
+            "current_run_no": project.current_run_no,
+            "created_at": project.created_at,
+            "updated_at": project.updated_at,
+        }
+    )
+
+
+def _path(raw: Any) -> list[PathStep]:
+    steps: list[PathStep] = []
+    for item in raw or []:
+        try:
+            steps.append(PathStep.model_validate(item))
+        except ValueError:
+            # Rules may persist the compact {edge_key, rel_type, ratio} form; the API keeps the valid subset.
+            continue
+    return steps
+
+
+def _ubo_model(row: UboResult) -> UboResultOut:
+    return UboResultOut(
+        id=row.id,
+        entity_id=row.entity_id,
+        person_entity_id=row.person_entity_id,
+        person_name=row.person_name,
+        ratio=str(row.ratio),
+        control_type=UboControlType(root=cast(UboControlTypeName, row.control_type)),
+        path=_path(row.path),
+        incomplete=bool(row.incomplete),
+        missing_note=row.missing_note,
+    )
+
+
+def _load_ubo(
+    session: Any, project_id: uuid.UUID, org_id: uuid.UUID, entity_id: uuid.UUID | None
+) -> list[UboResult]:
+    clauses: list[Any] = [
+        UboResult.project_id == project_id,
+        UboResult.org_id == org_id,
+        UboResult.is_deleted == 0,
+    ]
+    if entity_id is not None:
+        clauses.append(UboResult.entity_id == entity_id)
+    return list(
+        session.execute(
+            select(UboResult)
+            .where(*clauses)
+            .order_by(UboResult.ratio.desc(), UboResult.person_name, UboResult.id)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _existing_project(principal: Principal, issuer_key: str) -> uuid.UUID | None:
+    with session_scope(principal.org_id) as session:
+        return session.execute(
+            select(Project.id).where(
+                Project.org_id == principal.org_id,
+                Project.issuer_key == issuer_key,
+                Project.is_deleted == 0,
+            )
+        ).scalar_one_or_none()
+
+
+@router.post(
+    "/kyb/projects",
+    response_model=ProjectOut,
+    status_code=201,
+    response_class=RequestIdJSONResponse,
+    operation_id="createKybProject",
+)
+def create_kyb_project(
+    body: KybProjectCreate,
+    current: Annotated[Principal, Depends(gateway_principal)],
+) -> ProjectOut:
+    authorize(current, "create", None)
+    if current.user_id is None:
+        raise NexusError("UNAUTHORIZED", "user principal required")
+    actor = _actor(current)
+
+    with session_scope(current.org_id) as session:
+        group = session.get(ProjectGroup, body.group_id)
+        if group is None or group.is_deleted != 0 or group.org_id != current.org_id:
+            raise NexusError("FORBIDDEN", "project group not found in your organisation")
+        if group.code not in current.group_codes:
+            raise NexusError("FORBIDDEN", "project group is not one of your groups")
+
+    issuer_key = f"kyb:{body.uscc}"
+    existing = _existing_project(current, issuer_key)
+    if existing is not None:
+        raise NexusError(
+            "PROJECT_EXISTS",
+            "a KYB project for this USCC already exists",
+            existing_project_id=str(existing),
+        )
+
+    title = (body.title or body.company_name or body.uscc)[:200]
+    try:
+        with session_scope(current.org_id) as session:
+            project = Project(
+                org_id=current.org_id,
+                group_id=group.id,
+                scenario="kyb",
+                exchange=None,
+                board=None,
+                external_ref=None,
+                issuer_key=issuer_key,
+                title=title,
+                confidentiality="normal",
+                status="created",
+                created_by=actor,
+                updated_by=actor,
+            )
+            session.add(project)
+            session.flush()
+            session.add(
+                ProjectMember(
+                    org_id=current.org_id,
+                    project_id=project.id,
+                    user_id=current.user_id,
+                    member_role="analyst",
+                    created_by=actor,
+                    updated_by=actor,
+                )
+            )
+            session.flush()
+            project_id = project.id
+    except IntegrityError:
+        existing = _existing_project(current, issuer_key)
+        if existing is None:  # pragma: no cover - unique violation implies a row
+            raise
+        raise NexusError(
+            "PROJECT_EXISTS",
+            "a KYB project for this USCC already exists",
+            existing_project_id=str(existing),
+        ) from None
+
+    write_audit(current, "kyb.project.create", "project", project_id, uscc=body.uscc)
+    call_internal(
+        current,
+        "rules",
+        "POST",
+        "/internal/rules/ubo",
+        payload={"project_id": str(project_id), "persist": True},
+    )
+
+    with session_scope(current.org_id) as session:
+        row = session.get(Project, project_id)
+        if row is None:  # pragma: no cover - just committed
+            raise NexusError("PROJECT_NOT_FOUND", "project not found")
+        return _project_model(row)
+
+
+@router.get(
+    "/kyb/projects/{project_id}/ubo",
+    response_model=UboResultPage,
+    response_class=RequestIdJSONResponse,
+    operation_id="getUboResults",
+)
+def get_ubo_results(
+    project_id: uuid.UUID,
+    current: Annotated[Principal, Depends(gateway_principal)],
+    entity_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> UboResultPage:
+    project = load_project_checked(project_id, current, "read")
+    with session_scope(current.org_id) as session:
+        rows = _load_ubo(session, project.id, current.org_id, entity_id)
+        items = [_ubo_model(row) for row in rows]
+        computed_at = max((row.updated_at for row in rows), default=None)
+    return UboResultPage(
+        items=items,
+        incomplete=any(row.incomplete for row in rows),
+        computed_at=computed_at,
+    )
+
+
+@router.post(
+    "/kyb/projects/{project_id}/ubo",
+    response_model=UboComputation,
+    response_class=RequestIdJSONResponse,
+    operation_id="computeUbo",
+)
+def compute_ubo(
+    project_id: uuid.UUID,
+    current: Annotated[Principal, Depends(gateway_principal)],
+) -> UboComputation:
+    project = load_project_checked(project_id, current, "read")
+    authorize_project(current, "run", project)
+    result = call_internal(
+        current,
+        "rules",
+        "POST",
+        "/internal/rules/ubo",
+        payload={"project_id": str(project.id), "persist": True},
+    )
+    if not isinstance(result, dict):  # pragma: no cover - contract violation upstream
+        raise NexusError("UPSTREAM_UNAVAILABLE", "rules returned an invalid UBO result")
+
+    entity_id = result.get("entity_id") or project.issuer_entity_id
+    if entity_id is None:
+        raise NexusError("VALIDATION_ERROR", "the project has no issuer entity to traverse")
+    with session_scope(current.org_id) as session:
+        rows = _load_ubo(session, project.id, current.org_id, uuid.UUID(str(entity_id)))
+        owners = [_ubo_model(row) for row in rows]
+    write_audit(current, "kyb.ubo.compute", "project", project.id, entity_id=str(entity_id))
+    return UboComputation(
+        entity_id=uuid.UUID(str(entity_id)),
+        owners=owners,
+        incomplete=bool(result.get("incomplete") or any(row.incomplete for row in rows)),
+        cycles_truncated=bool(result.get("cycles_truncated") or False),
+        layers={str(k): int(v) for k, v in (result.get("layers") or {}).items()},
+    )
+
+
+__all__ = ["router"]
