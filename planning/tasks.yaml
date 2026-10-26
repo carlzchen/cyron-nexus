@@ -987,3 +987,49 @@ tasks:
       - SSE currStatus 未知数字 → 原样字符串，不报错
       - 必填字段缺失（从 real 样本删掉 stockAuditName / cmpnm）→ UPSTREAM_UNAVAILABLE
     tests: [services/ingest/tests/unit/test_adapters_sse.py, services/ingest/tests/unit/test_adapters_szse.py, tests/e2e/test_m1_flow.py]
+
+  # ---------------------------------------------------------------- M2-M4, wave 6: planner delegate (2026-10-26)
+  - id: T30
+    title: M2–M4 契约、迁移、实施计划与任务拆分（规划者委托）
+    wave: 6
+    complexity: 9
+    risk: high
+    depends_on: [T29]
+    owned_paths: [planning/plan-m2m4.md, planning/tasks-m2m4.yaml, planning/data-model-m2m4.md, contracts/tests/]
+    allow_paths: [contracts/openapi.yaml, contracts/internal.yaml, contracts/tasks.yaml, contracts/types/, contracts/rulesets/, contracts/python/src/nexus_contracts/generated/, contracts/ts/api.d.ts, db/migrations/0002_m2m4.up.sql, db/migrations/0002_m2m4.down.sql, services/ingest/tests/fixtures/, services/registry/tests/fixtures/]
+    refs: [planning/spec.md, planning/plan.md, planning/data-model.md, planning/architecture.md, planning/decisions.md, planning/tasks.yaml, contracts/]
+    description: |
+      你是规划者的委托：把 planning/spec.md §24 的 M2、M3、M4 全部内容变成"可以让 20 个 worker 同时开工"的契约和任务。你**不写业务代码**。
+      必须产出（全部在 owned_paths / allow_paths 内）：
+      1. planning/data-model-m2m4.md + db/migrations/0002_m2m4.up.sql / .down.sql：新表和新列（机构模板、底稿包与 manifest、私有资料上传、银行流水标准化、合同与走访、评测运行、问答会话、KYB/UBO、模型版本等）。规则沿用 0001：RLS FORCE、org_id 写策略、软删除、审计列、派生行触发器；**不许改 0001**。down 必须能完整回滚（已有 packages/nexus-common/tests/integration/test_planner_migrations.py 会跑往返）。
+      2. 契约：openapi.yaml（新增路由与错误码）、internal.yaml（新内部接口）、tasks.yaml（新 Celery 任务名、参数、返回、重试次数）、types/（新 JSON schema，包括新事实类型的 facts.schema.json $defs）、rulesets/（CN-05～CN-07 加入 cn_ipo；新建 hk_14a、hk_cornerstone、cn_private、kyb_ubo 规则集，符合 ruleset.schema.json）。改完运行 `make contracts` 重新生成 Python/TS 类型并提交生成结果。错误码新增后，nexus_common.errors 的同步由规划者做，你在 plan 里列出新码即可。
+      3. 真实数据样本（M1 的教训：合成样本导致上线就 502）：从公开接口录制真实响应保存为 fixture，并在 README 里写清请求 URL 和参数——北交所（bse.cn 审核项目列表 + 一个项目的文件列表）、港交所披露易（一个新上市申请人的文件列表）、GLEIF（LEI 查询一家公司）、AKShare 对应的公开源（股东/工商信息任选一个接口）。放到 services/ingest/tests/fixtures/{bse,hkex}/real_*.json、services/registry/tests/fixtures/{gleif,akshare}/real_*.json。录不到的写明原因。
+      4. planning/plan-m2m4.md：每个任务的文件、Interfaces（consumes/produces 的精确函数签名）、关键算法一句话、必须的测试名。
+      5. planning/tasks-m2m4.yaml：格式与 planning/tasks.yaml 的任务条目完全相同（id 从 T31 起，字段 title/wave/complexity/risk/depends_on/owned_paths/refs/description/acceptance/edge_cases/tests）。要求：
+         - **尽量全部放在 wave 7**（同时开工）；只有真正依赖别的任务产出的才放 wave 8。
+         - 任务之间 owned_paths **绝不重叠**；一个任务 1–3 千行，复杂的拆开。
+         - 覆盖 spec §24 M2–M4 的每一项（Keycloak SSO + OPA ABAC 放 compose 的 auth profile；北交所采集；企查查 MCP 与 AKShare 层（没有 key 时降级，不报错）；CN-05～07；跨公司穿透；底稿包 sac_ipo/cicpa_1323 + manifest；机构自定义模板；E1–E10 评测脚本；本机 vLLM 底座模型路由（没装时降级到 DeepSeek，私有资料则 LOCAL_MODEL_UNAVAILABLE）；港股采集 + hk_14a + hk_cornerstone；GLEIF；扫描页 OCR 链；私有资料上传、流水标准化、合同与走访抽取、cn_private；合成数据生成器；Nacos 降级开关；熔断/限流/故障注入；Prometheus/Grafana（ops profile）；案件内问答；kyb_ubo + 模板 + E6；LoRA 微调脚本与评测面板；K8s（Docker Desktop）+ Kuboard 部署清单）。
+         - 需要用户本人操作的（填企查查 key、安装 vllm-metal、跑 LoRA 训练、启用 Docker Desktop K8s）只写成文档和降级路径，任务本身必须能在没有这些条件时用 fake 测试通过。
+         - 前端每个新页面单独一个任务，owned_paths 用 web/src/pages/<页面>/。
+      6. contracts/tests/test_m2m4_contracts.py：校验新规则集都符合 ruleset.schema.json、tasks-m2m4.yaml 每个任务字段齐全且 owned_paths 两两不重叠、新 fixture 都是合法 JSON。
+    acceptance:
+      - id: AC1
+        given: "0002 迁移"
+        when: "up → down → up"
+        then: "成功且表集合一致（现有往返测试通过）"
+      - id: AC2
+        given: "tasks-m2m4.yaml"
+        when: "contracts/tests/test_m2m4_contracts.py"
+        then: "字段齐全、owned_paths 不重叠、覆盖 spec §24 M2–M4 每一项（测试里列出清单逐项断言能找到对应任务标题关键词）"
+      - id: AC3
+        given: "新规则集"
+        when: "按 ruleset.schema.json 校验"
+        then: "全部通过"
+      - id: AC4
+        given: "make contracts"
+        when: "重新生成"
+        then: "生成文件已提交、make ci 通过"
+    edge_cases:
+      - 公开接口录不到时 README 写明原因，测试跳过该文件但不能伪造
+      - 新错误码在 openapi.yaml 的 ErrorCode 枚举里
+    tests: [contracts/tests/test_m2m4_contracts.py]
