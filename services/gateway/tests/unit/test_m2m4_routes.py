@@ -105,11 +105,10 @@ def test_every_contract_operation_id_mounted() -> None:
         (path, method): op["operationId"]
         for path, operations in contract["paths"].items()
         for method, op in operations.items()
-        if method in METHODS
-        and isinstance(op, dict)
-        and (op.get("x-milestone") == "M2-M4" or op.get("operationId") == "crossIssuerLookup")
+        if method in METHODS and isinstance(op, dict)
     }
-    assert len(wanted) == 39
+    # M2-M4 done: x-milestone tags were removed in the final review, so every contract operation must be mounted.
+    assert len(wanted) >= 39
 
     served = {
         (path.removeprefix("/api/v1"), method): op.get("operationId")
