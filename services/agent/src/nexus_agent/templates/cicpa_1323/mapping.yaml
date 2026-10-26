@@ -1,0 +1,32 @@
+code: cicpa_1323
+kind: cicpa_1323
+name: 关联方核查工作底稿（审计准则第 1323 号第 29 条）
+version: "1.0.0"
+description: >-
+  按《中国注册会计师审计准则第 1323 号——关联方》（2022 修订）第二十九条记录三要素：
+  关联方名称、关联方关系性质、关联方交易类型和交易要素。
+items:
+  - code: basis
+    title: 编制依据、核查范围与数据来源
+    source: manual
+    when_missing: manual_required
+    sort_order: 10
+    body: 'item["basis"].body'
+  - code: related-party-list
+    title: 关联方及关联交易清单（准则第 29 条三要素）
+    source: graph
+    when_missing: manual_required
+    sort_order: 20
+    body: 'item["related-party-list"].body'
+    table:
+      columns:
+        - {key: name, label: 关联方名称, default: "—"}
+        - {key: relation, label: 关系性质, default: "—"}
+        - {key: transaction_type, label: 交易类型, default: "—"}
+        - {key: transaction_elements, label: 交易要素（金额、期间、定价）, default: "—"}
+  - code: conclusion
+    title: 核查结论与完整性声明
+    source: rule
+    when_missing: manual_required
+    sort_order: 30
+    body: 'item["conclusion"].body'
