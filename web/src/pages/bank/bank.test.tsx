@@ -131,6 +131,21 @@ describe("BankPage", () => {
     expect(posted.body).not.toHaveProperty("mapping_id");
   });
 
+  test("import list shows failed imports with their error and no confirm action", async () => {
+    const failed = makeBankImport({
+      id: "b3111111-1111-4111-8111-111111111111",
+      status: "failed",
+      error: "缺少必填列：金额",
+      row_count: 0,
+    });
+    server.use(bankImportsHandler([failed]), bankTransactionsHandler([]));
+    renderBankPage();
+
+    expect(await screen.findByTestId(`import-status-${failed.id}`)).toHaveTextContent("导入失败");
+    expect(screen.getByTestId(`import-error-${failed.id}`)).toHaveTextContent("缺少必填列：金额");
+    expect(screen.queryByTestId(`bank-confirm-open-${failed.id}`)).toBeNull();
+  });
+
   test("AC3: balance_ok=false rows stay visible, are highlighted and show an inline warning", async () => {
     const ok = makeBankTransaction({ id: "c2111111-1111-4111-8111-111111111111" });
     const broken = makeBankTransaction({
