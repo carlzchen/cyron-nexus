@@ -21,6 +21,7 @@ from nexus_common.db import Repository, session_scope
 from nexus_common.errors import NexusError
 from nexus_common.llm import complete_json
 from nexus_common.models import Fact, Project
+from nexus_extract_worker import tasks_private
 from nexus_extract_worker.repo import contracts
 from nexus_extract_worker.repo import extraction as extraction_repo
 from nexus_extract_worker.repo import resolution as resolution_repo
@@ -78,6 +79,32 @@ def extract_document(
             project_id=project_uuid,
             run_no=run_no,
             document_id=document_uuid,
+        )
+
+
+@app.task(name="extract.extract_private_document", bind=True, acks_late=True)
+def extract_private_document(
+    self: Task,
+    *,
+    org_id: str,
+    actor: str,
+    project_id: str,
+    run_no: int,
+    trace_id: str,
+    document_id: str,
+    doc_type: str,
+) -> dict:
+    """Contract: contracts/tasks.yaml#extract.extract_private_document."""
+    org_uuid = uuid.UUID(org_id)
+    project_uuid = uuid.UUID(project_id)
+    document_uuid = uuid.UUID(document_id)
+    with task_context(org_uuid, actor, trace_id, project_uuid, _celery_id(self)):
+        return tasks_private.extract_private_document(
+            org_id=org_uuid,
+            project_id=project_uuid,
+            run_no=run_no,
+            document_id=document_uuid,
+            doc_type=doc_type,
         )
 
 
