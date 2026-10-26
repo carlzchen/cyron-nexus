@@ -944,10 +944,15 @@ def preflight(ctx: Ctx) -> None:
 
 
 MAIN_GUARD = """#!/bin/sh
-# Installed by pipe.py: workers must never commit on main. Planner commits set NEXUS_PLANNER_COMMIT=1.
+# Planner-installed guard v2 (planner-only): workers must never commit in the main checkout, on any branch.
+# Wave-1 incident: commits on main; wave-7 incident: a worker switched the main checkout to task/T39 and
+# five workers committed there. Planner commits set NEXUS_PLANNER_COMMIT=1.
+[ -n "$NEXUS_PLANNER_COMMIT" ] && exit 0
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-if [ "$branch" = "main" ] && [ -z "$NEXUS_PLANNER_COMMIT" ]; then
-  echo "pre-commit: commits on main are planner-only. Work on your task/<id> branch in your own worktree." >&2
+top=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
+main_top=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+if [ "$branch" = "main" ] || [ "$top" = "$main_top" ]; then
+  echo "pre-commit: the main checkout is planner-only. Work in your own worktree (relative paths only)." >&2
   exit 1
 fi
 """
@@ -957,7 +962,7 @@ def ensure_main_guard(root: Path) -> None:
     """Shared hooks dir applies to every worktree; keep workers off main (first-run incident)."""
     hooks = Path(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) / "hooks"
     hook = hooks / "pre-commit"
-    if not hook.exists() or "planner-only" not in hook.read_text(encoding="utf-8", errors="replace"):
+    if not hook.exists() or "guard v2" not in hook.read_text(encoding="utf-8", errors="replace"):
         hooks.mkdir(parents=True, exist_ok=True)
         hook.write_text(MAIN_GUARD, encoding="utf-8")
         hook.chmod(0o755)
