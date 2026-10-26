@@ -13,10 +13,18 @@ TASK_NAMES: dict[str, str] = {
     "graph.build_project": "graph",
     "agent.run_project": "agent_run",
     "agent.resume_project": "agent_control",
+    # M3 private documents, M2 export package, M4 evaluation (contracts/tasks.yaml).
+    "vault.import_document": "vault",
+    "vault.purge_expired": "vault",
+    "extract.extract_private_document": "extract",
+    "agent.draft_export": "agent_control",
+    "eval.run_suite": "agent_control",
 }
 
 BREAKER_NAMES: tuple[str, ...] = (
     "deepseek", "vllm", "neo4j", "model_server", "mineru", "qcc_mcp", "sse", "szse", "bse", "hkex",
+    # M2–M4 dependencies: OPA policy, Nacos config, akshare market data, GLEIF registry.
+    "opa", "nacos", "akshare", "gleif",
 )
 
 DEGRADE_LEVELS: dict[int, str] = {
