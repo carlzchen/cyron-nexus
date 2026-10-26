@@ -7,8 +7,10 @@ These run offline: no gateway, no Docker, no database.  The live-system part of 
 from __future__ import annotations
 
 import io
+import subprocess
 import sys
 import zipfile
+from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -174,7 +176,7 @@ def test_flow_status_is_blocked_when_only_blocked_steps_fail() -> None:
 def test_failure_entries_carry_http_logs_and_root_cause() -> None:
     calls: list[tuple[str, ...]] = []
 
-    def fake_logs(keywords: tuple[str, ...] | list[str]) -> list[str]:
+    def fake_logs(keywords: Sequence[str]) -> list[str]:
         calls.append(tuple(keywords))
         return ["[gateway] GET /api/v1/issuers/search?exchange=bse 501"]
 
@@ -485,15 +487,16 @@ def test_private_local_model_unavailable_is_not_a_violation() -> None:
 
 
 def test_dev_token_prefers_the_last_token_line() -> None:
-    class Completed:
-        stdout = "warning: venv mismatch\neyJhbGciOi.fake.token\n\n"
-        stderr = ""
-
     calls: list[list[str]] = []
 
-    def fake_run(command: list[str], **kwargs: Any) -> Completed:
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append(command)
-        return Completed()
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            stdout="warning: venv mismatch\neyJhbGciOi.fake.token\n\n",
+            stderr="",
+        )
 
     token = dev_token("demo-broker", "analyst", "demo-ipo", "demo-analyst", runner=fake_run)
     assert token == "eyJhbGciOi.fake.token"
