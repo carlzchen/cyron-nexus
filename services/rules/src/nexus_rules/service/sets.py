@@ -7,9 +7,11 @@ T19; the unit tests use in-memory fakes.
 
 from __future__ import annotations
 
+import calendar
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 from uuid import UUID, uuid4
@@ -21,6 +23,8 @@ from nexus_contracts.generated.internal import (
     PathQuery,
     PathQueryResult,
     RelType,
+    UboGraphResult,
+    UboQuery,
 )
 
 #: The engine is project-scoped by its caller, not by ``run_ruleset``; graph adapters bind the
@@ -36,6 +40,15 @@ DATA_REL_TYPES = frozenset({"HOLDS", "DIRECTOR_OF", "EXECUTIVE_OF", "LEGAL_REP_O
 #: spec 13 关系强弱: everything else (including SAME_PERSON / SAME_COMPANY) is strong.
 WEAK_REL_TYPES = frozenset({"SAME_ADDRESS", "SAME_CONTACT", "POSSIBLY_SAME_PERSON", "POSSIBLY_SAME_COMPANY"})
 
+#: ``requires_all`` / ``allow_empty`` prefixes for M2–M4 data layers. Registry facts live in
+#: ``registry_facts`` (``registry:basic``, ``registry:change_record``…); bank transactions are rows,
+#: not facts, but the engine only asks ``has_verified(kind)`` about them.
+REGISTRY_PREFIX = "registry:"
+BANK_TRANSACTIONS = "bank_transactions"
+
+#: Offices that make someone a 14A "director or chief executive" / a CN-07 former employee.
+MANAGEMENT_POSITIONS = frozenset({"chairman", "director", "independent_director", "supervisor", "ceo"})
+
 ENTITY_SET_NAMES = frozenset(
     {
         "issuer",
@@ -47,6 +60,17 @@ ENTITY_SET_NAMES = frozenset(
         "officers",
         "disclosed_related_parties",
         "controlled_by_controller",
+        # M2–M4 (planning/plan-m2m4.md#3 实体集合)
+        "substantial_shareholders",
+        "connected_persons",
+        "controlled_companies",
+        "former_officers",
+        "cornerstone_investors",
+        "cornerstone_counterparties",
+        "underwriters",
+        "contract_counterparties",
+        "visit_subjects",
+        "ubo_targets",
     }
 )
 
@@ -78,27 +102,142 @@ class FactsPort(Protocol):
 
     def issuer_entity_id(self) -> UUID: ...
 
+    def registry_facts(self, fact_kind: str) -> list[RegistryFactView]: ...
+
+    def bank_transactions(self) -> list[BankTxnView]: ...
+
 
 class GraphPort(Protocol):
     def find_paths(self, query: PathQuery) -> PathQueryResult: ...
 
     def neighbors(self, query: NeighborQuery) -> NeighborResult: ...
 
+    def compute_ubo(self, query: UboQuery) -> UboGraphResult: ...
+
+
+@dataclass(frozen=True)
+class RegistryFactView:
+    """One row of ``registry_facts`` (M2 工商数据层).
+
+    Registry facts are cached provider data, not extracted document facts, so they have no
+    ``verify_status``: a row that exists is usable. ``provider`` feeds ``coverage.layers``.
+    """
+
+    fact_kind: str
+    payload: Mapping[str, Any]
+    entity_id: UUID | None = None
+    provider: str = "document"
+    id: UUID = field(default_factory=uuid4)
+
+    @property
+    def kind(self) -> str:
+        return f"{REGISTRY_PREFIX}{self.fact_kind}"
+
+    @property
+    def verified(self) -> bool:
+        return True
+
+    @property
+    def is_deleted(self) -> bool:
+        return False
+
+    @property
+    def subject_id(self) -> UUID | None:
+        return self.entity_id
+
+    @property
+    def object_id(self) -> UUID | None:
+        return self.entity_id
+
+
+@dataclass(frozen=True)
+class BankTxnView:
+    """One ``bank_transactions`` row joined with its account, for ``bank_pattern`` (cn_private).
+
+    ``account_type`` comes from ``bank_accounts`` (``corporate`` / ``personal``); ``paired_txn_id``
+    marks the two legs of an internal transfer, which PV-01–05 must not count twice.
+    """
+
+    id: UUID
+    txn_at: datetime
+    amount: Decimal | str | int
+    direction: str
+    counterparty_name: str | None = None
+    counterparty_entity_id: UUID | None = None
+    counterparty_acct_hash: str | None = None
+    account_type: str = "corporate"
+    paired_txn_id: UUID | None = None
+    currency: str = "CNY"
+    summary: str | None = None
+    is_deleted: bool = False
+
+    @property
+    def kind(self) -> str:
+        return BANK_TRANSACTIONS
+
+    @property
+    def verified(self) -> bool:
+        return not self.is_deleted
+
+    @property
+    def amount_value(self) -> Decimal:
+        value = as_decimal(self.amount)
+        return value if value is not None else Decimal(0)
+
+    @property
+    def counterparty_key(self) -> str:
+        """Stable grouping key: resolved entity, else account hash, else normalised name."""
+        if self.counterparty_entity_id is not None:
+            return f"entity:{self.counterparty_entity_id}"
+        if self.counterparty_acct_hash:
+            return f"acct:{self.counterparty_acct_hash}"
+        return f"name:{(self.counterparty_name or '').strip()}"
+
+    @property
+    def is_paired(self) -> bool:
+        return self.paired_txn_id is not None
+
 
 class FactIndex:
-    """Verified facts grouped by kind, fetched lazily and cached for one engine run."""
+    """Verified facts grouped by kind, fetched lazily and cached for one engine run.
+
+    ``registry:<fact_kind>`` and ``bank_transactions`` are served by the optional
+    ``registry_facts`` / ``bank_transactions`` port methods; ports that only implement ``facts``
+    (M1) fall back to empty registry/bank views, so ``requires_all`` reports data_insufficient.
+    """
 
     def __init__(self, port: FactsPort) -> None:
         self._port = port
-        self._cache: dict[str, tuple[FactView, ...]] = {}
+        self._cache: dict[str, tuple[Any, ...]] = {}
 
-    def all(self, kind: str) -> tuple[FactView, ...]:
+    def all(self, kind: str) -> tuple[Any, ...]:
         if kind not in self._cache:
-            self._cache[kind] = tuple(self._port.facts(kind))
+            self._cache[kind] = tuple(self._load(kind))
         return self._cache[kind]
 
-    def verified(self, kind: str) -> tuple[FactView, ...]:
-        return tuple(fact for fact in self.all(kind) if fact.verified)
+    def _load(self, kind: str) -> Iterable[Any]:
+        if kind == BANK_TRANSACTIONS:
+            loader = getattr(self._port, "bank_transactions", None)
+            return loader() if loader is not None else []
+        if kind.startswith(REGISTRY_PREFIX):
+            fact_kind = kind[len(REGISTRY_PREFIX) :]
+            loader = getattr(self._port, "registry_facts", None)
+            if loader is not None:
+                return loader(fact_kind)
+            # A port that only knows ``facts`` may still surface registry rows under the
+            # ``registry:<kind>`` fact kind (used by simple fakes).
+            return [
+                RegistryFactView(fact_kind=fact_kind, payload=fact.payload, entity_id=fact.object_id or fact.subject_id, id=fact.id)
+                for fact in self._port.facts(kind)
+            ]
+        return self._port.facts(kind)
+
+    def verified(self, kind: str) -> tuple[Any, ...]:
+        return tuple(
+            item
+            for item in self.all(kind)
+            if getattr(item, "verified", True) and not getattr(item, "is_deleted", False)
+        )
 
     def has_verified(self, kind: str) -> bool:
         return bool(self.verified(kind))
@@ -108,6 +247,19 @@ class FactIndex:
         for kind in kinds:
             out.extend(self.verified(kind))
         return out
+
+    def registry(self, fact_kind: str) -> tuple[RegistryFactView, ...]:
+        """Registry rows of one fact kind (``basic``, ``change_record``…)."""
+        return tuple(
+            item for item in self.verified(f"{REGISTRY_PREFIX}{fact_kind}") if isinstance(item, RegistryFactView)
+        )
+
+    def registry_for(self, fact_kind: str, entity_id: UUID) -> tuple[RegistryFactView, ...]:
+        return tuple(row for row in self.registry(fact_kind) if row.entity_id == entity_id)
+
+    def transactions(self) -> tuple[BankTxnView, ...]:
+        """Live bank transactions (soft-deleted rows never take part in rules)."""
+        return tuple(item for item in self.verified(BANK_TRANSACTIONS) if isinstance(item, BankTxnView))
 
 
 @dataclass(frozen=True)
@@ -122,6 +274,17 @@ class EntitySets:
     suppliers: frozenset[UUID]
     counterparties: frozenset[UUID]
     subsidiaries: frozenset[UUID]
+    # M2–M4
+    substantial_shareholders: frozenset[UUID] = frozenset()
+    connected_persons: frozenset[UUID] = frozenset()
+    controlled_companies: frozenset[UUID] = frozenset()
+    former_officers: frozenset[UUID] = frozenset()
+    cornerstone_investors: frozenset[UUID] = frozenset()
+    cornerstone_counterparties: frozenset[UUID] = frozenset()
+    underwriters: frozenset[UUID] = frozenset()
+    contract_counterparties: frozenset[UUID] = frozenset()
+    visit_subjects: frozenset[UUID] = frozenset()
+    ubo_targets: frozenset[UUID] = frozenset()
 
     def get(self, name: str) -> frozenset[UUID]:
         if name not in ENTITY_SET_NAMES:
@@ -168,6 +331,91 @@ def provider_of(value: Any) -> str:
 def threshold_decimal(thresholds: Mapping[str, Any], key: str, default: str = "0") -> Decimal:
     value = as_decimal(thresholds.get(key))
     return value if value is not None else Decimal(default)
+
+
+def as_date(value: Any) -> date | None:
+    """Parse a contract date (``YYYY-MM-DD``) / ``date`` / ``datetime``; ``None`` if unusable."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip()[:10])
+    except ValueError:
+        return None
+
+
+def months_before(day: date, months: int) -> date:
+    """``day`` shifted back by exactly ``months`` calendar months (clamped to month end)."""
+    total = day.year * 12 + (day.month - 1) - months
+    year, month_index = divmod(total, 12)
+    month = month_index + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def working_days_between(left: date, right: date) -> int:
+    """Number of Mon–Fri days between two dates (inclusive of neither endpoint)."""
+    if right < left:
+        left, right = right, left
+    days = 0
+    cursor = left + timedelta(days=1)
+    while cursor < right:
+        if cursor.weekday() < 5:
+            days += 1
+        cursor += timedelta(days=1)
+    return days
+
+
+def fact_entities(index: FactIndex, kind: str, group: frozenset[UUID]) -> frozenset[UUID]:
+    """Entities of one fact kind, taking the side that is not the issuer group."""
+    entities: set[UUID] = set()
+    for fact in index.verified(kind):
+        other, _ = _other_side(fact, group)
+        if other is not None:
+            entities.add(other)
+    return frozenset(entities)
+
+
+def officer_entries(
+    index: FactIndex, group: frozenset[UUID]
+) -> Iterator[tuple[FactView, UUID]]:
+    """Yield ``(officer fact, person entity)`` for facts whose employer is in the issuer group."""
+    for fact in index.verified("officer"):
+        other, issuer_side = _other_side(fact, group)
+        if other is None or issuer_side is None or issuer_side not in group:
+            continue
+        yield fact, other
+
+
+def positions_of(fact: FactView) -> frozenset[str]:
+    raw = fact.payload.get("positions")
+    if isinstance(raw, list):
+        return frozenset(str(item) for item in raw)
+    text = str(fact.payload.get("position_text") or "")
+    out: set[str] = set()
+    if "董事" in text:
+        out.add("director")
+    if "监事" in text:
+        out.add("supervisor")
+    if "总经理" in text or "行政总裁" in text or "首席执行官" in text:
+        out.add("ceo")
+    if "董事长" in text:
+        out.add("chairman")
+    return frozenset(out)
+
+
+def tenure_overlaps(fact: FactView, today: date, lookback_months: int) -> bool:
+    """Whether an office held per ``fact`` overlaps the last ``lookback_months`` months."""
+    start = as_date(fact.payload.get("term_start"))
+    end = as_date(fact.payload.get("term_end"))
+    window_start = months_before(today, lookback_months)
+    if end is not None and end < window_start:
+        return False
+    if start is not None and start > today:
+        return False
+    return True
 
 
 def _other_side(fact: FactView, group: frozenset[UUID]) -> tuple[UUID | None, UUID | None]:
@@ -293,12 +541,12 @@ def _issuer_group(index: FactIndex, issuer: UUID) -> frozenset[UUID]:
     return frozenset(group)
 
 
-def _shareholders(index: FactIndex, issuer: UUID, minimum: Decimal) -> frozenset[UUID]:
-    """Direct and indirect holders of the issuer at or above ``shareholder_min_ratio``.
+def _shareholder_ratios(index: FactIndex, issuer: UUID) -> dict[UUID, Decimal | None]:
+    """Effective (multiplied) share of every direct/indirect holder of the issuer.
 
-    Each fact's ratio is multiplied along the ownership chain. A missing ratio is kept (the
-    prospectus did not state it, which is not evidence of being below the threshold). Companies
-    already expanded are not expanded again, so circular holdings terminate.
+    ``None`` means the chain has a missing ratio somewhere. Companies already expanded are not
+    expanded again, so circular holdings terminate; when the same holder is reached twice the
+    larger known ratio wins.
     """
     edges: list[tuple[UUID, UUID, Decimal | None]] = []
     for fact in index.verified("shareholder"):
@@ -311,7 +559,7 @@ def _shareholders(index: FactIndex, issuer: UUID, minimum: Decimal) -> frozenset
             holder, held = obj, subject
         edges.append((held, holder, ratio_of(fact.payload.get("ratio"))))
 
-    holders: set[UUID] = set()
+    ratios: dict[UUID, Decimal | None] = {}
     expanded: set[UUID] = {issuer}
     queue: deque[tuple[UUID, Decimal | None]] = deque([(issuer, Decimal(1))])
     while queue:
@@ -322,13 +570,40 @@ def _shareholders(index: FactIndex, issuer: UUID, minimum: Decimal) -> frozenset
             effective: Decimal | None = None
             if parent_ratio is not None and ratio is not None:
                 effective = parent_ratio * ratio
-            if effective is not None and effective < minimum:
-                continue
-            holders.add(holder)
+            known = ratios.get(holder)
+            if holder not in ratios or (effective is not None and (known is None or effective > known)):
+                ratios[holder] = effective
             if holder not in expanded:
                 expanded.add(holder)
                 queue.append((holder, effective))
-    return frozenset(holders)
+    return ratios
+
+
+def _shareholders(index: FactIndex, issuer: UUID, minimum: Decimal) -> frozenset[UUID]:
+    """Direct and indirect holders of the issuer at or above ``shareholder_min_ratio``.
+
+    A missing ratio is kept (the prospectus did not state it, which is not evidence of being
+    below the threshold).
+    """
+    return frozenset(
+        holder
+        for holder, ratio in _shareholder_ratios(index, issuer).items()
+        if ratio is None or ratio >= minimum
+    )
+
+
+def _holders_above(index: FactIndex, issuer: UUID, minimum: Decimal) -> frozenset[UUID]:
+    """Holders whose *known* effective ratio reaches ``minimum`` (``substantial_shareholders``)."""
+    return frozenset(
+        holder
+        for holder, ratio in _shareholder_ratios(index, issuer).items()
+        if ratio is not None and ratio >= minimum
+    )
+
+
+def effective_shares(index: FactIndex, issuer: UUID) -> dict[UUID, Decimal | None]:
+    """Public view of the multiplied share of every holder (used by ``connected_party``)."""
+    return _shareholder_ratios(index, issuer)
 
 
 def _officers(index: FactIndex, group: frozenset[UUID]) -> frozenset[UUID]:
@@ -389,34 +664,120 @@ def _controlled_by_controller(index: FactIndex, graph: GraphPort, group: frozens
     return frozenset(reached)
 
 
+def _connected_persons(
+    index: FactIndex,
+    group: frozenset[UUID],
+    substantial: frozenset[UUID],
+    today: date,
+    lookback_months: int,
+) -> frozenset[UUID]:
+    """HK-01/HK-02/HK-03 关连人士: 在任董监高 ∪ 12 个月内离任的董监高 ∪ 主要股东."""
+    cutoff = months_before(today, lookback_months)
+    people: set[UUID] = set(substantial)
+    for fact, person in officer_entries(index, group):
+        end = as_date(fact.payload.get("term_end"))
+        start = as_date(fact.payload.get("term_start"))
+        if start is not None and start > today:
+            continue  # appointed in the future: not a connected person yet
+        if end is None or end >= cutoff:
+            people.add(person)
+    return frozenset(people)
+
+
+def _former_officers(
+    index: FactIndex, group: frozenset[UUID], today: date, lookback_years: int
+) -> frozenset[UUID]:
+    """Officers whose term ended within ``lookback_years`` (or whose resume says 曾任/离任)."""
+    cutoff = months_before(today, lookback_years * 12)
+    people: set[UUID] = set()
+    for fact, person in officer_entries(index, group):
+        end = as_date(fact.payload.get("term_end"))
+        if end is not None:
+            if cutoff <= end < today:
+                people.add(person)
+            continue
+        resume = str(fact.payload.get("resume_snippet") or "")
+        if "曾任" in resume or "离任" in resume:
+            people.add(person)
+    return frozenset(people)
+
+
+def _controlled_companies(
+    graph: GraphPort,
+    connected: frozenset[UUID],
+    group: frozenset[UUID],
+    control_ratio: Decimal,
+) -> frozenset[UUID]:
+    """Companies a connected person controls via HOLDS ≥ ``control_ratio`` or CONTROLS (≤ 2 hops)."""
+    if not connected:
+        return frozenset()
+    reached: set[UUID] = set()
+    visited: set[UUID] = set(connected)
+    frontier: set[UUID] = set(connected)
+    for _ in range(2):
+        if not frontier:
+            break
+        result = neighbor_result(graph, frontier, rel_types=["HOLDS", "CONTROLS"], include_weak=False)
+        next_frontier: set[UUID] = set()
+        for edge in result.edges:
+            if edge.src not in frontier:
+                continue
+            rel = rel_type_of(edge.rel_type)
+            if rel == "CONTROLS":
+                next_frontier.add(edge.dst)
+            elif rel == "HOLDS":
+                ratio = ratio_of(edge.props.get("ratio"))
+                if ratio is not None and ratio >= control_ratio:
+                    next_frontier.add(edge.dst)
+        next_frontier -= visited
+        next_frontier -= group
+        reached |= next_frontier
+        visited |= next_frontier
+        frontier = next_frontier
+    return frozenset(reached)
+
+
 def compute_entity_sets(
     index: FactIndex,
     graph: GraphPort,
     issuer: UUID,
     thresholds: Mapping[str, Any] | None = None,
+    *,
+    today: date | None = None,
 ) -> EntitySets:
     """Compute README#实体集合 for one project."""
-    minimum = threshold_decimal(thresholds or {}, "shareholder_min_ratio")
+    thresholds = thresholds or {}
+    day = today or date.today()
+    minimum = threshold_decimal(thresholds, "shareholder_min_ratio")
     group = _issuer_group(index, issuer)
     shareholders = _shareholders(index, issuer, minimum)
     officers = _officers(index, group)
     disclosed = _disclosed(index, group)
     controlled = _controlled_by_controller(index, graph, group)
 
-    customers = {
-        entity
-        for fact in index.verified("top_customer")
-        for entity in [counterparty_id(fact, group)]
-        if entity is not None
-    }
-    suppliers = {
-        entity
-        for fact in index.verified("top_supplier")
-        for entity in [counterparty_id(fact, group)]
-        if entity is not None
-    }
+    substantial = _holders_above(
+        index, issuer, threshold_decimal(thresholds, "substantial_shareholder_ratio", "0.10")
+    )
+    connected = _connected_persons(
+        index,
+        group,
+        substantial,
+        day,
+        int(threshold_decimal(thresholds, "lookback_months", "12")),
+    )
+    connected_companies = _controlled_companies(
+        graph, connected, group, threshold_decimal(thresholds, "control_ratio", "0.30")
+    )
+    former = _former_officers(
+        index, group, day, int(threshold_decimal(thresholds, "former_employee_lookback_years", "5"))
+    )
+    underwriters = fact_entities(index, "underwriter", group)
+
+    customers = fact_entities(index, "top_customer", group)
+    suppliers = fact_entities(index, "top_supplier", group)
 
     issuer_side = {issuer} | set(shareholders) | set(officers) | set(controlled)
+    cornerstone = fact_entities(index, "cornerstone_investor", group)
     return EntitySets(
         issuer=frozenset({issuer}),
         shareholders=shareholders,
@@ -424,10 +785,20 @@ def compute_entity_sets(
         disclosed_related_parties=disclosed,
         controlled_by_controller=controlled,
         issuer_side=frozenset(issuer_side),
-        customers=frozenset(customers),
-        suppliers=frozenset(suppliers),
+        customers=customers,
+        suppliers=suppliers,
         counterparties=frozenset(customers | suppliers),
         subsidiaries=frozenset(group - {issuer}),
+        substantial_shareholders=substantial,
+        connected_persons=connected,
+        controlled_companies=connected_companies,
+        former_officers=former,
+        cornerstone_investors=cornerstone,
+        cornerstone_counterparties=frozenset(issuer_side | set(underwriters)),
+        underwriters=underwriters,
+        contract_counterparties=fact_entities(index, "contract_term", group),
+        visit_subjects=fact_entities(index, "visit_record", group),
+        ubo_targets=frozenset({issuer}),
     )
 
 
@@ -435,6 +806,11 @@ def build_entity_sets(
     facts: FactsPort,
     graph: GraphPort,
     thresholds: Mapping[str, Any] | None = None,
+    *,
+    today: date | None = None,
 ) -> EntitySets:
     """Convenience wrapper: build the fact index and compute all entity sets."""
-    return compute_entity_sets(FactIndex(facts), graph, facts.issuer_entity_id(), thresholds)
+    return compute_entity_sets(
+        FactIndex(facts), graph, facts.issuer_entity_id(), thresholds, today=today
+    )
+

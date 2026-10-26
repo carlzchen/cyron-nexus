@@ -698,7 +698,7 @@ def test_latest_rule_run_returns_coverage(seed: Seed) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["rule_set_code"] == "cn_ipo"
-    assert body["rule_set_version"] == "1.0.0"
+    assert body["rule_set_version"] == "1.1.0"
     assert body["status"] == "succeeded"
     assert body["backend"] == "neo4j"
     assert body["coverage"][0]["rule_id"] == "CN-01"

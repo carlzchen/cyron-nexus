@@ -1,12 +1,16 @@
-# A 股 IPO 隐性关联方规则集（M1 部分）。结构见 contracts/types/ruleset.schema.json。
-# CN-05、CN-06、CN-07 依赖工商数据层，M2 加入（新版本 1.1.0）。
+# A 股 IPO 隐性关联方规则集。结构见 contracts/types/ruleset.schema.json。
+# 1.1.0：加入依赖工商数据层的 CN-05、CN-06、CN-07（counterparty_condition 执行器，T37 同批实现）。
 # 评审修订（review-board 第 1 轮）：requires 拆分、跨规则去重、股东 5% 阈值、交易对手侧数据覆盖、CN-03/CN-10/CN-11 口径。
 code: cn_ipo
-version: 1.0.0
+version: 1.1.0
 jurisdiction: cn
 description: A 股 IPO 尽调：客户、供应商与发行人一方之间未披露的关联关系
 thresholds:
   shareholder_min_ratio: "0.05"     # issuer_side 中的股东只取持股 ≥ 5%（与 US-05 AC1 一致）
+  newly_established_months: "12"    # CN-06：成立 12 个月内即成为前五大客户/供应商
+  new_customer_min_share: "0.05"    # CN-06：该年度交易占比下限
+  deregistered_lookback_years: "3"  # CN-05：注销/股权转让的回看年数
+  former_employee_lookback_years: "5"  # CN-07：前员工离任回看年数
 rules:
   - id: CN-01
     title: 客户/供应商与发行人一方存在关联路径
@@ -69,6 +73,47 @@ rules:
       left: customers
       right: suppliers
       same_controller_hops: 1
+
+  - id: CN-05
+    title: 报告期内关联方注销或转让后仍有交易
+    explanation: "{object} 在报告期内注销或股权转让后仍与发行人交易（{detail}），需核查是否为隐性关联方。"
+    severity: high
+    sac_refs: ["5-12-13", "5-12-14-6"]
+    requires_all: ["registry:basic", "registry:change_record"]
+    requires_any: [top_customer, top_supplier]
+    executor: counterparty_condition
+    params:
+      targets: counterparties
+      check: deregistered_after_transaction
+      lookback_years: 3
+      require_transaction_after_change: true
+
+  - id: CN-06
+    title: 新成立不久即成为大客户或供应商
+    explanation: "{object} 成立后不久即成为发行人前五大客户或供应商（{detail}），需核查关联关系。"
+    severity: medium
+    sac_refs: ["5-12-14-1"]
+    requires_all: ["registry:basic"]
+    requires_any: [top_customer, top_supplier]
+    executor: counterparty_condition
+    params:
+      targets: counterparties
+      check: newly_established
+      established_within_months: 12
+      min_share: "0.05"
+
+  - id: CN-07
+    title: 前员工或其近亲属持股或任职于客户供应商
+    explanation: "{object} 与发行人前员工 {subject} 存在持股或任职关系（{detail}），需核查是否为隐性关联方。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: [officer]
+    requires_any: [top_customer, top_supplier]
+    executor: counterparty_condition
+    params:
+      targets: counterparties
+      check: former_employee
+      lookback_years: 5
 
   - id: CN-08
     title: 与发行人一方共用地址或联系方式
