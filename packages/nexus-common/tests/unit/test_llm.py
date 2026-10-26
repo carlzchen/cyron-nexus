@@ -259,3 +259,31 @@ def test_public_langfuse_payload_keeps_prompt_metadata_and_body(monkeypatch: pyt
 
     assert payloads[0]["data_class"] == "public"
     assert payloads[0]["messages"][0]["content"] == "抽取事实"
+
+
+def test_usage_of_reads_deepseek_cache_fields() -> None:
+    from nexus_common.llm import usage_of
+
+    raw = {
+        "usage": {
+            "prompt_tokens": 1000,
+            "prompt_cache_hit_tokens": 384,
+            "prompt_cache_miss_tokens": 616,
+            "completion_tokens": 50,
+        }
+    }
+    assert usage_of(raw) == {"prompt": 1000, "cache_hit": 384, "cache_miss": 616, "completion": 50}
+
+
+def test_usage_of_falls_back_to_openai_cached_tokens_and_handles_missing_usage() -> None:
+    from types import SimpleNamespace
+
+    from nexus_common.llm import usage_of
+
+    raw = SimpleNamespace(
+        usage=SimpleNamespace(
+            prompt_tokens=700, prompt_tokens_details=SimpleNamespace(cached_tokens=200), completion_tokens=9
+        )
+    )
+    assert usage_of(raw) == {"prompt": 700, "cache_hit": 200, "cache_miss": 500, "completion": 9}
+    assert usage_of("{}") is None

@@ -295,6 +295,48 @@ def _raw_completion(
     return litellm.completion(**kwargs)
 
 
+def usage_of(raw: Any) -> dict[str, int] | None:
+    """Token usage of one completion: prompt, cache hit/miss, completion (DeepSeek fields; OpenAI as fallback)."""
+    usage = raw.get("usage") if isinstance(raw, dict) else getattr(raw, "usage", None)
+    if usage is None:
+        return None
+
+    def _get(obj: Any, name: str) -> int | None:
+        value = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+        return int(value) if isinstance(value, int | float) else None
+
+    prompt = _get(usage, "prompt_tokens") or 0
+    details = (
+        usage.get("prompt_tokens_details")
+        if isinstance(usage, dict)
+        else getattr(usage, "prompt_tokens_details", None)
+    )
+    hit = _get(usage, "prompt_cache_hit_tokens")
+    if hit is None and details is not None:
+        hit = _get(details, "cached_tokens")
+    hit = hit or 0
+    miss = _get(usage, "prompt_cache_miss_tokens")
+    return {
+        "prompt": prompt,
+        "cache_hit": hit,
+        "cache_miss": miss if miss is not None else max(0, prompt - hit),
+        "completion": _get(usage, "completion_tokens") or 0,
+    }
+
+
+def _log_usage(purpose: str, model: str, raw: Any, attempt: int) -> None:
+    """One structured line per LLM call so runtime cost can be reconciled per project (budget.md section 6)."""
+    usage = usage_of(raw)
+    if usage is None:
+        return
+    logger.bind(llm_usage={"purpose": purpose, "model": model, "attempt": attempt, **usage}).info(
+        "llm usage {purpose} {model} hit={cache_hit} miss={cache_miss} out={completion}",
+        purpose=purpose,
+        model=model,
+        **{k: usage[k] for k in ("cache_hit", "cache_miss", "completion")},
+    )
+
+
 def _call_route(
     purpose: Purpose,
     route: dict[str, Any],
@@ -313,6 +355,7 @@ def _call_route(
             breaker_name,
             partial(_raw_completion, purpose, model, attempt_messages, route),
         )
+        _log_usage(purpose, model, raw, attempt)
         try:
             parsed = _parse_response(raw)
         except Exception as exc:
