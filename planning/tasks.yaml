@@ -3076,3 +3076,105 @@ tasks:
       - 外部站点限流或超时：记录并重试 3 次后标记为外部原因
       - 私有资料调用云端模型视为失败（数据安全）
     tests: [tests/realdata/test_report.py]
+
+  # ---------------------------------------------------------------- wave 11: fixes from the real-data acceptance report (docs/realdata-report.md)
+  - id: T95
+    title: 修 F1/F2：网关开放北交所、港交所发行人搜索
+    wave: 11
+    complexity: 3
+    risk: medium
+    depends_on: [T94]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/issuers.py, services/gateway/tests/unit/test_issuers_exchanges.py]
+    refs: [docs/realdata-report.md, contracts/openapi.yaml, contracts/internal.yaml, services/ingest/src/nexus_ingest/adapters/]
+    description: |
+      docs/realdata-report.md F1/F2：issuers.py 的 M1_EXCHANGES 只有 sse/szse，bse/hkex 直接 501。ingest 已有 bse、hkex 采集器（M2/M3 任务）。
+      改为支持契约 Exchange 枚举里 ingest 已实现的全部交易所（按 ingest 内部接口转发，不在网关写死列表——从 ingest 的错误响应透传）；exchange 缺省时同时搜索全部已支持交易所并合并分页。
+    acceptance:
+      - id: AC1
+        given: "exchange=bse / hkex"
+        when: "GET /issuers/search"
+        then: "转发到 ingest 并返回 200 的候选列表（测试里 mock ingest）"
+      - id: AC2
+        given: "exchange 缺省"
+        when: "搜索"
+        then: "合并 sse、szse、bse、hkex 结果，total 为各交易所之和"
+    edge_cases:
+      - 某个交易所 ingest 返回 502 时，其余交易所结果照常返回，并在响应里体现降级（按契约字段）
+    tests: [services/gateway/tests/unit/test_issuers_exchanges.py]
+
+  - id: T96
+    title: 修 F3/F4：私有资料批次状态与去重上传
+    wave: 11
+    complexity: 4
+    risk: high
+    depends_on: [T94]
+    owned_paths: [services/vault/src/nexus_vault/tasks.py, services/vault/src/nexus_vault/service/uploads.py, services/vault/tests/integration/test_batch_status.py]
+    refs: [docs/realdata-report.md, contracts/tasks.yaml, contracts/openapi.yaml]
+    description: |
+      F3：tasks.py 先调 mark_batch_imported 再 finish()，统计 succeeded 任务时计数为 0，批次永远 processing。改为 finish 之后再刷新批次状态；批次内所有文件都到终态（succeeded/failed/dead）后批次变为 imported 或 failed（契约里的规则）。
+      F4：uploads.py `_find_existing` 按 sha256 复用 document 时没有把文件挂到新批次，新批次 files=[] 且永不处理。改为：复用 document，但为新批次登记文件并派发导入任务（任务本身按 task_key 幂等）。
+      另外：银行流水导入确认成功、合同/走访抽取成功后，调用 agent 的内部 rerun-rules（contracts/internal.yaml）让私有规则重算。
+    acceptance:
+      - id: AC1
+        given: "一个流水文件导入成功"
+        when: "查询批次"
+        then: "status=imported"
+      - id: AC2
+        given: "同 sha256 文件第二次上传"
+        when: "查询新批次"
+        then: "files 有 1 个且最终到终态"
+      - id: AC3
+        given: "导入确认成功"
+        when: "检查对 agent 的调用"
+        then: "触发了一次 rerun-rules（mock agent）"
+    edge_cases:
+      - 批次里一个文件失败、一个成功：按契约定义的状态
+    tests: [services/vault/tests/integration/test_batch_status.py]
+
+  - id: T97
+    title: 修 F5：有私有资料的项目同时跑 cn_private 规则集
+    wave: 11
+    complexity: 3
+    risk: medium
+    depends_on: [T94]
+    owned_paths: [services/agent/src/nexus_agent/service/runs.py, services/agent/src/nexus_agent/graph_flow.py, services/agent/tests/integration/test_private_rules.py]
+    refs: [docs/realdata-report.md, contracts/rulesets/cn_private.yaml, contracts/internal.yaml]
+    description: |
+      F5：RULE_SET_BY_SCENARIO 没有 cn_private。规则节点和 rerun-rules：项目有私有资料（project_documents 关联的 documents.org_id 非空）时，在场景规则集之后再跑 cn_private；GET /rule-runs/latest 的语义按契约（若契约只返回一条，返回最近一次，并在 plan 注明）。
+    acceptance:
+      - id: AC1
+        given: "有私有流水的 cn_ipo 项目"
+        when: "rerun-rules"
+        then: "依次运行 cn_ipo 和 cn_private，两次 rule_run 都 succeeded"
+      - id: AC2
+        given: "没有私有资料的项目"
+        when: "rerun-rules"
+        then: "只运行 cn_ipo"
+    edge_cases:
+      - cn_private 运行失败不影响 cn_ipo 的结果
+    tests: [services/agent/tests/integration/test_private_rules.py]
+
+  - id: T98
+    title: 修 F6：内置底稿模板写入数据库（bootstrap）
+    wave: 11
+    complexity: 3
+    risk: medium
+    depends_on: [T94]
+    owned_paths: [services/agent/src/nexus_agent/templates/seed.py, services/agent/tests/integration/test_template_seed.py]
+    allow_paths: [packages/nexus-common/src/nexus_common/bootstrap.py]
+    refs: [docs/realdata-report.md, services/agent/src/nexus_agent/templates/, contracts/openapi.yaml, planning/data-model-m2m4.md]
+    description: |
+      F6：没有代码把 services/agent/src/nexus_agent/templates/ 的内置模板（sac_ipo、cicpa_1323 等）写进 dd_templates，GET /templates 永远为空。
+      新建 templates/seed.py：幂等地 upsert 内置模板（is_builtin=true、status=validated、版本号来自模板文件），平台级（org_id 为空，若数据模型如此规定）。在 nexus_common.bootstrap 的一次性初始化里调用它（只加一行调用和必要的 import，bootstrap 已在 migrate 容器里运行）。
+    acceptance:
+      - id: AC1
+        given: "空库"
+        when: "运行 seed 两次"
+        then: "每种内置模板各一行，重复运行不新增"
+      - id: AC2
+        given: "seed 之后"
+        when: "GET /templates?kind=sac_ipo"
+        then: "至少 1 个 is_builtin=true、status=validated"
+    edge_cases:
+      - 模板文件更新版本号后再 seed：更新到新版本，不重复插入
+    tests: [services/agent/tests/integration/test_template_seed.py]
