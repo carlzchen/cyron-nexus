@@ -1,0 +1,115 @@
+{
+  "title": "E2 事实抽取（10 份港股招股书，200 条字段级金标准）",
+  "metrics": [
+    "field_precision",
+    "field_recall",
+    "field_f1",
+    "quote_pass_rate"
+  ],
+  "company_scope": [
+    "HKEX-107796",
+    "HKEX-108252",
+    "HKEX-108256",
+    "HKEX-108257",
+    "HKEX-108260",
+    "HKEX-108266",
+    "HKEX-108255",
+    "HKEX-108290",
+    "HKEX-108259",
+    "HKEX-108306"
+  ],
+  "source": {
+    "kind": "public_exchange_filings",
+    "description": "港交所披露易（HKEXnews）申請版本（第一次呈交）全文 PDF，共 10 家。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "思卓基礎設施私募資本開放式基金公司（申請版本）",
+        "company_key": "HKEX-107796",
+        "url": "https://www1.hkexnews.hk/app/sehk/2025/107796/documents/sehk25101701816_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "青島特銳德電氣股份有限公司（申請版本）",
+        "company_key": "HKEX-108252",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108252/documents/sehk26022601053_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "臥龍電氣驅動集團股份有限公司（申請版本）",
+        "company_key": "HKEX-108256",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108256/documents/sehk26022701884_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "Huge Dental Limited（申請版本）",
+        "company_key": "HKEX-108257",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108257/documents/sehk26022701968_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "中文在線集團股份有限公司（申請版本）",
+        "company_key": "HKEX-108260",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108260/documents/sehk26022702474_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "華明電力裝備股份有限公司（申請版本）",
+        "company_key": "HKEX-108266",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108266/documents/sehk26030600645_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "北京五和博澳藥業股份有限公司 - B（申請版本）",
+        "company_key": "HKEX-108255",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108255/documents/sehk26022702542_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "聖火科技集團有限公司（申請版本）",
+        "company_key": "HKEX-108290",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108290/documents/sehk26031301893.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "Radvance Cayman Limited（申請版本）",
+        "company_key": "HKEX-108259",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108259/documents/sehk26022702274_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      },
+      {
+        "name": "Hope Sea Inc.（申請版本）",
+        "company_key": "HKEX-108306",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108306/documents/sehk26031500053_c.pdf",
+        "retrieval": "GET https://www1.hkexnews.hk/ncms/json/eds/appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "2026-10-26 录制的申请版本列表；PDF 为公开文件，下载地址 = https://www1.hkexnews.hk/app/ + u1。"
+      }
+    ]
+  },
+  "license": "公开披露文件；仓库只保留用于评测的短引文与结构化期望，不随仓库分发原始文件",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "20 条金标准真实抽取自華明電力裝備（HKEX-108266）的公开申请版本（10 正/10 负，引用页号与原文可在来源 URL 复核）；其余 9 家 180 条为 pending 空壳，未伪造标注。",
+  "synthetic": {
+    "is_synthetic": false,
+    "how_obtained": "港交所披露易公开招股书；20 条由人工逐字段抽取并记录页码/引文，其余留白待标注。"
+  },
+  "suite": "E2",
+  "version": "2026-10",
+  "case_count": 200,
+  "annotated_case_count": 20,
+  "pending_case_count": 180,
+  "positive_count": 190,
+  "negative_count": 10,
+  "scored_positive_count": 10,
+  "scored_negative_count": 10,
+  "status": "ready"
+}

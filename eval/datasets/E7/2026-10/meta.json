@@ -1,0 +1,37 @@
+{
+  "title": "E7 降级（故障注入场景表）",
+  "metrics": [
+    "completion_rate",
+    "degrade_label_accuracy"
+  ],
+  "company_scope": [],
+  "source": {
+    "kind": "design_document",
+    "description": "按 spec 17.3 的 L0–L4 与 SC-5、T58 的 fault_injections 语义编写的场景表。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "spec §17.3 + SC-5",
+        "path": "planning/spec.md",
+        "note": "逐个关闭 Neo4j/DeepSeek/reranker/企查查，核查流程 100% 完成并标注降级等级。"
+      }
+    ]
+  },
+  "license": "CC0-1.0",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "场景表由设计文档推导，不依赖任何外部服务；completion_rate 用字符串避免浮点误差。",
+  "synthetic": {
+    "is_synthetic": false,
+    "how_obtained": "由 spec/architecture 的降级语义人工整理。"
+  },
+  "suite": "E7",
+  "version": "2026-10",
+  "case_count": 8,
+  "annotated_case_count": 8,
+  "pending_case_count": 0,
+  "positive_count": 8,
+  "negative_count": 0,
+  "scored_positive_count": 8,
+  "scored_negative_count": 0,
+  "status": "ready"
+}

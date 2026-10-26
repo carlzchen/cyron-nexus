@@ -1,0 +1,58 @@
+{
+  "title": "E3 实体消解（100 对合成样本）",
+  "metrics": [
+    "pairwise_precision",
+    "pairwise_recall"
+  ],
+  "company_scope": [
+    "SYN-E3-C01",
+    "SYN-E3-C02",
+    "SYN-E3-C03",
+    "SYN-E3-C04",
+    "SYN-E3-C05",
+    "SYN-E3-C06",
+    "SYN-E3-C07",
+    "SYN-E3-C08",
+    "SYN-E3-C09",
+    "SYN-E3-C10",
+    "SYN-E3-C11",
+    "SYN-E3-C12",
+    "SYN-E3-C13",
+    "SYN-E3-C14",
+    "SYN-E3-C15",
+    "SYN-E3-C16",
+    "SYN-E3-C17",
+    "SYN-E3-C18",
+    "SYN-E3-C19",
+    "SYN-E3-C20"
+  ],
+  "source": {
+    "kind": "synthetic",
+    "description": "按四类模板人工构造的 100 对合成样本，不与任何真实公司/个人对应。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "T40 内联模板",
+        "path": "eval/datasets/E3/2026-10/cases.jsonl",
+        "note": "每 25 对一类：同名不同人、简称全称、曾用名、环形持股。"
+      }
+    ]
+  },
+  "license": "CC0-1.0（本数据集为合成数据，可自由使用）",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "全部为合成样本；company_scope 使用 SYN- 前缀，与 E4 的评测/训练公司均不交叉。",
+  "synthetic": {
+    "is_synthetic": true,
+    "how_obtained": "按四类模板人工编写；名称、编号均为合成占位，不含任何真实个人资料。"
+  },
+  "suite": "E3",
+  "version": "2026-10",
+  "case_count": 100,
+  "annotated_case_count": 100,
+  "pending_case_count": 0,
+  "positive_count": 50,
+  "negative_count": 50,
+  "scored_positive_count": 50,
+  "scored_negative_count": 50,
+  "status": "ready"
+}

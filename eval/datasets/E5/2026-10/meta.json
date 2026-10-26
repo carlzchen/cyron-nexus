@@ -1,0 +1,192 @@
+{
+  "title": "E5 港股基石（20 份港股招股书基石清单）",
+  "metrics": [
+    "manual_accuracy"
+  ],
+  "company_scope": [
+    "HKEX-107796",
+    "HKEX-108252",
+    "HKEX-108256",
+    "HKEX-108257",
+    "HKEX-108260",
+    "HKEX-108266",
+    "HKEX-108255",
+    "HKEX-108290",
+    "HKEX-108259",
+    "HKEX-108306",
+    "HKEX-108311",
+    "HKEX-108315",
+    "HKEX-108316",
+    "HKEX-108320",
+    "HKEX-108322",
+    "HKEX-108324",
+    "HKEX-108325",
+    "HKEX-108332",
+    "HKEX-108333",
+    "HKEX-108334"
+  ],
+  "source": {
+    "kind": "public_exchange_filings",
+    "description": "港交所披露易申請版本 20 份；每份的「基石投資者」章节待人工作者逐条核对。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "思卓基礎設施私募資本開放式基金公司（申請版本）",
+        "company_key": "HKEX-107796",
+        "url": "https://www1.hkexnews.hk/app/sehk/2025/107796/documents/sehk25101701816_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "青島特銳德電氣股份有限公司（申請版本）",
+        "company_key": "HKEX-108252",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108252/documents/sehk26022601053_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "臥龍電氣驅動集團股份有限公司（申請版本）",
+        "company_key": "HKEX-108256",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108256/documents/sehk26022701884_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "Huge Dental Limited（申請版本）",
+        "company_key": "HKEX-108257",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108257/documents/sehk26022701968_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "中文在線集團股份有限公司（申請版本）",
+        "company_key": "HKEX-108260",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108260/documents/sehk26022702474_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "華明電力裝備股份有限公司（申請版本）",
+        "company_key": "HKEX-108266",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108266/documents/sehk26030600645_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "北京五和博澳藥業股份有限公司 - B（申請版本）",
+        "company_key": "HKEX-108255",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108255/documents/sehk26022702542_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "聖火科技集團有限公司（申請版本）",
+        "company_key": "HKEX-108290",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108290/documents/sehk26031301893.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "Radvance Cayman Limited（申請版本）",
+        "company_key": "HKEX-108259",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108259/documents/sehk26022702274_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "Hope Sea Inc.（申請版本）",
+        "company_key": "HKEX-108306",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108306/documents/sehk26031500053_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "SmartMore Inc.（申請版本）",
+        "company_key": "HKEX-108311",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108311/documents/sehk26031600231_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "上海愛科百發生物醫藥技術股份有限公司 - B（申請版本）",
+        "company_key": "HKEX-108315",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108315/documents/sehk26031701660_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "斑馬智能信息技術股份有限公司（申請版本）",
+        "company_key": "HKEX-108316",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108316/documents/sehk26031800037_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "杭州新元素藥業股份有限公司 - B（申請版本）",
+        "company_key": "HKEX-108320",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108320/documents/sehk26032001842_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "杭州先為達生物科技股份有限公司 - B（申請版本）",
+        "company_key": "HKEX-108322",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108322/documents/sehk26032301280_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "深圳承泰科技股份有限公司（申請版本）",
+        "company_key": "HKEX-108324",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108324/documents/sehk26032301806_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "浙江可勝技術股份有限公司（申請版本）",
+        "company_key": "HKEX-108325",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108325/documents/sehk26032401822.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "易點天下網絡科技股份有限公司（申請版本）",
+        "company_key": "HKEX-108332",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108332/documents/sehk26032600136_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "雙林股份有限公司（申請版本）",
+        "company_key": "HKEX-108333",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108333/documents/sehk26032601488_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      },
+      {
+        "name": "四維智聯(南京)科技股份有限公司（申請版本）",
+        "company_key": "HKEX-108334",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108334/documents/sehk26032602242_c.pdf",
+        "retrieval": "同 E2：appactive_app_sehk_c.json → app[].ls[].u1",
+        "note": "申请版本可能未披露基石名单；若如此，标注为 not_disclosed 而非空列表。"
+      }
+    ]
+  },
+  "license": "公开披露文件；仓库只保留用于评测的短引文与结构化期望，不随仓库分发原始文件",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "20 条空壳（每家公司一条），未伪造任何基石投资者数据；补齐前不计入指标。",
+  "synthetic": {
+    "is_synthetic": false,
+    "how_obtained": "公开招股书；人工核对结果尚未录入。"
+  },
+  "suite": "E5",
+  "version": "2026-10",
+  "case_count": 20,
+  "annotated_case_count": 0,
+  "pending_case_count": 20,
+  "positive_count": 20,
+  "negative_count": 0,
+  "scored_positive_count": 0,
+  "scored_negative_count": 0,
+  "status": "pending"
+}

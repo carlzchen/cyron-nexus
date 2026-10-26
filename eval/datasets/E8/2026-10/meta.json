@@ -1,0 +1,36 @@
+{
+  "title": "E8 限流（JMeter 场景参数）",
+  "metrics": [
+    "429_org_correctness"
+  ],
+  "company_scope": [],
+  "source": {
+    "kind": "design_document",
+    "description": "按 spec E8 与 T59 的三维限流（机构/用户/路由）编写的 JMeter 场景参数。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "JMeter 计划参数",
+        "path": "eval/jmeter/rate_limit.jmx",
+        "note": "本任务只拥有 eval/datasets/；.jmx 由后续任务落地，数据集先记录场景与期望。"
+      }
+    ]
+  },
+  "license": "CC0-1.0",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "所有场景只断言 429 的归属（org/user/route）与 Retry-After，不断言具体吞吐。",
+  "synthetic": {
+    "is_synthetic": false,
+    "how_obtained": "由限流设计（spec E8、T59）人工整理。"
+  },
+  "suite": "E8",
+  "version": "2026-10",
+  "case_count": 6,
+  "annotated_case_count": 6,
+  "pending_case_count": 0,
+  "positive_count": 6,
+  "negative_count": 0,
+  "scored_positive_count": 6,
+  "scored_negative_count": 0,
+  "status": "ready"
+}
