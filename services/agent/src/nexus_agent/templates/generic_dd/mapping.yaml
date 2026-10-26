@@ -1,0 +1,44 @@
+code: generic_dd
+kind: generic_dd
+name: 通用尽职调查报告
+version: "1.0.0"
+description: >-
+  用于 PE/VC 投前尽调等非 IPO 场景的通用报告：项目概况、股权结构、关联方与关联交易、
+  规则核查发现汇总及总体结论。结论只引用已校验事实和已确认红旗。
+items:
+  - code: project-overview
+    title: 项目概况与核查范围
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 10
+    body: 'item["project-overview"].body'
+  - code: shareholding-structure
+    title: 股权结构与实际控制人
+    source: graph
+    when_missing: manual_required
+    sort_order: 20
+    body: 'item["shareholding-structure"].body'
+  - code: related-parties
+    title: 关联方及关联交易
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 30
+    body: 'item["related-parties"].body'
+  - code: findings-summary
+    title: 核查发现汇总
+    source: rule
+    when_missing: manual_required
+    sort_order: 40
+    body: 'item["findings-summary"].body'
+    table:
+      columns:
+        - {key: rule_id, label: 规则编号, default: "—"}
+        - {key: severity, label: 严重度, default: "—"}
+        - {key: conclusion, label: 核查结论, default: "—"}
+        - {key: evidence, label: 证据引用, default: "—"}
+  - code: conclusion
+    title: 总体结论与遗留事项
+    source: manual
+    when_missing: manual_required
+    sort_order: 50
+    body: 'item["conclusion"].body'

@@ -1,0 +1,197 @@
+code: sac_ipo
+kind: sac_ipo
+name: 中证协保荐业务工作底稿——关联方及关联交易核查
+version: "1.0.0"
+description: >-
+  按中证协《证券公司首次公开发行股票并上市保荐业务工作底稿目录细则》（2022-06-17）组织，
+  重点覆盖 5-12 关联方及关联交易情况（含 5-12-14 尚未识别关联方核查的 6 个子项）、
+  3-8 银行流水核查，以及 1-1-4、1-6、2-2-6-5、2-2-11-3、2-3-4-5、2-3-7-3。
+  不适用目录项不得删除，必须写明状态与原因。
+items:
+  - code: "1-1-4"
+    title: 发行人股权结构、委托持股及信托持股情况
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 10
+    body: 'item["1-1-4"].body'
+  - code: "1-6-1"
+    title: 股东基本情况
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 20
+    body: 'item["1-6-1"].body'
+  - code: "1-6-2"
+    title: 股东出资情况及出资来源
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 30
+    body: 'item["1-6-2"].body'
+  - code: "1-6-5"
+    title: 股东之间的关联关系
+    source: graph
+    when_missing: manual_required
+    sort_order: 40
+    body: 'item["1-6-5"].body'
+  - code: "1-6-8"
+    title: 股东所持股份质押、冻结或其他权利限制情况
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 50
+    body: 'item["1-6-8"].body'
+  - code: "1-6-9"
+    title: 股东之间一致行动或未披露关联迹象的核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 60
+    body: 'item["1-6-9"].body'
+  - code: "2-2-6-5"
+    title: 主要客户及供应商情况核查
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 70
+    body: 'item["2-2-6-5"].body'
+  - code: "2-2-11-3"
+    title: 客户与供应商资金往来核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 80
+    body: 'item["2-2-11-3"].body'
+  - code: "2-2-12-6"
+    title: 客户、供应商走访及函证记录
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 90
+    body: 'item["2-2-12-6"].body'
+  - code: "2-3-4-5"
+    title: 采购与销售价格公允性核查
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 100
+    body: 'item["2-3-4-5"].body'
+  - code: "2-3-7-3"
+    title: 供应商与客户重叠及资金往来核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 110
+    body: 'item["2-3-7-3"].body'
+  - code: "3-8-2"
+    title: 银行询证函及回函情况
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 120
+    body: 'item["3-8-2"].body'
+  - code: "3-8-3"
+    title: 银行流水核查——发行人及关联方资金往来
+    source: rule
+    when_missing: manual_required
+    sort_order: 130
+    body: 'item["3-8-3"].body'
+  - code: "3-8-4"
+    title: 银行流水核查——异常大额资金流转
+    source: rule
+    when_missing: manual_required
+    sort_order: 140
+    body: 'item["3-8-4"].body'
+  - code: "3-8-8"
+    title: 银行流水核查——个人账户收付货款
+    source: rule
+    when_missing: not_applicable
+    sort_order: 150
+    body: 'item["3-8-8"].body'
+  - code: "5-12-1-1"
+    title: 关联方关系图表及关联方清单
+    source: graph
+    when_missing: manual_required
+    sort_order: 160
+    body: 'item["5-12-1-1"].body'
+    table:
+      columns:
+        - {key: name, label: 关联方名称, default: "—"}
+        - {key: relation, label: 关系类型, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: evidence, label: 证据引用, default: "—"}
+  - code: "5-12-1-2"
+    title: 主要关联方工商登记资料
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 170
+    body: 'item["5-12-1-2"].body'
+  - code: "5-12-1-3"
+    title: 关联方走访记录
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 180
+    body: 'item["5-12-1-3"].body'
+  - code: "5-12-4"
+    title: 董事、监事、高级管理人员在关联方任职及领薪情况
+    source: rule
+    when_missing: manual_required
+    sort_order: 190
+    body: 'item["5-12-4"].body'
+  - code: "5-12-6-1"
+    title: 关联交易合同及商业条款
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 200
+    body: 'item["5-12-6-1"].body'
+  - code: "5-12-6-4"
+    title: 关联方资金往来明细
+    source: rule
+    when_missing: manual_required
+    sort_order: 210
+    body: 'item["5-12-6-4"].body'
+  - code: "5-12-13"
+    title: 报告期内关联方注销或转让情况
+    source: rule
+    when_missing: manual_required
+    sort_order: 220
+    body: 'item["5-12-13"].body'
+  - code: "5-12-14"
+    title: 是否存在尚未识别的关联方及其交易的核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 230
+    body: 'item["5-12-14"].body'
+    table:
+      columns:
+        - {key: subitem, label: 子项, default: "—"}
+        - {key: method, label: 核查方法, default: "—"}
+        - {key: scope, label: 核查范围, default: "—"}
+        - {key: findings, label: 命中情况, default: "—"}
+        - {key: conclusion, label: 复核结论, default: "—"}
+  - code: "5-12-14-1"
+    title: 大额客户、供应商与发行人一方关联关系核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 240
+    body: 'item["5-12-14-1"].body'
+  - code: "5-12-14-2"
+    title: 临近资产负债表日的大额低频交易核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 250
+    body: 'item["5-12-14-2"].body'
+  - code: "5-12-14-3"
+    title: 商业条款明显异常核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 260
+    body: 'item["5-12-14-3"].body'
+  - code: "5-12-14-4"
+    title: 交易对象为自然人的核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 270
+    body: 'item["5-12-14-4"].body'
+  - code: "5-12-14-5"
+    title: 同一实体同时为客户和供应商的核查
+    source: rule
+    when_missing: manual_required
+    sort_order: 280
+    body: 'item["5-12-14-5"].body'
+  - code: "5-12-14-6"
+    title: 关联方注销或转让后仍有交易的核查
+    source: rule
+    when_missing: not_applicable
+    sort_order: 290
+    body: 'item["5-12-14-6"].body'

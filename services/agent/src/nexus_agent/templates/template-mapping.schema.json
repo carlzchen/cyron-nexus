@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cyron-nexus.local/types/template-mapping.schema.json",
+  "title": "Built-in docx template mapping",
+  "description": "mapping.yaml for a bottom-working-paper template (docx + YAML). Field semantics are documented in services/agent/src/nexus_agent/templates/README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "kind", "name", "version", "items"],
+  "properties": {
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{2,40}$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/item"}
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "title", "source", "when_missing", "sort_order", "body"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9a-z]+(-[0-9a-z]+)*$",
+          "description": "Official catalogue number (5-12-14-1) or a stable slug for non-SAC templates (ubo-owners)."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "source": {
+          "type": "string",
+          "enum": ["rule", "fact_query", "graph", "manual"]
+        },
+        "when_missing": {
+          "type": "string",
+          "enum": ["manual_required", "not_applicable"]
+        },
+        "sort_order": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body": {
+          "type": "string",
+          "pattern": "^item\\[\"[0-9a-z-]+\"\\]\\.body$",
+          "description": "Exact docxtpl placeholder for this item's narrative/generated body."
+        },
+        "table": {"$ref": "#/$defs/table"}
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["columns"],
+      "properties": {
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/column"}
+        }
+      }
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "default": {
+          "type": "string",
+          "description": "Value used by the renderer when the row omits the field (e.g. 待客户提供)."
+        }
+      }
+    }
+  }
+}

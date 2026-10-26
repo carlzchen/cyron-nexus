@@ -1,0 +1,41 @@
+code: kyb_ubo
+kind: kyb_ubo
+name: 对公客户受益所有人识别表（KYB / UBO）
+version: "1.0.0"
+description: >-
+  按《受益所有人信息管理办法》（2024-11-01 施行）识别受益所有人：持股路径比例相乘、
+  同一最终自然人合计 ≥ 25%，或存在表决权委托、一致行动、协议控制等实际控制情形。
+  公开数据无法取得的证件信息标注"待客户提供"，不得留空。
+items:
+  - code: ubo-scope
+    title: 穿透范围、数据来源与识别标准
+    source: graph
+    when_missing: manual_required
+    sort_order: 10
+    body: 'item["ubo-scope"].body'
+  - code: ubo-owners
+    title: 受益所有人清单
+    source: graph
+    when_missing: manual_required
+    sort_order: 20
+    body: 'item["ubo-owners"].body'
+    table:
+      columns:
+        - {key: name, label: 姓名, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: control_type, label: 控制方式, default: "—"}
+        - {key: path, label: 穿透路径, default: "—"}
+        - {key: id_number, label: 证件号码, default: 待客户提供}
+        - {key: completeness, label: 结论完整性, default: "—"}
+  - code: ubo-fallback
+    title: 兜底识别（高级管理人员）
+    source: rule
+    when_missing: not_applicable
+    sort_order: 30
+    body: 'item["ubo-fallback"].body'
+  - code: ubo-conclusion
+    title: 识别结论与完整性说明
+    source: rule
+    when_missing: manual_required
+    sort_order: 40
+    body: 'item["ubo-conclusion"].body'
