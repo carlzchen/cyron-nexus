@@ -33,6 +33,7 @@ from langgraph.types import Command, interrupt
 from loguru import logger
 from sqlalchemy import select, update
 
+from nexus_agent.service.runs import rule_set_codes
 from nexus_common import projects
 from nexus_common.auth import Principal, encode_principal_header
 from nexus_common.db import session_scope
@@ -55,12 +56,8 @@ STEP_TIMEOUT_S: dict[str, int] = {
 }
 RULES_TIMEOUT_S = 1800
 
-#: The rules service only has these M1 rule sets; scenario decides which one a node runs.
-RULE_SET_BY_SCENARIO: dict[str, str] = {
-    "cn_ipo": "cn_ipo",
-    "hk_ipo": "hk_14a",
-    "kyb": "kyb_ubo",
-}
+#: Scenario -> ruleset mapping lives in ``nexus_agent.service.runs`` (``rule_set_codes``), together with the
+#: supplemental ``cn_private`` run for projects with private material.
 
 STEP_BY_STATUS: dict[str, str] = {
     "ingesting": "ingest",
@@ -392,25 +389,9 @@ def _common_kwargs(state: AgentState) -> dict[str, Any]:
 # --------------------------------------------------------------------------- step / rules ports
 
 
-def run_rules_step(state: AgentState) -> dict[str, Any]:
-    """Call rules synchronously (architecture.md 5: node rules -> HTTP rules POST)."""
-    with session_scope(_org(state)) as session:
-        scenario = session.execute(
-            select(Project.scenario).where(Project.id == _project(state), Project.is_deleted == 0)
-        ).scalar_one()
-    rule_set_code = RULE_SET_BY_SCENARIO.get(scenario, "cn_ipo")
-    principal = Principal(
-        user_id=None,
-        org_id=_org(state),
-        org_code="",
-        roles=frozenset(),
-        group_codes=frozenset(),
-        actor=state.get("actor", "svc:agent"),
-    )
+def _post_rules(http: Any, state: AgentState, rule_set_code: str) -> dict[str, Any]:
     body = {"project_id": state["project_id"], "rule_set_code": rule_set_code}
-    with client("rules") as http:
-        with outbound_principal(encode_principal_header(principal)):
-            response = http.post("/internal/rules/runs", json=body)
+    response = http.post("/internal/rules/runs", json=body)
     if response.status_code >= 400:
         raise NexusError(
             "INTERNAL_ERROR",
@@ -420,6 +401,43 @@ def run_rules_step(state: AgentState) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise NexusError("LLM_OUTPUT_INVALID", "rules service returned a non-object")
     return payload
+
+
+def run_rules_step(state: AgentState) -> dict[str, Any]:
+    """Call rules synchronously (architecture.md 5: node rules -> HTTP rules POST).
+
+    The scenario ruleset runs first; a project with private (uploaded) material then runs
+    ``cn_private`` (T97/F5).  The scenario payload is returned, so a failing supplemental ruleset
+    is logged but never turns the scenario result into a failure.
+    """
+    with session_scope(_org(state)) as session:
+        scenario = session.execute(
+            select(Project.scenario).where(Project.id == _project(state), Project.is_deleted == 0)
+        ).scalar_one()
+        codes = rule_set_codes(session, _project(state), scenario)
+    principal = Principal(
+        user_id=None,
+        org_id=_org(state),
+        org_code="",
+        roles=frozenset(),
+        group_codes=frozenset(),
+        actor=state.get("actor", "svc:agent"),
+    )
+    with client("rules") as http:
+        with outbound_principal(encode_principal_header(principal)):
+            result = _post_rules(http, state, codes[0])
+            for code in codes[1:]:
+                try:
+                    _post_rules(http, state, code)
+                except Exception as exc:
+                    logger.warning(
+                        "agent run {}: supplemental ruleset {} failed: {}: {}",
+                        thread_id(_project(state), _run_no(state)),
+                        code,
+                        type(exc).__name__,
+                        exc,
+                    )
+    return result
 
 
 # --------------------------------------------------------------------------- nodes
