@@ -1,10 +1,32 @@
-"""gateway FastAPI app. Planner-owned: register routers here only (already done for M1)."""
+"""gateway FastAPI app. Planner-owned shell; T59 registers every M2–M4 router and the entry limiter."""
 
 from fastapi import APIRouter, FastAPI
 
 from nexus_common.health import standard_checks
 from nexus_common.http import create_service_app
-from nexus_gateway.routers import candidates, documents, facts, flags, graph, issuers, me, projects
+from nexus_gateway.middleware import RateLimitMiddleware, install_rate_limit_handler
+from nexus_gateway.routers import (
+    bank,
+    candidates,
+    documents,
+    entities,
+    exports,
+    facts,
+    flags,
+    graph,
+    issuers,
+    kyb,
+    me,
+    org,
+    projects,
+    qa,
+    system,
+    templates,
+    uploads,
+)
+from nexus_gateway.routers import (
+    eval as eval_router,
+)
 
 health_router = APIRouter(tags=["health"])
 
@@ -15,8 +37,12 @@ def healthz() -> dict[str, str]:
     return {"status": "ok", "service": "gateway"}
 
 
+# ``crossIssuerLookup`` remains the M1 graph-router stub: its own task owns the traversal and the M1
+# regression suite (services/gateway/tests/integration/test_read_api.py) asserts the NOT_IMPLEMENTED response.
+
+
 def create_app() -> FastAPI:
-    return create_service_app(
+    app = create_service_app(
         "gateway",
         readiness_checks=standard_checks(),
         routers=[
@@ -27,10 +53,23 @@ def create_app() -> FastAPI:
             (documents.router, "/api/v1"),
             (facts.router, "/api/v1"),
             (graph.router, "/api/v1"),
+            (entities.router, "/api/v1"),
             (flags.router, "/api/v1"),
             (candidates.router, "/api/v1"),
+            (exports.router, "/api/v1"),
+            (templates.router, "/api/v1"),
+            (uploads.router, "/api/v1"),
+            (bank.router, "/api/v1"),
+            (qa.router, "/api/v1"),
+            (kyb.router, "/api/v1"),
+            (org.router, "/api/v1"),
+            (system.router, "/api/v1"),
+            (eval_router.router, "/api/v1"),
         ],
     )
+    app.add_middleware(RateLimitMiddleware)
+    install_rate_limit_handler(app)
+    return app
 
 
 app = create_app()
