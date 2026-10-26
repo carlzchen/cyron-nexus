@@ -148,9 +148,7 @@ class QuotaLedger:
         quota = self._quota(provider)
         used = self._increment(provider, day, reset)
         remaining = max(0, quota - used)
-        snapshot = QuotaSnapshot(
-            provider=provider, day=day, used=used, quota=quota, org_id=org_id
-        )
+        snapshot = QuotaSnapshot(provider=provider, day=day, used=used, quota=quota, org_id=org_id)
         self._persist(snapshot)
 
         status = ReserveResult(
@@ -163,9 +161,7 @@ class QuotaLedger:
         QUOTA_REMAINING.labels(provider=provider).set(remaining)
         return status
 
-    def remaining(
-        self, provider: str, org_id: uuid.UUID | None = None
-    ) -> ReserveResult:
+    def remaining(self, provider: str, org_id: uuid.UUID | None = None) -> ReserveResult:
         """Read (without consuming) the current remaining quota and reset time."""
         provider = _normalise_provider(provider)
         day = self._current_time().date()

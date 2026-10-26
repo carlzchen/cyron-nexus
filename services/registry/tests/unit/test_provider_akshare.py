@@ -29,9 +29,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "akshare"
 
 
 def load_fixture() -> dict[str, Any]:
-    return json.loads(
-        (FIXTURES / "real_top10_holders_600519_2025H1.json").read_text(encoding="utf-8")
-    )
+    return json.loads((FIXTURES / "real_top10_holders_600519_2025H1.json").read_text(encoding="utf-8"))
 
 
 def entity(*, uscc: str | None = None, **attrs: Any) -> EntityView:
@@ -109,9 +107,7 @@ def test_stock_code_forms(raw: str) -> None:
 def test_non_listed_not_applicable() -> None:
     """HK/non-listed entities have no A-share code, so AKShare is not applicable."""
     calls: list[ProviderCallRecord] = []
-    result = provider(call_sink=calls.append).lookup(
-        entity(uscc="91310000MA1FL0TX7X"), ["shareholder"]
-    )
+    result = provider(call_sink=calls.append).lookup(entity(uscc="91310000MA1FL0TX7X"), ["shareholder"])
 
     assert list(result) == []
     assert result.skipped[0].provider == "akshare"
@@ -125,14 +121,10 @@ def test_success_false_error() -> None:
     """A failed upstream call yields skipped(error) and no half-written facts."""
     calls: list[ProviderCallRecord] = []
     respx.get(AKSHARE_API).mock(
-        return_value=httpx.Response(
-            200, json={"success": False, "code": 500, "message": "upstream blocked"}
-        )
+        return_value=httpx.Response(200, json={"success": False, "code": 500, "message": "upstream blocked"})
     )
 
-    result = provider(call_sink=calls.append).lookup(
-        entity(stock_code="600519.SH"), ["shareholder"]
-    )
+    result = provider(call_sink=calls.append).lookup(entity(stock_code="600519.SH"), ["shareholder"])
 
     assert list(result) == []
     assert result.skipped[0].reason == "error"
@@ -149,9 +141,7 @@ def test_pagination_reads_all_pages() -> None:
         return_value=httpx.Response(200, json=page([holder_row("甲", 10.0)], 2))
     )
     respx.get(AKSHARE_API, params={"pageNumber": "2"}).mock(
-        return_value=httpx.Response(
-            200, json=page([holder_row("乙", 5.0, org=False, rank=2)], 2)
-        )
+        return_value=httpx.Response(200, json=page([holder_row("乙", 5.0, org=False, rank=2)], 2))
     )
 
     result = provider().lookup(entity(stock_code="600519.SH"), ["shareholder"])

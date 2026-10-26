@@ -235,19 +235,13 @@ class AkshareProvider:
                 raise
             except httpx.HTTPError as exc:
                 self._record(result, "top10_holders", "error", detail=str(exc))
-                raise TransientError(
-                    f"akshare top10_holders: {type(exc).__name__}"
-                ) from exc
+                raise TransientError(f"akshare top10_holders: {type(exc).__name__}") from exc
 
             if response.status_code == 429 or response.status_code >= 500:
-                self._record(
-                    result, "top10_holders", "error", status_code=response.status_code
-                )
+                self._record(result, "top10_holders", "error", status_code=response.status_code)
                 raise TransientError(f"akshare top10_holders: HTTP {response.status_code}")
             if response.status_code >= 400:
-                self._record(
-                    result, "top10_holders", "error", status_code=response.status_code
-                )
+                self._record(result, "top10_holders", "error", status_code=response.status_code)
                 result.skipped.append(
                     Skipped(
                         provider="akshare",
@@ -261,9 +255,7 @@ class AkshareProvider:
                 body = response.json()
             except ValueError:
                 self._record(result, "top10_holders", "error", status_code=response.status_code)
-                result.skipped.append(
-                    Skipped(provider="akshare", reason="error", detail="invalid JSON")
-                )
+                result.skipped.append(Skipped(provider="akshare", reason="error", detail="invalid JSON"))
                 return None
 
             if not isinstance(body, dict) or not _success(body):
@@ -271,14 +263,10 @@ class AkshareProvider:
                 detail = "success=false"
                 if isinstance(body, dict):
                     detail = str(body.get("message") or detail)
-                result.skipped.append(
-                    Skipped(provider="akshare", reason="error", detail=detail)
-                )
+                result.skipped.append(Skipped(provider="akshare", reason="error", detail=detail))
                 return None
 
-            self._record(
-                result, "top10_holders", "ok", status_code=response.status_code
-            )
+            self._record(result, "top10_holders", "ok", status_code=response.status_code)
             payload = body.get("result") or {}
             data = payload.get("data") if isinstance(payload, dict) else None
             if isinstance(data, list):

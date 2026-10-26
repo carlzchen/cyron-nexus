@@ -66,9 +66,7 @@ def registry_search(
         return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
 
     # 2. Paid QCC MCP.
-    qcc_result = qcc.search(
-        body.query, query_type=query_type, limit=limit, org_id=principal.org_id
-    )
+    qcc_result = qcc.search(body.query, query_type=query_type, limit=limit, org_id=principal.org_id)
     skipped.extend(_skips(qcc_result.skipped))
     if qcc_result:
         hits.extend(
@@ -122,9 +120,7 @@ def registry_search(
     return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
 
 
-def _local_hits(
-    org_id: uuid.UUID, query: str, query_type: str, limit: int
-) -> list[RegistrySearchHit]:
+def _local_hits(org_id: uuid.UUID, query: str, query_type: str, limit: int) -> list[RegistrySearchHit]:
     with session_scope(org_id) as session:
         stmt = select(Entity).where(Entity.is_deleted == 0)
         if query_type == "uscc":
@@ -159,9 +155,7 @@ def _local_hits(
     return hits
 
 
-def _gleif_hits(
-    provider: GleifProvider, query: str, query_type: str, limit: int
-) -> list[RegistrySearchHit]:
+def _gleif_hits(provider: GleifProvider, query: str, query_type: str, limit: int) -> list[RegistrySearchHit]:
     if query_type == "lei":
         response = provider.client.get(
             f"{GLEIF_API_BASE}/lei-records/{query.strip().upper()}", headers=GLEIF_HEADERS
@@ -220,9 +214,7 @@ def _gleif_hits(
 
 
 def _gleif_address(entity_attributes: dict[str, Any]) -> str | None:
-    address = entity_attributes.get("legalAddress") or entity_attributes.get(
-        "headquartersAddress"
-    )
+    address = entity_attributes.get("legalAddress") or entity_attributes.get("headquartersAddress")
     if not isinstance(address, dict):
         return None
     parts: list[str] = []
@@ -242,7 +234,8 @@ def _skips(items: list[Any]) -> list[SkippedProvider]:
 
 def _skip(provider: str, reason: str) -> SkippedProvider:
     return SkippedProvider(
-        provider=RegistryProvider.model_validate(provider), reason=reason  # type: ignore[arg-type]
+        provider=RegistryProvider.model_validate(provider),
+        reason=reason,  # type: ignore[arg-type]
     )
 
 

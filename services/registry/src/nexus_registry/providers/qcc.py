@@ -63,9 +63,7 @@ QCC_SEARCH_TOOL: dict[str, str] = {
 }
 
 #: Alerting metric for invalid/revoked keys (edge case: 401/403 must not be retried).
-QCC_AUTH_FAILURES = Counter(
-    "nexus_qcc_auth_failures_total", "企查查 MCP calls rejected with 401/403"
-)
+QCC_AUTH_FAILURES = Counter("nexus_qcc_auth_failures_total", "企查查 MCP calls rejected with 401/403")
 
 _BASIC_FIELDS: tuple[str, ...] = (
     "name",
@@ -255,9 +253,7 @@ class QccProvider:
         reserved = self.ledger.reserve("qcc_mcp", self._org_id or entity.org_id)
         if not reserved.ok:
             self._emit(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation="quota_reserve", outcome="quota_exhausted"
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation="quota_reserve", outcome="quota_exhausted")
             )
             degrade.note(2, "qcc_mcp")
             result.skipped.append(
@@ -270,11 +266,7 @@ class QccProvider:
             return result
 
         if not self._allow_rate():
-            self._emit(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation="rate_limit", outcome="rate_limited"
-                )
-            )
+            self._emit(ProviderCallRecord(provider="qcc_mcp", operation="rate_limit", outcome="rate_limited"))
             result.skipped.append(Skipped(provider="qcc_mcp", reason="rate_limited"))
             return result
 
@@ -333,21 +325,13 @@ class QccProvider:
         reserved = self.ledger.reserve("qcc_mcp", org_id or self._org_id)
         if not reserved.ok:
             self._emit(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation="quota_reserve", outcome="quota_exhausted"
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation="quota_reserve", outcome="quota_exhausted")
             )
             degrade.note(2, "qcc_mcp")
-            result.skipped.append(
-                Skipped(provider="qcc_mcp", reason="quota_exhausted")
-            )
+            result.skipped.append(Skipped(provider="qcc_mcp", reason="quota_exhausted"))
             return result
         if not self._allow_rate():
-            self._emit(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation="rate_limit", outcome="rate_limited"
-                )
-            )
+            self._emit(ProviderCallRecord(provider="qcc_mcp", operation="rate_limit", outcome="rate_limited"))
             result.skipped.append(Skipped(provider="qcc_mcp", reason="rate_limited"))
             return result
 
@@ -377,9 +361,7 @@ class QccProvider:
                     name=name,
                     uscc=_text(_pick(item, "uscc", "creditCode", "credit_code")),
                     lei=_text(_pick(item, "lei", "LEI")),
-                    registered_address=_text(
-                        _pick(item, "registered_address", "regLocation", "address")
-                    ),
+                    registered_address=_text(_pick(item, "registered_address", "regLocation", "address")),
                     status_text=_text(_pick(item, "status_text", "regStatus", "status")),
                     confidence=_confidence(item),
                 )
@@ -428,16 +410,12 @@ class QccProvider:
         try:
             response = self.client.post(QCC_MCP_ENDPOINT, json=body, headers=headers)
         except TransientError:
-            calls.append(
-                ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error")
-            )
+            calls.append(ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error"))
             self._emit(calls[-1])
             raise
         except httpx.HTTPError as exc:
             calls.append(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation=tool, outcome="error", detail=str(exc)
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error", detail=str(exc))
             )
             self._emit(calls[-1])
             raise TransientError(f"qcc_mcp {tool}: {type(exc).__name__}") from exc
@@ -445,25 +423,19 @@ class QccProvider:
         status = response.status_code
         if status in (401, 403):
             calls.append(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation=tool, outcome="error", status_code=status
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error", status_code=status)
             )
             self._emit(calls[-1])
             raise _QccAuthError(f"qcc_mcp {tool}: HTTP {status} (invalid key)")
         if status == 429 or status >= 500:
             calls.append(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation=tool, outcome="error", status_code=status
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error", status_code=status)
             )
             self._emit(calls[-1])
             raise TransientError(f"qcc_mcp {tool}: HTTP {status}")
         if status >= 400:
             calls.append(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation=tool, outcome="error", status_code=status
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error", status_code=status)
             )
             self._emit(calls[-1])
             raise _QccResponseError(f"qcc_mcp {tool}: HTTP {status}")
@@ -472,18 +444,12 @@ class QccProvider:
             payload = response.json()
         except ValueError as exc:
             calls.append(
-                ProviderCallRecord(
-                    provider="qcc_mcp", operation=tool, outcome="error", status_code=status
-                )
+                ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="error", status_code=status)
             )
             self._emit(calls[-1])
             raise _QccResponseError(f"qcc_mcp {tool}: invalid JSON") from exc
 
-        calls.append(
-            ProviderCallRecord(
-                provider="qcc_mcp", operation=tool, outcome="ok", status_code=status
-            )
-        )
+        calls.append(ProviderCallRecord(provider="qcc_mcp", operation=tool, outcome="ok", status_code=status))
         self._emit(calls[-1])
         if not isinstance(payload, dict):
             raise _QccResponseError(f"qcc_mcp {tool}: unexpected response body")
