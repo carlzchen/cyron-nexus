@@ -243,9 +243,11 @@ def _tables_from_page(page: Any, page_no: int) -> tuple[list[ParsedTable], list[
         return [], []
     tables: list[ParsedTable] = []
     rects: list[Any] = []
-    for table in getattr(finder, "tables", []):
+    found = list(getattr(finder, "tables", []))
+    words = page.get_text("words") if found else []
+    for table in found:
         try:
-            extracted = _table_rows(page, table)
+            extracted = _table_rows(page, table, words)
         except Exception as exc:  # one broken table must not drop the rest
             logger.warning("table extraction failed: {}", type(exc).__name__)
             continue
@@ -258,20 +260,32 @@ def _tables_from_page(page: Any, page_no: int) -> tuple[list[ParsedTable], list[
     return tables, rects
 
 
-def _table_rows(page: Any, table: Any) -> list[list[Any]]:
-    """Cell text clipped from each cell's bbox in PDF reading order.
+def _table_rows(page: Any, table: Any, words: list[Any] | None = None) -> list[list[Any]]:
+    """Cell text rebuilt from the page's words in reading order, assigned to cells by bbox.
 
     ``Table.extract()`` re-sorts characters and, on real prospectuses, moves every punctuation mark to the end
-    of the cell ("1,500.00" -> "150000 , ."), corrupting amounts and ratios (X17). Falls back to ``extract()``
-    when the table carries no cell geometry.
+    of the cell ("1,500.00" -> "150000 , ."), corrupting amounts and ratios (X18). ``get_text("words")`` keeps
+    each word intact; it is read once per page (clipping per cell re-processed the whole page for every cell
+    and made a 400-page prospectus take hours). Falls back to ``extract()`` without cell geometry.
     """
     rows = getattr(table, "rows", None)
     if not rows:
         return list(table.extract())
-    return [
-        [str(page.get_text("text", clip=pymupdf.Rect(cell)) or "") if cell else None for cell in row.cells]
-        for row in rows
-    ]
+    if words is None:
+        words = page.get_text("words")
+    out: list[list[Any]] = []
+    for row in rows:
+        cells: list[Any] = []
+        for cell in row.cells:
+            if not cell:
+                cells.append(None)
+                continue
+            x0, y0, x1, y1 = cell
+            inside = [w for w in words if x0 <= (w[0] + w[2]) / 2 <= x1 and y0 <= (w[1] + w[3]) / 2 <= y1]
+            inside.sort(key=lambda w: (w[5], w[6], w[7]))  # block, line, word number = reading order
+            cells.append(" ".join(str(w[4]) for w in inside))
+        out.append(cells)
+    return out
 
 
 def _rectangular_cells(rows: list[list[Any]]) -> list[list[str]]:

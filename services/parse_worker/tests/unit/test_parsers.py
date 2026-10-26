@@ -181,22 +181,30 @@ def _raise_runtime() -> list[parsers.ParsedPage]:
     raise RuntimeError("mineru unavailable in this test")
 
 
-def test_table_cells_are_clipped_from_cell_bboxes_not_extract() -> None:
-    """X17: on real prospectuses Table.extract() moved punctuation to the cell end ("1,500.00" -> "150000 , .")."""
+def test_table_cells_are_rebuilt_from_words_not_extract() -> None:
+    """X18: on real prospectuses Table.extract() moved punctuation to the cell end ("1,500.00" -> "150000 , .")."""
     from types import SimpleNamespace
 
-    texts = {(0, 0, 10, 10): "宇阳实业", (10, 0, 20, 10): "1,500.00", (20, 0, 30, 10): "100.00"}
+    # (x0, y0, x1, y1, text, block, line, word)
+    words = [
+        (1, 1, 9, 9, "宇阳实业", 0, 0, 0),
+        (11, 1, 19, 9, "1,500.00", 0, 0, 1),
+        (21, 1, 25, 9, "39,691.0822", 0, 0, 2),
+        (26, 1, 29, 9, "万元", 0, 0, 3),
+    ]
+    calls: list[str] = []
 
     class _Page:
-        def get_text(self, kind: str, clip: pymupdf.Rect) -> str:
-            assert kind == "text"
-            return texts[(clip.x0, clip.y0, clip.x1, clip.y1)]
+        def get_text(self, kind: str) -> list:
+            calls.append(kind)
+            return words
 
     table = SimpleNamespace(
         rows=[SimpleNamespace(cells=[(0, 0, 10, 10), (10, 0, 20, 10), (20, 0, 30, 10), None])],
-        extract=lambda: [["宇阳实业", "150000 , .", "10000 .", None]],
+        extract=lambda: [["宇阳实业", "150000 , .", "396910822万元 , .", None]],
     )
-    assert parsers._table_rows(_Page(), table) == [["宇阳实业", "1,500.00", "100.00", None]]
+    assert parsers._table_rows(_Page(), table) == [["宇阳实业", "1,500.00", "39,691.0822 万元", None]]
+    assert calls == ["words"]  # the page is read once, not once per cell
 
 
 def test_table_without_cell_geometry_falls_back_to_extract() -> None:
