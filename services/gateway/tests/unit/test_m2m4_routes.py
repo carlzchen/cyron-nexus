@@ -214,6 +214,44 @@ def test_rate_limited_per_org_with_retry_after(monkeypatch: pytest.MonkeyPatch) 
     assert other_org.status_code == 200
 
 
+def test_rate_limit_middleware_blocks_only_the_exhausted_org(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import nexus_common.auth as auth_module
+
+    app = FastAPI()
+    app.add_middleware(middleware.RateLimitMiddleware, enabled=True)
+
+    @app.get("/api/v1/ping")
+    def ping() -> dict[str, str]:
+        return {"ok": "1"}
+
+    monkeypatch.setattr(
+        auth_module,
+        "verify_token",
+        lambda token: {"org_code": token, "sub": f"user-{token}"},
+    )
+    seen: dict[str, int] = {}
+
+    def take(key: str, rate: float, burst: int) -> int | None:
+        if key == "org:a":
+            seen[key] = seen.get(key, 0) + 1
+            return 2 if seen[key] > 1 else None
+        return None
+
+    monkeypatch.setattr(middleware, "_take", take)
+    client = TestClient(app)
+    headers_a = {"Authorization": "Bearer a"}
+    headers_b = {"Authorization": "Bearer b"}
+
+    assert client.get("/api/v1/ping", headers=headers_a).status_code == 200
+    limited = client.get("/api/v1/ping", headers=headers_a)
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "RATE_LIMITED"
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert client.get("/api/v1/ping", headers=headers_b).status_code == 200
+
+
 # --------------------------------------------------------------------------- AC5
 
 
