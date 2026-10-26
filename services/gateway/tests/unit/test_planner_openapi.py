@@ -28,7 +28,9 @@ def test_gateway_routes_equal_contract_operations() -> None:
     served = create_app().openapi()["paths"]
     have = {(m, p) for p, ops in served.items() for m in ops if m in METHODS and p.startswith("/api/v1")}
     assert want - have == set()
-    planned = {(m, "/api/v1" + p) for p, ops in contract["paths"].items() for m, op in ops.items() if m in METHODS}
+    planned = {
+        (m, "/api/v1" + p) for p, ops in contract["paths"].items() for m, op in ops.items() if m in METHODS
+    }
     assert have - planned == set()
 
 
