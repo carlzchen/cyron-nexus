@@ -23,7 +23,7 @@
 4. **契约有问题就停**。如果你发现契约、数据模型或任务描述有错、有矛盾、或者缺东西导致任务无法完成：不要绕过它，不要自己改。把问题、证据（文件和行号）和你建议的改法写进 `.pipeline/blocked.md`，然后停下。调度器会把它转给规划者。
 5. **每条验收标准至少一条单测**。任务条目的 `tests` 里列出的测试必须存在并通过；`edge_cases` 列出的每一项都要有测试。
 6. **测试要能和别的 worker 同时跑**。你和其他 worker 在同一台机器的不同目录里同时跑 `make ci`：不要写死端口、临时文件路径或共享数据库名，按 `docs/dev-setup.md` 的约定来。
-7. **开发中只跑自己的测试和 lint**：`uv run --all-packages --frozen pytest <你的测试文件>`、`uv run --all-packages --frozen ruff check <你的 owned_paths>`（前端：`cd web && npx vitest run <你的目录>`、`npx eslint <你的目录>`）。完整的 `make ci` 由调度器门禁统一跑（它会限制同时运行的数量，避免多个 worker 同时起测试容器把电脑压垮）。
+7. **开发中只跑自己的单元测试和 lint**（可能有几十上百个 worker 同时在跑：不要在开发中跑 `-m integration` 或任何会起容器的测试，集成测试统一由门禁按并发上限跑；门禁失败会把日志发回给你）：`uv run --all-packages --frozen pytest <你的测试文件>`、`uv run --all-packages --frozen ruff check <你的 owned_paths>`（前端：`cd web && npx vitest run <你的目录>`、`npx eslint <你的目录>`）。完整的 `make ci` 由调度器门禁统一跑（它会限制同时运行的数量，避免多个 worker 同时起测试容器把电脑压垮）。
 
 ## 分支、提交、PR
 

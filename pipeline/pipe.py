@@ -1219,7 +1219,7 @@ def main(argv=None) -> int:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--wave", type=int)
     g.add_argument("--only", help="只派这些任务，逗号分隔，例如 T03,T05")
-    p.add_argument("--parallel", type=int, help="同时运行的 worker 数（默认 3；worker 主要等模型 API，可开到 20）")
+    p.add_argument("--parallel", type=int, help="同时运行的 worker 数（默认 3；worker 只等模型 API、开发中只跑单元测试，可以等于本波任务数，上百也行）")
     p.add_argument("--gate-parallel", type=int, help="同时跑门禁（make ci）的数量，默认 3；受 CPU/内存/Docker 限制")
     p.add_argument("--restart", action="store_true", help="丢弃已有 worktree 和会话，从头开始")
     p.add_argument("--ignore-deps", action="store_true", help="不检查依赖是否已合并")
