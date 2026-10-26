@@ -420,9 +420,12 @@ def test_download_404_is_a_missing_file_not_a_crash(collector: BseCollector) -> 
     assert excinfo.value.code == "UPSTREAM_UNAVAILABLE"
 
 
-def test_get_collector_returns_bse_adapter() -> None:
-    assert isinstance(get_collector("bse"), BseCollector)
-    assert isinstance(get_collector("BSE"), BseCollector)
+def test_get_collector_keeps_bse_disabled_until_the_contract_changes() -> None:
+    """contracts/internal.yaml still declares bse (like hkex) as 501 NOT_IMPLEMENTED."""
+    with pytest.raises(NexusError) as excinfo:
+        get_collector("bse")
+
+    assert excinfo.value.code == "NOT_IMPLEMENTED"
 
 
 def test_get_collector_not_implemented_for_hkex() -> None:
