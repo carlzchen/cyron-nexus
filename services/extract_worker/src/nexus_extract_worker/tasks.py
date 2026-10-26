@@ -31,7 +31,7 @@ from nexus_extract_worker.service.planning import plan_extraction_chunks
 from nexus_extract_worker.service.quotes import pages_with_tables, verify_quote
 from nexus_extract_worker.service.resolution import ResolutionResult, resolve_entities
 
-TASK_VERSION = 1
+TASK_VERSION = 2  # v2 (X17): batched calls + prompt v2
 PROMPT_VERSION = contracts.PROMPT_VERSION
 
 
