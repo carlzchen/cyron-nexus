@@ -929,30 +929,91 @@ def ensure_main_guard(root: Path) -> None:
         say("已安装 main 分支提交保护钩子（规划者提交需设置 NEXUS_PLANNER_COMMIT=1）")
 
 
+#: DeepSeek list prices, CNY per 1M tokens at OFF-PEAK (api-docs.deepseek.com/zh-cn/quick_start/pricing, 2026-10-26).
+#: Peak = weekdays 09:00-12:00 and 14:00-18:00 Beijing time, billed at 2x. Reasoning tokens are billed as output.
+#: opencode's "input" excludes cache hits (calibrated: 2026-10-25 bill 18.32 CNY vs 17.73 computed).
+DEEPSEEK_PRICES_CNY: dict[str, dict[str, float]] = {
+    "deepseek-flash": {"cache_hit": 0.02, "input": 1.0, "output": 4.0},
+    "deepseek-v4-pro": {"cache_hit": 0.15, "input": 4.5, "output": 13.5},
+}
+BEIJING = __import__("datetime").timezone(__import__("datetime").timedelta(hours=8))
+
+
+def _price_key(model: str) -> str:
+    name = model.split("/")[-1]
+    return "deepseek-v4-pro" if "pro" in name else "deepseek-flash"
+
+
+def is_peak(ts_ms: int) -> bool:
+    """DeepSeek peak window in Beijing time (public holidays are not modelled: they only make the estimate high)."""
+    import datetime as _dt
+
+    t = _dt.datetime.fromtimestamp(ts_ms / 1000, BEIJING)
+    return t.weekday() < 5 and (9 <= t.hour < 12 or 14 <= t.hour < 18)
+
+
+def step_cost_cny(tokens: dict, model: str, ts_ms: int) -> float:
+    price = DEEPSEEK_PRICES_CNY[_price_key(model)]
+    factor = 2.0 if is_peak(ts_ms) else 1.0
+    cache = int((tokens.get("cache") or {}).get("read", 0))
+    out = int(tokens.get("output", 0)) + int(tokens.get("reasoning", 0))
+    cny = cache * price["cache_hit"] + int(tokens.get("input", 0)) * price["input"] + out * price["output"]
+    return factor * cny / 1e6
+
+
 def cmd_cost(args) -> int:
-    """Sum DeepSeek token usage per task from .pipeline/logs/<task>.log (opencode JSON step events)."""
+    """DeepSeek cost per task and per Beijing day from .pipeline/logs/<task>.log (opencode step_finish events).
+
+    Prices are CNY list prices with the peak/off-peak factor, so `--by-day` can be reconciled with the DeepSeek
+    bill (which is per Beijing day). Only worker sessions are in the logs: pre-reviews, the app's own LLM calls
+    and manual API calls appear on the bill but not here.
+    """
+    import datetime as _dt
+
     root = main_root()
     data = load_tasks(root)
     log_dir = root / STATE_DIR / "logs"
-    price = {k: float(os.environ.get(f"PIPELINE_PRICE_{k.upper()}", v)) for k, v in
-             {"input": 0.27, "output": 1.10, "cache_read": 0.07}.items()}  # USD per 1M tokens; override via env
-    pat = re.compile(r'"tokens":\{"input":(\d+),"output":(\d+),"reasoning":(\d+),"cache":\{"read":(\d+)')
-    tot_i = tot_o = tot_c = 0
-    tot_usd = 0.0
-    print(f"{'wave':<5}{'task':<6}{'input':>12}{'output':>10}{'cache_read':>12}{'USD':>9}")
+    default_model = DEFAULT_MODEL
+    rows = []
+    by_day: dict[str, list[float]] = {}
+    totals = [0, 0, 0, 0.0, 0]
     for t in sorted(data.get("tasks", []), key=lambda t: (t.get("wave", 0), str(t.get("id")))):
         f = log_dir / f"{t['id']}.log"
         if not f.exists():
             continue
-        i = o = c = 0
-        for m in pat.finditer(f.read_text(encoding="utf-8", errors="replace")):
-            i += int(m.group(1))
-            o += int(m.group(2)) + int(m.group(3))
-            c += int(m.group(4))
-        usd = (i * price["input"] + o * price["output"] + c * price["cache_read"]) / 1e6
-        tot_i, tot_o, tot_c, tot_usd = tot_i + i, tot_o + o, tot_c + c, tot_usd + usd
-        print(f"{t.get('wave', ''):<5}{t['id']:<6}{i:>12,}{o:>10,}{c:>12,}{usd:>9.2f}")
-    print(f"{'':<5}{'total':<6}{tot_i:>12,}{tot_o:>10,}{tot_c:>12,}{tot_usd:>9.2f}")
+        model = str(t.get("model") or default_model)
+        i = o = c = steps = 0
+        cny = 0.0
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            if '"step_finish"' not in line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            tok = (ev.get("part") or {}).get("tokens") or {}
+            ts = int(ev.get("timestamp") or 0)
+            step = step_cost_cny(tok, model, ts)
+            i += int(tok.get("input", 0))
+            o += int(tok.get("output", 0)) + int(tok.get("reasoning", 0))
+            c += int((tok.get("cache") or {}).get("read", 0))
+            cny += step
+            steps += 1
+            day = _dt.datetime.fromtimestamp(ts / 1000, BEIJING).strftime("%Y-%m-%d")
+            d = by_day.setdefault(day, [0.0, 0.0])
+            d[0 if not is_peak(ts) else 1] += step
+        rows.append((t.get("wave", ""), t["id"], t.get("complexity", ""), i, o, c, steps, cny))
+        totals = [totals[0] + i, totals[1] + o, totals[2] + c, totals[3] + cny, totals[4] + steps]
+    print(f"{'wave':<5}{'task':<6}{'cx':>3}{'input':>11}{'output':>10}{'cache_hit':>13}{'calls':>7}{'CNY':>8}")
+    for w, tid, cx, i, o, c, n, cny in rows:
+        print(f"{w!s:<5}{tid:<6}{cx!s:>3}{i:>11,}{o:>10,}{c:>13,}{n:>7}{cny:>8.2f}")
+    print(f"{'':<5}{'total':<6}{'':>3}{totals[0]:>11,}{totals[1]:>10,}{totals[2]:>13,}{totals[4]:>7}{totals[3]:>8.2f}")
+    if rows:
+        print(f"平均每个任务 {totals[3] / len(rows):.2f} 元；缓存命中占 token {totals[2] / max(1, sum(totals[:3])):.0%}")
+    if getattr(args, "by_day", False):
+        print("\n按北京时间日期（对账用；账单还包括初审、应用自身调用等不在日志里的部分）")
+        for day, (off, peak) in sorted(by_day.items()):
+            print(f"  {day}  闲时 {off:6.2f}  高峰 {peak:6.2f}  合计 {off + peak:6.2f} 元")
     return 0
 
 
@@ -1168,7 +1229,8 @@ def main(argv=None) -> int:
     worker_opts(p)
     p.set_defaults(fn=cmd_fix)
 
-    p = sub.add_parser("cost", help="按任务统计 DeepSeek token 用量和估算费用（读 .pipeline/logs）")
+    p = sub.add_parser("cost", help="按任务统计 DeepSeek token 用量和费用（人民币标价，含高峰/闲时）")
+    p.add_argument("--by-day", action="store_true", help="按北京时间日期汇总，用来和 DeepSeek 账单对账")
     p.set_defaults(fn=cmd_cost)
 
     p = sub.add_parser("status", help="查看所有任务的 issue / PR / CI 状态")
