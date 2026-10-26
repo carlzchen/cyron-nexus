@@ -227,7 +227,12 @@ class FactIndex:
             # A port that only knows ``facts`` may still surface registry rows under the
             # ``registry:<kind>`` fact kind (used by simple fakes).
             return [
-                RegistryFactView(fact_kind=fact_kind, payload=fact.payload, entity_id=fact.object_id or fact.subject_id, id=fact.id)
+                RegistryFactView(
+                    fact_kind=fact_kind,
+                    payload=fact.payload,
+                    entity_id=fact.object_id or fact.subject_id,
+                    id=fact.id,
+                )
                 for fact in self._port.facts(kind)
             ]
         return self._port.facts(kind)
@@ -251,7 +256,9 @@ class FactIndex:
     def registry(self, fact_kind: str) -> tuple[RegistryFactView, ...]:
         """Registry rows of one fact kind (``basic``, ``change_record``…)."""
         return tuple(
-            item for item in self.verified(f"{REGISTRY_PREFIX}{fact_kind}") if isinstance(item, RegistryFactView)
+            item
+            for item in self.verified(f"{REGISTRY_PREFIX}{fact_kind}")
+            if isinstance(item, RegistryFactView)
         )
 
     def registry_for(self, fact_kind: str, entity_id: UUID) -> tuple[RegistryFactView, ...]:
@@ -378,9 +385,7 @@ def fact_entities(index: FactIndex, kind: str, group: frozenset[UUID]) -> frozen
     return frozenset(entities)
 
 
-def officer_entries(
-    index: FactIndex, group: frozenset[UUID]
-) -> Iterator[tuple[FactView, UUID]]:
+def officer_entries(index: FactIndex, group: frozenset[UUID]) -> Iterator[tuple[FactView, UUID]]:
     """Yield ``(officer fact, person entity)`` for facts whose employer is in the issuer group."""
     for fact in index.verified("officer"):
         other, issuer_side = _other_side(fact, group)
@@ -810,7 +815,4 @@ def build_entity_sets(
     today: date | None = None,
 ) -> EntitySets:
     """Convenience wrapper: build the fact index and compute all entity sets."""
-    return compute_entity_sets(
-        FactIndex(facts), graph, facts.issuer_entity_id(), thresholds, today=today
-    )
-
+    return compute_entity_sets(FactIndex(facts), graph, facts.issuer_entity_id(), thresholds, today=today)

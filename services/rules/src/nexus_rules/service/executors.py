@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from itertools import combinations
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from nexus_contracts.generated.internal import (
@@ -862,9 +862,7 @@ def _approx_suffix(ctx: ExecContext, notes: Mapping[str, Any]) -> str:
     return ""
 
 
-def _targets_with_edges(
-    ctx: ExecContext, targets: Iterable[UUID]
-) -> tuple[set[UUID], dict[str, int]]:
+def _targets_with_edges(ctx: ExecContext, targets: Iterable[UUID]) -> tuple[set[UUID], dict[str, int]]:
     """Which targets have any graph edge, plus the provider counts of those edges."""
     target_set = set(targets)
     with_data: set[UUID] = set()
@@ -912,7 +910,9 @@ def _office_tenure_detail(ctx: ExecContext, person: UUID, lookback_months: int) 
         employer = str(fact.payload.get("company_name") or employer)
         end = as_date(fact.payload.get("term_end"))
         if end is not None:
-            positions = f"{positions}（任职至 {end.isoformat()}）" if positions else f"任职至 {end.isoformat()}"
+            positions = (
+                f"{positions}（任职至 {end.isoformat()}）" if positions else f"任职至 {end.isoformat()}"
+            )
     if not positions:
         positions = "担任董事、监事或最高行政人员"
     return f"{positions} — {employer}"
@@ -937,9 +937,7 @@ def _substantial_share_detail(ctx: ExecContext, target: UUID) -> str:
     return f"直接或间接持股 {_pct(ratio)}%"
 
 
-def _connected_subject(
-    ctx: ExecContext, target: UUID
-) -> tuple[UUID, str, tuple[UUID, ...], int] | None:
+def _connected_subject(ctx: ExecContext, target: UUID) -> tuple[UUID, str, tuple[UUID, ...], int] | None:
     """Find the connected person (and evidence) behind ``target`` for HK-03 联系人."""
     control_ratio = threshold_decimal(ctx.thresholds, "control_ratio", "0.30")
     for person in sorted(ctx.sets.connected_persons, key=str):
@@ -950,9 +948,7 @@ def _connected_subject(
             other = edge.dst if edge.src == person else edge.src
             if other == target:
                 return person, "已披露的家族成员", (), 1
-        result = find_paths(
-            ctx.graph, [person], target, max_hops=2, rel_types=["HOLDS"], include_weak=False
-        )
+        result = find_paths(ctx.graph, [person], target, max_hops=2, rel_types=["HOLDS"], include_weak=False)
         candidates = [path for path in result.paths if (_last_ratio(path) or Decimal(0)) >= control_ratio]
         if candidates:
             best = min(candidates, key=lambda item: (item.hops, len(item.steps)))
@@ -1057,9 +1053,7 @@ def _connected_voting(
     """Sum of a connected person's direct/indirect voting power in ``target`` ≥ ``minimum``."""
     best: tuple[Decimal, UUID, FoundPath] | None = None
     for person in sorted(ctx.sets.connected_persons, key=str):
-        result = find_paths(
-            ctx.graph, [person], target, max_hops=2, rel_types=["HOLDS"], include_weak=False
-        )
+        result = find_paths(ctx.graph, [person], target, max_hops=2, rel_types=["HOLDS"], include_weak=False)
         total = Decimal(0)
         for path in result.paths:
             product = _path_ratio_product(path)
@@ -1098,9 +1092,7 @@ def _period_covers(period_text: str, years: set[int]) -> bool:
     return any(str(year) in period_text for year in years)
 
 
-def _is_disclosed(
-    ctx: ExecContext, disclosure_kind: str, counterparty: UUID, years: set[int]
-) -> bool:
+def _is_disclosed(ctx: ExecContext, disclosure_kind: str, counterparty: UUID, years: set[int]) -> bool:
     counterparty_name = _name(ctx, counterparty)
     for fact in ctx.index.verified(disclosure_kind):
         other = counterparty_id(fact, ctx.group)
@@ -1136,7 +1128,9 @@ def _exec_disclosure_gap(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
         # not_disclosed: everything connected is treated as an undisclosed connected transaction.
     outcome.targets_with_data = len(pairs)
 
-    for (subject_id, object_id), origin in sorted(pairs.items(), key=lambda item: (str(item[0][0]), str(item[0][1]))):
+    for (subject_id, object_id), origin in sorted(
+        pairs.items(), key=lambda item: (str(item[0][0]), str(item[0][1]))
+    ):
         years = _transaction_years(ctx, object_id)
         if rows and _is_disclosed(ctx, disclosure_kind, object_id, years):
             continue
@@ -1203,7 +1197,9 @@ def _exec_counterparty_condition(rule: Rule, ctx: ExecContext) -> ExecutionOutco
     params = rule.params
     check = str(params["check"])
     targets = set(ctx.sets.get(str(params["targets"])))
-    lookback_years = int(params.get("lookback_years") or threshold_decimal(ctx.thresholds, "deregistered_lookback_years", "3"))
+    lookback_years = int(
+        params.get("lookback_years") or threshold_decimal(ctx.thresholds, "deregistered_lookback_years", "3")
+    )
     established_within = int(
         params.get("established_within_months")
         or threshold_decimal(ctx.thresholds, "newly_established_months", "12")
@@ -1271,15 +1267,17 @@ def _exec_counterparty_condition(rule: Rule, ctx: ExecContext) -> ExecutionOutco
 
         elif check == "newly_established":
             established = as_date(basic.payload.get("established_on")) if basic is not None else None
-            transactions = [(fact, year) for fact, year in _transactions_for(ctx, target) if year is not None]
-            if established is None or not transactions:
+            new_transactions: list[tuple[FactView, int]] = [
+                (fact, year) for fact, year in _transactions_for(ctx, target) if year is not None
+            ]
+            if established is None or not new_transactions:
                 continue
-            earliest_year = min(year for _, year in transactions)
+            earliest_year = min(year for _, year in new_transactions)
             months = (earliest_year - established.year) * 12 + (12 - established.month)
             if months > established_within:
                 continue
             share = None
-            for fact, year in transactions:
+            for fact, year in new_transactions:
                 if year != earliest_year:
                     continue
                 ratio = ratio_of(fact.payload.get("share"))
@@ -1288,7 +1286,7 @@ def _exec_counterparty_condition(rule: Rule, ctx: ExecContext) -> ExecutionOutco
             if share is None or share < min_share:
                 continue
             detail = f"成立于 {established.isoformat()}，{earliest_year} 年交易占比 {_pct(share)}%"
-            fact_ids = tuple(fact.id for fact, year in transactions if year == earliest_year)
+            fact_ids = tuple(fact.id for fact, year in new_transactions if year == earliest_year)
             outcome.hits.append(
                 Hit(
                     rule_id=rule.id,
@@ -1434,7 +1432,9 @@ def _bank_offsetting(
     params: Mapping[str, Any],
     seen: set[tuple[UUID, UUID]],
 ) -> None:
-    window = int(params.get("window_days") or threshold_decimal(ctx.thresholds, "offset_window_workdays", "5"))
+    window = int(
+        params.get("window_days") or threshold_decimal(ctx.thresholds, "offset_window_workdays", "5")
+    )
     tolerance = as_decimal(params.get("ratio_threshold")) or threshold_decimal(
         ctx.thresholds, "offset_amount_tolerance", "0.05"
     )
@@ -1652,20 +1652,20 @@ def _exec_terms_deviation(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
             outcome.data_insufficient += len(items)
             continue
         if field_name == "settlement":
-            values = [str(fact.payload.get("settlement") or "") for fact in items]
-            filled = [value for value in values if value]
+            settlements = [str(fact.payload.get("settlement") or "") for fact in items]
+            filled = [settlement for settlement in settlements if settlement]
             if len(filled) < min_samples:
                 outcome.data_insufficient += len(items)
                 continue
-            mode = max(set(filled), key=values.count)
+            mode = max(set(filled), key=settlements.count)
             outcome.targets_with_data += len(items)
-            for fact, value in zip(items, values, strict=False):
-                if not value or value == mode:
+            for fact, settlement in zip(items, settlements, strict=False):
+                if not settlement or settlement == mode:
                     continue
                 ref = _term_contract_ref(ctx, fact)
                 if ref is None:
                     continue
-                detail = f"结算方式「{value}」与同类多数「{mode}」不一致"
+                detail = f"结算方式「{settlement}」与同类多数「{mode}」不一致"
                 outcome.hits.append(
                     Hit(
                         rule_id=rule.id,
@@ -1683,10 +1683,10 @@ def _exec_terms_deviation(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
 
         pairs: list[tuple[FactView, Decimal, tuple[str, str]]] = []
         for fact in items:
-            value, unit = _term_value(fact, field_name)
-            if value is None:
+            numeric, unit = _term_value(fact, field_name)
+            if numeric is None:
                 continue
-            pairs.append((fact, value, unit))
+            pairs.append((fact, numeric, unit))
         units = {unit for _, _, unit in pairs}
         if units and len(units) > 1:
             outcome.notes.setdefault("unit_mismatch", []).append(key)
@@ -1695,21 +1695,21 @@ def _exec_terms_deviation(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
         if len(pairs) < min_samples:
             outcome.data_insufficient += len(items)
             continue
-        median = statistics.median(value for _, value, _ in pairs)
+        median = statistics.median(numeric for _, numeric, _ in pairs)
         outcome.targets_with_data += len(items)
-        for fact, value, _unit in pairs:
+        for fact, numeric, _unit in pairs:
             if median == 0:
                 continue
-            deviation = abs(value - median) / abs(median)
+            deviation = abs(numeric - median) / abs(median)
             if deviation <= max_deviation:
                 continue
             ref = _term_contract_ref(ctx, fact)
             if ref is None:
                 continue
             label = {"unit_price": "单价", "credit_days": "信用期"}.get(field_name, field_name)
-            sign = "+" if value > median else "-"
+            sign = "+" if numeric > median else "-"
             detail = (
-                f"{label} {_fmt_decimal(value)}，同类中位数 {_fmt_decimal(median)}"
+                f"{label} {_fmt_decimal(numeric)}，同类中位数 {_fmt_decimal(median)}"
                 f"（偏离 {sign}{_pct(deviation)}%）"
             )
             outcome.hits.append(
@@ -1774,7 +1774,9 @@ def _exec_address_overlap(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
     rows = [row for row in ctx.index.registry("basic") if row.entity_id is not None]
     for row in rows:
         _count_layer(outcome, row.provider)
-    candidates: dict[UUID, RegistryFactView] = {row.entity_id: row for row in rows if row.entity_id is not None}
+    candidates: dict[UUID, RegistryFactView] = {
+        row.entity_id: row for row in rows if row.entity_id is not None
+    }
     _ensure_nodes(ctx, candidates)
 
     for fact in visits:
@@ -1794,9 +1796,7 @@ def _exec_address_overlap(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
             if matched is None:
                 continue
             subject_ref = _entity_ref(ctx, matched)
-            object_ref = (
-                _entity_ref(ctx, visit_subject) if visit_subject is not None else subject_ref
-            )
+            object_ref = _entity_ref(ctx, visit_subject) if visit_subject is not None else subject_ref
             detail = f"走访地址与 {subject_ref.name} 的注册地址一致"
         else:
             if len(raw) < min_name_length:
@@ -1815,9 +1815,7 @@ def _exec_address_overlap(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
             if matched is None:
                 continue
             subject_ref = _entity_ref(ctx, matched)
-            object_ref = (
-                _entity_ref(ctx, visit_subject) if visit_subject is not None else subject_ref
-            )
+            object_ref = _entity_ref(ctx, visit_subject) if visit_subject is not None else subject_ref
             detail = f"走访记录中的「{raw}」与图谱实体 {subject_ref.name} 同名"
         outcome.targets_with_data += 1
         outcome.hits.append(
@@ -1863,9 +1861,13 @@ def _exec_ubo(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
     roots: set[UUID] = set()
     for name in params.get("root_sets") or ["issuer"]:
         roots |= ctx.sets.get(str(name))
-    threshold = as_decimal(params.get("threshold")) or threshold_decimal(ctx.thresholds, "ubo_threshold", "0.25")
+    threshold = as_decimal(params.get("threshold")) or threshold_decimal(
+        ctx.thresholds, "ubo_threshold", "0.25"
+    )
     max_hops = int(params.get("max_hops") or threshold_decimal(ctx.thresholds, "max_hops", "10"))
-    treat_cycle_as = str(params.get("treat_cycle_as") or "approximate")
+    treat_cycle_as: Literal["approximate", "truncate"] = (
+        "truncate" if str(params.get("treat_cycle_as") or "") == "truncate" else "approximate"
+    )
     control_kinds = [str(kind) for kind in params.get("control_kinds") or []]
     fallback = str(params.get("fallback") or "none")
 
@@ -1889,7 +1891,9 @@ def _exec_ubo(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
             )
         )
         outcome.notes["incomplete"] = bool(outcome.notes.get("incomplete")) or result.incomplete
-        outcome.notes["cycles_truncated"] = bool(outcome.notes.get("cycles_truncated")) or result.cycles_truncated
+        outcome.notes["cycles_truncated"] = (
+            bool(outcome.notes.get("cycles_truncated")) or result.cycles_truncated
+        )
         for provider, count in result.layers.items():
             outcome.layers[provider] = outcome.layers.get(provider, 0) + count
         outcome.targets_with_data += 1
@@ -1959,7 +1963,9 @@ def _exec_ubo(rule: Rule, ctx: ExecContext) -> ExecutionOutcome:
     return outcome
 
 
-def _control_people(ctx: ExecContext, kinds: Iterable[str]) -> list[tuple[UUID, str, str, str, tuple[UUID, ...]]]:
+def _control_people(
+    ctx: ExecContext, kinds: Iterable[str]
+) -> list[tuple[UUID, str, str, str, tuple[UUID, ...]]]:
     wanted = set(kinds)
     found: list[tuple[UUID, str, str, str, tuple[UUID, ...]]] = []
     seen: set[tuple[UUID, str]] = set()
@@ -2011,9 +2017,7 @@ def _control_people(ctx: ExecContext, kinds: Iterable[str]) -> list[tuple[UUID, 
     return found
 
 
-def _ubo_senior_fallback(
-    rule: Rule, ctx: ExecContext, outcome: ExecutionOutcome, suffix: str
-) -> None:
+def _ubo_senior_fallback(rule: Rule, ctx: ExecContext, outcome: ExecutionOutcome, suffix: str) -> None:
     allowed = {"chairman", "ceo", "cfo", "director"}
     issuer_ref = _issuer_ref(ctx)
     seen: set[UUID] = set()

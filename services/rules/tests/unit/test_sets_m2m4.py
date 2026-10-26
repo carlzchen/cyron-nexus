@@ -96,7 +96,8 @@ class FakeGraph:
         edges = [
             item
             for item in self._edges
-            if (item.src in ids or item.dst in ids) and (allowed is None or str(item.rel_type.root) in allowed)
+            if (item.src in ids or item.dst in ids)
+            and (allowed is None or str(item.rel_type.root) in allowed)
         ]
         node_ids = set(ids) | {item.src for item in edges} | {item.dst for item in edges}
         return NeighborResult(
@@ -138,7 +139,9 @@ def fact(
     verify: str = "verified",
     **payload: Any,
 ) -> FactView:
-    return FactView(kind=kind, payload=payload, subject_id=subject_id, object_id=object_id, verify_status=verify)
+    return FactView(
+        kind=kind, payload=payload, subject_id=subject_id, object_id=object_id, verify_status=verify
+    )
 
 
 def holder(person: UUID, held: UUID = ISSUER, ratio: str | None = "0.20", **extra: Any) -> FactView:
@@ -320,7 +323,9 @@ def test_contract_visit_and_ubo_target_sets() -> None:
 def test_unverified_facts_never_enter_the_new_sets() -> None:
     facts = [
         holder(A, ratio="0.20", verify="unverified"),
-        fact("underwriter", UNDERWRITER, ISSUER, verify="unverified", institution_name="保荐人", role="sponsor"),
+        fact(
+            "underwriter", UNDERWRITER, ISSUER, verify="unverified", institution_name="保荐人", role="sponsor"
+        ),
     ]
     sets = sets_for(facts)
 

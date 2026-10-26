@@ -205,7 +205,9 @@ class FakeGraph:
                         )
                     else:
                         queue.append((nxt, new_steps))
-        return PathQueryResult(paths=paths, backend=GraphBackend.model_validate("pg_snapshot"), truncated=False)
+        return PathQueryResult(
+            paths=paths, backend=GraphBackend.model_validate("pg_snapshot"), truncated=False
+        )
 
     def neighbors(self, query: NeighborQuery) -> NeighborResult:
         ids = set(query.entity_ids)
@@ -213,7 +215,8 @@ class FakeGraph:
         edges = [
             item
             for item in self._edges
-            if (item.src in ids or item.dst in ids) and (allowed is None or str(item.rel_type.root) in allowed)
+            if (item.src in ids or item.dst in ids)
+            and (allowed is None or str(item.rel_type.root) in allowed)
         ]
         node_ids = set(ids) | {item.src for item in edges} | {item.dst for item in edges}
         return NeighborResult(
@@ -247,7 +250,9 @@ def node(entity_id: UUID, name: str, kind: str = "company") -> GraphNode:
     )
 
 
-def edge(src: UUID, dst: UUID, rel: str, *, ratio: str | None = None, provider: str = "document") -> GraphEdge:
+def edge(
+    src: UUID, dst: UUID, rel: str, *, ratio: str | None = None, provider: str = "document"
+) -> GraphEdge:
     props: dict[str, Any] = {"ratio": ratio} if ratio is not None else {}
     return GraphEdge(
         edge_key=uuid4().hex * 2,
@@ -508,7 +513,9 @@ def test_cn_06_not_hit_for_an_older_company_or_a_tiny_share() -> None:
     ]
     registry_rows = [
         registry("basic", old, name="老客户", status="active", established_on="2010-01-01"),
-        registry("basic", small, name="小客户", status="active", established_on=TODAY.replace(day=1).isoformat()),
+        registry(
+            "basic", small, name="小客户", status="active", established_on=TODAY.replace(day=1).isoformat()
+        ),
     ]
 
     result = run(
@@ -876,7 +883,9 @@ def test_internal_transfer_legs_can_be_included_explicitly() -> None:
             ),
         ],
     )
-    rule = custom_rule("PV-01", "bank_pattern", {"pattern": "offsetting_flows", "exclude_paired_transfers": False})
+    rule = custom_rule(
+        "PV-01", "bank_pattern", {"pattern": "offsetting_flows", "exclude_paired_transfers": False}
+    )
 
     outcome = execute(rule, context(facts, FakeGraph(nodes=[node(INTERNAL_COUNTERPARTY, "内部账户")])))
 
@@ -925,7 +934,9 @@ def test_no_bank_data_is_insufficient_not_not_found() -> None:
 # --------------------------------------------------------------------------- AC4: PV-06
 
 
-def contract(counterparty: UUID, name: str, price: str, *, subject: str = "钢材", unit: str = "元/吨") -> FactView:
+def contract(
+    counterparty: UUID, name: str, price: str, *, subject: str = "钢材", unit: str = "元/吨"
+) -> FactView:
     return fact(
         "contract_term",
         ISSUER,
@@ -964,7 +975,9 @@ def test_pv_06_flags_only_the_outlier_contract() -> None:
 def test_pv_06_small_sample_is_data_insufficient() -> None:
     """AC4: fewer than min_samples comparable contracts → data_insufficient."""
     rule_set = ruleset(CN_PRIVATE)
-    facts = FakeFacts(ISSUER, [contract(CONTRACT_A, "合同方A", "100"), contract(CONTRACT_B, "合同方B", "180")])
+    facts = FakeFacts(
+        ISSUER, [contract(CONTRACT_A, "合同方A", "100"), contract(CONTRACT_B, "合同方B", "180")]
+    )
 
     result = run(rule_set, facts, FakeGraph(), ["PV-06"])
 
@@ -1175,11 +1188,19 @@ def test_kyb_02_lists_controllers_without_25_percent() -> None:
                 proxy_name="受托人",
                 basis_text="表决权委托",
             ),
-            fact("concert_party", P_CONCERT, SHAREHOLDER, parties=["一致行动甲", "一致行动乙"], basis_text="一致行动协议"),
+            fact(
+                "concert_party",
+                P_CONCERT,
+                SHAREHOLDER,
+                parties=["一致行动甲", "一致行动乙"],
+                basis_text="一致行动协议",
+            ),
         ],
         registry=_kyb_registry(),
     )
-    graph = FakeGraph(ubo=ubo_result(), nodes=[node(P_CONCERT, "一致行动甲", "person"), node(SHAREHOLDER, "股东")])
+    graph = FakeGraph(
+        ubo=ubo_result(), nodes=[node(P_CONCERT, "一致行动甲", "person"), node(SHAREHOLDER, "股东")]
+    )
 
     result = run(rule_set, facts, graph, ["KYB-02"])
     found = hits(result, "KYB-02")
