@@ -130,9 +130,12 @@ def is_protected(path: str) -> bool:
 def check_paths(changed: list[str], task: dict) -> list[str]:
     """返回越界改动的说明列表；空列表表示没问题。"""
     allowed = list(task.get("owned_paths", [])) + list(task.get("allow_paths", []))
+    # planner_delegate: a planning task (contracts, migrations, plans) the planner hands to a worker and
+    # reviews itself; it may write protected paths, but only the ones it lists explicitly.
+    delegate = bool(task.get("planner_delegate"))
     problems = []
     for f in changed:
-        if is_protected(f):
+        if is_protected(f) and not (delegate and any(path_matches(f, p) for p in allowed)):
             problems.append(f"{f}（受保护路径，只有规划者能改）")
         elif not any(path_matches(f, p) for p in allowed):
             problems.append(f"{f}（不在本任务的 owned_paths / allow_paths 里）")
@@ -216,7 +219,7 @@ def validate(data: dict, root: Path | None = None) -> tuple[list[str], list[str]
                 if p.startswith("/") or ".." in Path(p).parts or p.startswith("./"):
                     errors.append(f"{tid}: {key} 里的 {p!r} 必须是仓库内的相对路径（不能以 / 或 ./ 开头，不能含 ..）。")
                 for prot in PROTECTED:
-                    if patterns_overlap(p, prot):
+                    if patterns_overlap(p, prot) and not t.get("planner_delegate"):
                         errors.append(f"{tid}: {key} 里的 {p!r} 覆盖了受保护路径 {prot!r}。")
                         break
 

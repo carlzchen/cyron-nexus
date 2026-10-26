@@ -992,6 +992,7 @@ tasks:
   - id: T30
     title: M2–M4 契约、迁移、实施计划与任务拆分（规划者委托）
     wave: 6
+    planner_delegate: true
     complexity: 9
     risk: high
     depends_on: [T29]
