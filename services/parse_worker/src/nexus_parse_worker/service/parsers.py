@@ -245,7 +245,7 @@ def _tables_from_page(page: Any, page_no: int) -> tuple[list[ParsedTable], list[
     rects: list[Any] = []
     for table in getattr(finder, "tables", []):
         try:
-            extracted = table.extract()
+            extracted = _table_rows(page, table)
         except Exception as exc:  # one broken table must not drop the rest
             logger.warning("table extraction failed: {}", type(exc).__name__)
             continue
@@ -256,6 +256,22 @@ def _tables_from_page(page: Any, page_no: int) -> tuple[list[ParsedTable], list[
         tables.append(ParsedTable(page_no=page_no, cells=cells, header_rows=header_rows))
         rects.append(pymupdf.Rect(table.bbox))
     return tables, rects
+
+
+def _table_rows(page: Any, table: Any) -> list[list[Any]]:
+    """Cell text clipped from each cell's bbox in PDF reading order.
+
+    ``Table.extract()`` re-sorts characters and, on real prospectuses, moves every punctuation mark to the end
+    of the cell ("1,500.00" -> "150000 , ."), corrupting amounts and ratios (X17). Falls back to ``extract()``
+    when the table carries no cell geometry.
+    """
+    rows = getattr(table, "rows", None)
+    if not rows:
+        return list(table.extract())
+    return [
+        [str(page.get_text("text", clip=pymupdf.Rect(cell)) or "") if cell else None for cell in row.cells]
+        for row in rows
+    ]
 
 
 def _rectangular_cells(rows: list[list[Any]]) -> list[list[str]]:

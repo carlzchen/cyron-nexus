@@ -96,3 +96,17 @@ def test_empty_quote_is_unverified(quote: str) -> None:
 
 def test_reversed_page_range_is_normalized() -> None:
     assert verify_quote("公司控股股东为张伟先生", _PAGES, 4, 3) == ("verified", None)
+
+
+def test_table_quote_verifies_against_table_text_on_its_page() -> None:
+    """X17: page text excludes table regions, so table quotes are checked against the table cells."""
+    from types import SimpleNamespace
+
+    from nexus_extract_worker.service.quotes import pages_with_tables
+
+    pages = {44: "一、发行人设立情况"}
+    table = SimpleNamespace(page_start=44, page_end=44, cells=[["序号", "股东名称"], ["1", "宇阳实业"]])
+    window = pages_with_tables(pages, [table])
+    assert verify_quote("1 | 宇阳实业", window, 44).status == "verified"
+    assert verify_quote("1 | 宇阳实业", pages, 44).status == "unverified"
+    assert verify_quote("2 | 不存在", window, 44).status == "unverified"

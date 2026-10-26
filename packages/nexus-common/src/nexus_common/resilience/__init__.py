@@ -9,6 +9,8 @@ from collections.abc import Callable
 from typing import Any
 
 import pybreaker
+import redis
+from loguru import logger
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from nexus_common.config import get_settings
@@ -57,11 +59,19 @@ def breaker(name: str) -> pybreaker.CircuitBreaker:
         if existing is not None:
             return existing
         settings = get_settings()
-        storage = pybreaker.CircuitRedisStorage(
-            state=pybreaker.STATE_CLOSED,
-            redis_object=redis_client(),
-            namespace=f"{BREAKER_KEY_PREFIX}{name}",
-        )
+        storage: pybreaker.CircuitBreakerStorage
+        try:
+            storage = pybreaker.CircuitRedisStorage(
+                state=pybreaker.STATE_CLOSED,
+                redis_object=redis_client(),
+                namespace=f"{BREAKER_KEY_PREFIX}{name}",
+            )
+        except redis.RedisError as exc:
+            # Redis down must not take the upstream down with it: keep a per-process breaker instead.
+            logger.warning(
+                "breaker {}: redis unavailable ({}), using in-process state", name, type(exc).__name__
+            )
+            storage = pybreaker.CircuitMemoryStorage(pybreaker.STATE_CLOSED)
         cb = pybreaker.CircuitBreaker(
             fail_max=settings.breaker_fail_max,
             reset_timeout=settings.breaker_reset_timeout_s,

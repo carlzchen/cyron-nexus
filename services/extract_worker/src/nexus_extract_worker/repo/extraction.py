@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -42,6 +42,8 @@ class ExtractionContext:
     ocr_pages: set[int]
     sections: list[Section]
     tables: list[DocTable]
+    #: pages + table text, for quote verification (filled lazily by tasks._verify_pages).
+    verify_pages: dict[int, str] = field(default_factory=dict)
 
 
 def get_document(session: Session, document_id: uuid.UUID) -> Document | None:

@@ -28,7 +28,7 @@ from nexus_extract_worker.service.batching import batch_slices, slice_for_fact
 from nexus_extract_worker.service.merge import FACT_KINDS, RawFact, merge_facts
 from nexus_extract_worker.service.normalize import normalize_text
 from nexus_extract_worker.service.planning import plan_extraction_chunks
-from nexus_extract_worker.service.quotes import verify_quote
+from nexus_extract_worker.service.quotes import pages_with_tables, verify_quote
 from nexus_extract_worker.service.resolution import ResolutionResult, resolve_entities
 
 TASK_VERSION = 1
@@ -326,6 +326,12 @@ def _complete_batch(
     )
 
 
+def _verify_pages(context: Any) -> dict[int, str]:
+    if not context.verify_pages:
+        context.verify_pages = pages_with_tables(context.pages, context.tables)
+    return context.verify_pages
+
+
 def _facts_from_response(
     response: dict[str, Any],
     *,
@@ -386,7 +392,7 @@ def _facts_from_response(
             continue
 
         ocr = any(page in context.ocr_pages for page in range(page_start, page_end + 1))
-        check = verify_quote(quote, context.pages, page_start, page_end, ocr=ocr)
+        check = verify_quote(quote, _verify_pages(context), page_start, page_end, ocr=ocr)
         facts.append(
             RawFact(
                 kind=expected_kind,
@@ -604,7 +610,8 @@ def _persist_candidates(
     for candidate in resolution.candidates:
         a_id = entity_ids.get(candidate.entity_a_key)
         b_id = entity_ids.get(candidate.entity_b_key)
-        if a_id is None or b_id is None:
+        if a_id is None or b_id is None or a_id == b_id:
+            # Both keys resolved onto one existing entity: nothing left to review (entity_a_id < entity_b_id).
             continue
         private = candidate.entity_a_key in private_keys or candidate.entity_b_key in private_keys
         scope = org_id if private else None

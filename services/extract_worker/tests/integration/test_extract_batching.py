@@ -146,3 +146,24 @@ def test_facts_of_superseded_prospectus_versions_are_not_resolved(seed) -> None:
     with session_scope(org_id) as session:
         documents = {fact.document_id for fact in load_project_facts(session, project_id)}
     assert documents == {new_doc}
+
+
+def test_candidate_whose_two_keys_resolve_to_one_entity_is_skipped(seed) -> None:
+    """Real project 1004348: two resolution keys merged onto one existing entity broke entity_candidates CHECK."""
+    from types import SimpleNamespace
+
+    org_id = seed.org()
+    same = uuid.uuid4()
+    resolution = SimpleNamespace(
+        candidates=[
+            SimpleNamespace(entity_a_key="person:a", entity_b_key="person:b", kind="possibly_same_person")
+        ]
+    )
+    created = tasks._persist_candidates(
+        resolution,  # type: ignore[arg-type]
+        entity_ids={"person:a": same, "person:b": same},
+        private_keys=set(),
+        fact_ids={},
+        org_id=org_id,
+    )
+    assert created == 0

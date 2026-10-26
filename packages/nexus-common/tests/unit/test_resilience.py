@@ -301,3 +301,23 @@ def test_client_timeouts_come_from_settings(monkeypatch: pytest.MonkeyPatch) -> 
     assert exchange.timeout.read == EXCHANGE_READ_TIMEOUT_S
     override = client("sse", read_timeout_s=7.0)
     assert override.timeout.read == 7.0
+
+
+def test_breaker_falls_back_to_process_state_when_redis_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Final review: an unreachable Redis made breaker() raise, so MinerU was never called."""
+    import pybreaker
+    import redis
+
+    from nexus_common import resilience
+
+    def _down() -> redis.Redis:
+        raise redis.ConnectionError("connection refused")
+
+    monkeypatch.setattr(resilience, "redis_client", _down)
+    resilience.reset_breakers()
+    try:
+        cb = resilience.breaker("mineru")
+        assert isinstance(cb._state_storage, pybreaker.CircuitMemoryStorage)
+        assert resilience.call_with_breaker("mineru", lambda: "called") == "called"
+    finally:
+        resilience.reset_breakers()

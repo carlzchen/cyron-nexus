@@ -179,3 +179,50 @@ def test_printed_page_offset_zero_is_kept(monkeypatch) -> None:
 
 def _raise_runtime() -> list[parsers.ParsedPage]:
     raise RuntimeError("mineru unavailable in this test")
+
+
+def test_table_cells_are_clipped_from_cell_bboxes_not_extract() -> None:
+    """X17: on real prospectuses Table.extract() moved punctuation to the cell end ("1,500.00" -> "150000 , .")."""
+    from types import SimpleNamespace
+
+    texts = {(0, 0, 10, 10): "宇阳实业", (10, 0, 20, 10): "1,500.00", (20, 0, 30, 10): "100.00"}
+
+    class _Page:
+        def get_text(self, kind: str, clip: pymupdf.Rect) -> str:
+            assert kind == "text"
+            return texts[(clip.x0, clip.y0, clip.x1, clip.y1)]
+
+    table = SimpleNamespace(
+        rows=[SimpleNamespace(cells=[(0, 0, 10, 10), (10, 0, 20, 10), (20, 0, 30, 10), None])],
+        extract=lambda: [["宇阳实业", "150000 , .", "10000 .", None]],
+    )
+    assert parsers._table_rows(_Page(), table) == [["宇阳实业", "1,500.00", "100.00", None]]
+
+
+def test_table_without_cell_geometry_falls_back_to_extract() -> None:
+    from types import SimpleNamespace
+
+    table = SimpleNamespace(rows=[], extract=lambda: [["a", "b"]])
+    assert parsers._table_rows(object(), table) == [["a", "b"]]
+
+
+def test_real_table_keeps_thousand_separators_and_decimals(monkeypatch) -> None:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    rows = [["股东名称", "出资额（万元）", "持股比例（%）"], ["宇阳实业", "1,500.00", "100.00"]]
+    x0, y0, h, w = 72.0, 150.0, 20.0, 150.0
+    for r in range(len(rows) + 1):
+        page.draw_line((x0, y0 + r * h), (x0 + w * 3, y0 + r * h))
+    for c in range(4):
+        page.draw_line((x0 + c * w, y0), (x0 + c * w, y0 + h * len(rows)))
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            page.insert_text((x0 + c * w + 3, y0 + r * h + 14), value, fontsize=8, fontname="china-s")
+    data = doc.tobytes()
+    monkeypatch.setattr(parsers, "_parse_with_mineru", lambda _data: _raise_runtime())
+    monkeypatch.setattr(parsers, "_parse_with_docling", _raise_docling)
+
+    parsed = parsers.parse_pdf(data)
+
+    cells = [table.cells for page_ in parsed.pages for table in page_.tables]
+    assert cells == [rows]
