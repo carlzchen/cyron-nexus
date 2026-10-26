@@ -247,7 +247,7 @@ async def upload_private_documents(
                 f"{filename} exceeds the {settings.private_max_upload_bytes} byte limit",
             )
         digest = hashlib.sha256(data).hexdigest()
-        key = f"uploads/{batch_id}/{filename}"
+        key = f"uploads/{batch_id}/{uuid.uuid4()}/{filename}"
         storage.put_object(bucket, key, data, mime_type, sha256=digest)
         keys.append(key)
         prepared.append(
