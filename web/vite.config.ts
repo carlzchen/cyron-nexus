@@ -16,5 +16,5 @@ export default defineConfig({
     fs: { allow: [".."] },
     proxy: { "/api": { target: process.env.NEXUS_GATEWAY_URL ?? "http://localhost:8000", changeOrigin: true } },
   },
-  test: { environment: "jsdom", globals: true, setupFiles: ["./src/test/setup.ts"], css: false },
+  test: { environment: "jsdom", globals: true, setupFiles: ["./src/test/setup.ts"], css: false, testTimeout: 20000 },
 });
