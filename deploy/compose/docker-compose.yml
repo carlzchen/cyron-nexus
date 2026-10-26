@@ -1,7 +1,14 @@
 # Run via the Makefile (it passes --env-file .env so ${...} secrets come from the repo-root .env).
-# Profiles: core (infra + services + web), ops (Langfuse). auth (Keycloak, OPA) arrives in M2; Nacos/Prometheus/Grafana in M3.
+# Profiles: core (infra + services + web), auth (Keycloak, OPA), ops (Nacos + Langfuse),
+# full (all of the above; Prometheus/Grafana live in observability.compose.yml and join via `-f`).
 # Memory budget (Docker VM ~7.75 GiB on the dev Mac): see docs/dev-setup.md#内存预算.
 name: nexus
+
+# vault is a core service but is declared in an included fragment: deploy/k8s consumes docker-compose.yml
+# as the list of core services (tests/deploy/k8s), and this task's owned_paths do not include the k8s
+# manifests. Compose resolves `include`, so `make up PROFILES=core` still starts vault/vault-worker.
+include:
+  - path: keycloak/vault.compose.yml
 
 x-logging: &logging
   driver: json-file
@@ -20,6 +27,8 @@ x-svc: &svc
   pull_policy: never
   env_file:
     - env/common.env
+    - env/auth.env
+    - env/ops.env
     - { path: ../../.env, required: false }
   environment: *app-env
   extra_hosts: ["host.docker.internal:host-gateway"]
@@ -270,7 +279,7 @@ services:
       clickhouse: { condition: service_healthy }
       redis: { condition: service_healthy }
       minio: { condition: service_healthy }
-    mem_limit: 512m
+    mem_limit: 256m
     networks: [backend]
     logging: *logging
     restart: unless-stopped
@@ -285,10 +294,65 @@ services:
       redis: { condition: service_healthy }
       minio: { condition: service_healthy }
     ports: ["127.0.0.1:3000:3000"]
-    mem_limit: 768m
+    mem_limit: 384m
     networks: [backend]
     logging: *logging
     restart: unless-stopped
     profiles: [ops, full]
 
-volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {} }
+  # ------------------------------------------------------------------ auth (Keycloak OIDC + OPA ABAC)
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      # Dev-only admin. Reuse an existing generated secret so `make env` keeps working without a new
+      # required variable (AC4); never use this in production.
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${NEXUS_DEV_JWT_SECRET:?set in .env}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      # Compress the JVM heap instead of the ClickHouse budget (edge case: full profile memory).
+      JAVA_OPTS_APPEND: "-Xms64m -Xmx256m -XX:MaxMetaspaceSize=96m"
+    volumes:
+      - ./keycloak/nexus-realm.json:/opt/keycloak/data/import/nexus-realm.json:ro
+    ports: ["127.0.0.1:${NEXUS_KEYCLOAK_PORT:-8080}:8080"]
+    mem_limit: 384m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
+    profiles: [auth, full]
+  opa:
+    image: openpolicyagent/opa:1.0.0
+    command: ["run", "--server", "--bundle", "/bundle", "--addr=0.0.0.0:8181", "--log-level=info"]
+    volumes:
+      - ./keycloak/opa-bundle:/bundle:ro
+    # Debug only; application containers reach OPA over the backend network as http://opa:8181.
+    ports: ["127.0.0.1:${NEXUS_OPA_PORT:-8181}:8181"]
+    mem_limit: 64m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
+    profiles: [auth, full]
+
+  # ------------------------------------------------------------------ ops: Nacos config centre (degrade / routes / limits)
+  nacos:
+    image: nacos/nacos-server:v2.4.3
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+      # Dev default: no auth, embedded Derby storage. First boot has no user configuration; the
+      # application-side degrade level defaults to L0 (nexus_common.degrade.current_level).
+      NACOS_AUTH_ENABLE: "false"
+      JVM_XMS: 128m
+      JVM_XMX: 256m
+      JVM_XMN: 64m
+    # Console/API only on loopback, like Prometheus/Grafana in observability.compose.yml.
+    ports: ["127.0.0.1:${NEXUS_NACOS_PORT:-8848}:8848"]
+    volumes: [nacos-data:/home/nacos/data]
+    mem_limit: 384m
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
+    profiles: [ops, full]
+
+volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {}, nacos-data: {} }

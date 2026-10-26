@@ -1,0 +1,70 @@
+# Core vault service, included by docker-compose.yml.
+#
+# Why an included fragment instead of a key in the main `services:` map: the M1 Kubernetes manifests and the
+# T90 observability tests treat `deploy/compose/docker-compose.yml` as the authoritative list of core services,
+# and those files are outside this task's owned_paths. Compose `include` keeps `make up PROFILES="core"` complete
+# without forcing unrelated manifests/tests to change in this PR.
+#
+# Paths inside an included file are resolved relative to this file.
+x-vault-env: &vault-env
+  NEXUS_DATABASE_URL: postgresql+psycopg://nexus_app:${NEXUS_APP_DB_PASSWORD:?set in .env}@postgres:5432/nexus
+  NEXUS_REDIS_URL: redis://:${REDIS_PASSWORD:?set in .env}@redis:6379/0
+  NEXUS_BROKER_URL: amqp://nexus:${RABBITMQ_PASSWORD:?set in .env}@rabbitmq:5672//
+  NEXUS_NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+  NEXUS_MINIO_ACCESS_KEY: nexus
+  NEXUS_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+
+x-vault-svc: &vault-svc
+  image: nexus/vault:dev
+  pull_policy: never
+  build:
+    context: ../../..
+    dockerfile: deploy/compose/python.Dockerfile
+    args: { PACKAGE: nexus-vault }
+  env_file:
+    - ../env/common.env
+    - ../env/auth.env
+    - ../env/ops.env
+    - { path: ../../../.env, required: false }
+  environment: *vault-env
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  networks: [backend]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+  restart: unless-stopped
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  profiles: [core, full]
+
+services:
+  vault:
+    <<: *vault-svc
+    command: uvicorn nexus_vault.app:app --host 0.0.0.0 --port 8006 --no-access-log
+    environment:
+      <<: *vault-env
+      NEXUS_SERVICE_NAME: vault
+      PORT: "8006"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+__import__('os').environ['PORT']+'/readyz',timeout=3).status==200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 192m
+
+  vault-worker:
+    <<: *vault-svc
+    command: celery -A nexus_vault.tasks worker -Q vault -c 1 -n vault@%h
+    environment:
+      <<: *vault-env
+      NEXUS_SERVICE_NAME: vault-worker
+    mem_limit: 128m

@@ -1,0 +1,305 @@
+{
+  "realm": "nexus",
+  "displayName": "Cyron Nexus",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "roles": {
+    "realm": [
+      {
+        "name": "platform_admin",
+        "description": "Manage the platform; never read project content"
+      },
+      {
+        "name": "org_admin",
+        "description": "Manage users, project groups, thresholds and degradation for one organisation"
+      },
+      {
+        "name": "analyst",
+        "description": "Create projects and run checks inside the analyst's project groups"
+      },
+      {
+        "name": "reviewer",
+        "description": "Review red flags, candidate edges and approve exports"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "name": "broker-a",
+      "path": "/broker-a",
+      "subGroups": [
+        {
+          "name": "g1",
+          "path": "/broker-a/g1"
+        }
+      ]
+    },
+    {
+      "name": "bank-b",
+      "path": "/bank-b",
+      "subGroups": [
+        {
+          "name": "g2",
+          "path": "/bank-b/g2"
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "analyst-broker-a",
+      "enabled": true,
+      "email": "analyst@broker-a.test",
+      "emailVerified": true,
+      "firstName": "Broker A",
+      "lastName": "Analyst",
+      "attributes": {
+        "org_code": [
+          "broker-a"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nexus-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "analyst",
+        "reviewer"
+      ],
+      "groups": [
+        "/broker-a/g1"
+      ]
+    },
+    {
+      "username": "admin-bank-b",
+      "enabled": true,
+      "email": "admin@bank-b.test",
+      "emailVerified": true,
+      "firstName": "Bank B",
+      "lastName": "Admin",
+      "attributes": {
+        "org_code": [
+          "bank-b"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nexus-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "org_admin",
+        "reviewer"
+      ],
+      "groups": [
+        "/bank-b/g2"
+      ]
+    },
+    {
+      "username": "platform-admin",
+      "enabled": true,
+      "email": "platform-admin@nexus.test",
+      "emailVerified": true,
+      "firstName": "Platform",
+      "lastName": "Admin",
+      "attributes": {
+        "org_code": [
+          "platform"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nexus-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "platform_admin"
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "nexus-web",
+      "name": "Nexus web (authorization code + PKCE)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:5173/*",
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "org_code",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "org_code",
+            "claim.name": "org_code",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "claim.name": "groups",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "nexus-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "nexus",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "nexus-gateway",
+      "name": "Nexus gateway (confidential, client credentials)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "nexus-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "nexus",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "nexus-cli",
+      "name": "Nexus CLI / manual OIDC checks (public, direct grant)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "org_code",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "org_code",
+            "claim.name": "org_code",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "claim.name": "groups",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "nexus-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "nexus",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "nexus-internal",
+      "name": "Nexus internal services (confidential, client credentials)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "nexus-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "nexus",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}
