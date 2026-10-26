@@ -1,0 +1,21 @@
+# 中国建设银行交易流水（单金额列 + 借贷标志）。
+bank_code: ccb
+name: 中国建设银行
+version: 1
+mapping:
+  header_row: 1
+  columns:
+    txn_at: 交易日期
+    amount: 发生额
+    balance: 账户余额
+    counterparty_name: 对方账户名称
+    counterparty_account: 对方账号
+    summary: 摘要
+    direction_expr: 借贷标志
+  debit_credit: null
+  date_formats:
+    - "%Y-%m-%d"
+    - "%Y/%m/%d"
+    - "%Y%m%d"
+    - "%Y年%m月%d日"
+  amount_sign: as_is

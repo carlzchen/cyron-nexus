@@ -1,0 +1,20 @@
+# 招商银行交易流水（单金额列，负数表示支出）。
+bank_code: cmb
+name: 招商银行
+version: 1
+mapping:
+  header_row: 1
+  columns:
+    txn_at: 交易日期
+    amount: 交易金额
+    balance: 余额
+    counterparty_name: 对方户名
+    counterparty_account: 对方账号
+    summary: 摘要
+  debit_credit: null
+  date_formats:
+    - "%Y-%m-%d"
+    - "%Y/%m/%d"
+    - "%Y%m%d"
+    - "%Y年%m月%d日"
+  amount_sign: as_is

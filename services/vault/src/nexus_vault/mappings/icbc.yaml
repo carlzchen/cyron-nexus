@@ -1,0 +1,22 @@
+# 中国工商银行个人/企业账户交易明细（借方/贷方分列，无"方向"列）。
+# 列名与日期格式来自各行导出模板；新增银行按同样的结构放一个 YAML 即可。
+bank_code: icbc
+name: 中国工商银行
+version: 1
+mapping:
+  header_row: 1
+  columns:
+    txn_at: 记账日期
+    balance: 余额
+    counterparty_name: 对方户名
+    counterparty_account: 对方账号
+    summary: 摘要
+  debit_credit:
+    debit: 借方发生额
+    credit: 贷方发生额
+  date_formats:
+    - "%Y-%m-%d"
+    - "%Y/%m/%d"
+    - "%Y%m%d"
+    - "%Y年%m月%d日"
+  amount_sign: as_is
