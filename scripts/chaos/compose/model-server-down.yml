@@ -1,0 +1,13 @@
+# Chaos-drill override (T92): make model-server unreachable without touching the host process.
+#
+# model-server is a native host process (spec 8.3), so it cannot be stopped with docker compose. Pointing
+# parse-worker at a closed port produces the same client-side behaviour: the embed call fails, the
+# breaker records it, the parse keeps the chunks with embedding = NULL and records degradation level 1.
+#
+# Used only by scripts/chaos/scenarios.yaml#model-server-down:
+#   docker compose --env-file .env -f deploy/compose/docker-compose.yml \
+#     -f scripts/chaos/compose/model-server-down.yml up -d --no-deps --force-recreate parse-worker
+services:
+  parse-worker:
+    environment:
+      NEXUS_MODEL_SERVER_URL: http://127.0.0.1:9
