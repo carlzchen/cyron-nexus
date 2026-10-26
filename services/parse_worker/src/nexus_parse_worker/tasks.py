@@ -111,23 +111,31 @@ def _parse_document(document_id: uuid.UUID, org_uuid: uuid.UUID) -> dict[str, An
 
 
 def _persist_ocr(session: Any, document_id: uuid.UUID, org_id: uuid.UUID | None, outcome: OcrOutcome) -> None:
-    """Write one ``ocr_runs`` row per attempt and the final OCR metadata on every candidate page."""
+    """Write the OCR result; ``ocr_runs`` rows are only possible for institution-owned documents.
+
+    ``ocr_runs`` is a strict-org table (``org_id = app_org_id()``) while its trigger requires the row's
+    ``org_id`` to equal ``documents.org_id``. Public documents have ``documents.org_id IS NULL`` and are
+    processed in the platform session, so a platform OCR row would violate one of the two rules. Their
+    final result (including ``pages.ocr_chain``) is still persisted; only the per-attempt audit rows are
+    reserved for institution documents.
+    """
     if not outcome.candidates:
         return
-    run_repo = OcrRunRepo(session)
-    run_repo.retire_for_document(document_id)
-    for attempt in outcome.attempts:
-        run_repo.add_run(
-            document_id=document_id,
-            org_id=org_id,
-            page_no=attempt.page_no,
-            engine=attempt.engine,
-            status=attempt.status,
-            confidence=attempt.confidence,
-            duration_ms=attempt.duration_ms,
-            table_structure_ok=attempt.table_structure_ok,
-            error=attempt.error,
-        )
+    if org_id is not None:
+        run_repo = OcrRunRepo(session)
+        run_repo.retire_for_document(document_id)
+        for attempt in outcome.attempts:
+            run_repo.add_run(
+                document_id=document_id,
+                org_id=org_id,
+                page_no=attempt.page_no,
+                engine=attempt.engine,
+                status=attempt.status,
+                confidence=attempt.confidence,
+                duration_ms=attempt.duration_ms,
+                table_structure_ok=attempt.table_structure_ok,
+                error=attempt.error,
+            )
     page_repo = PageOcrRepo(session)
     for result in outcome.pages.values():
         page_repo.update_ocr(

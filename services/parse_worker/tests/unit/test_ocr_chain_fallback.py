@@ -201,6 +201,43 @@ def test_ac4_whole_chain_failure_marks_needs_manual_and_parse_partial(
     assert [row["error"] for row in _RunRepo.rows] == ["timeout", "importerror"]
 
 
+def test_public_document_keeps_page_metadata_without_ocr_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Public docs are platform rows; ocr_runs is strict-org, so only pages.ocr_chain is written."""
+    pages = _scan_pages()
+    parsed = ParsedDoc(pages=pages)
+    outcome = ocr.OcrOutcome(
+        candidates={2},
+        pages={
+            2: ocr.OcrPageResult(
+                page_no=2,
+                status="ok",
+                engine="mineru",
+                confidence=0.93,
+                structure_ok=True,
+                text="公开文档的扫描页文本。",
+                attempts=[ocr.OcrAttempt(2, "mineru", "ok", 0.93, 12, True)],
+            )
+        },
+    )
+    document = _Document(id=uuid.uuid4(), org_id=None)
+    _install_task_fakes(monkeypatch, document, parsed, outcome)
+
+    result = parse_tasks._parse_document(document.id, uuid.uuid4())
+
+    assert result["ocr_pages"] == 1
+    assert result["ocr_low_confidence"] == 0
+    assert result["ocr_failed"] == 0
+    assert _RunRepo.rows == []
+    assert _RunRepo.retired == []
+    page_no, update = _PageRepo.updates[0]
+    assert page_no == 2
+    assert update["text_source"] == "ocr"
+    assert update["ocr_engine"] == "mineru"
+    assert update["ocr_chain"] == [
+        {"engine": "mineru", "status": "ok", "confidence": 0.93, "duration_ms": 12}
+    ]
+
+
 def test_already_parsed_document_does_not_ocr_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """Edge case: a parsed document is returned as statistics; no OCR and no new ocr_runs rows."""
     document = _Document(id=uuid.uuid4(), org_id=None, parse_status="parsed", page_count=2)
