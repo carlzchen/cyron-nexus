@@ -2,7 +2,7 @@
 
 > 依据：`planning/spec.md` §24（M2/M3/M4）、`planning/architecture.md`、`planning/data-model.md`、
 > `planning/data-model-m2m4.md`、`contracts/`（本次新增/修改的契约）。
-> 任务清单：`planning/tasks-m2m4.yaml`（35 个任务，T31–T65）。本文件给每个任务的文件、接口和必须的测试。
+> 任务清单：`planning/tasks-m2m4.yaml`（37 个任务，T31–T67）。本文件给每个任务的文件、接口和必须的测试。
 
 ## 0. 本次提交改了什么（worker 开工前必读）
 
@@ -15,6 +15,7 @@
 | Celery | `contracts/tasks.yaml` | 5 个新任务；`parse.parse_document` 返回 3 个可选字段（version 不变） |
 | 类型 | `contracts/types/facts.schema.json`、`llm/extraction.schema.json`、`ruleset.schema.json` | 4 个新事实类型；7 个新 executor；11 个新实体集合；7 个 params 定义 |
 | 规则集 | `contracts/rulesets/*.yaml` | `cn_ipo` 升 1.1.0（+CN-05/06/07）；新增 `cn_private`、`hk_14a`、`hk_cornerstone`、`kyb_ubo` |
+| 分阶段 | `contracts/openapi.yaml` 的 `FactKind` | **仍只有 14 个 M1 类型**：4 个新类型已写进 `facts.schema.json` / `extraction.schema.json` / 0002 的 CHECK，但 openapi 枚举要等 **T67** 与两个 web 标签表（`Record<FactKind, string>`）一起扩，否则 `tsc` 直接失败（T30 不能改那两个 M1 页面） |
 | 生成物 | `contracts/python/.../generated/*.py`、`contracts/ts/api.d.ts` | `make contracts` 重新生成并提交 |
 | 真实样本 | `services/{ingest,registry}/tests/fixtures/{bse,hkex,gleif,akshare}/` | 2026-10-26 录制的真实响应 + README（URL、参数、坑、没录到的原因） |
 | 契约测试 | `contracts/tests/test_m2m4_contracts.py` | 规则集 schema、任务字段/不重叠/覆盖、迁移对称性、生成物、fixture |
@@ -48,6 +49,12 @@
 3. **AKShare 依赖**：`akshare` 不在 `uv.lock`，M2 的 AKShare 层改为直接调用 AKShare 同源的公开接口
    （`datacenter-web.eastmoney.com`，fixture 是该接口的真实响应）。不新增依赖；若以后加 akshare，
    只换 `providers/akshare.py` 内部实现。
+3b. **`FactKind` 分阶段**：4 个新事实类型已在 `types/facts.schema.json`、`types/llm/extraction.schema.json`、
+   0002 的 CHECK 里定稿，但 `contracts/openapi.yaml` 的 `FactKind` **仍是 14 个 M1 类型**——M1 的两个页面用
+   `Record<Schemas["FactKind"], string>` 做标签表（`web/src/pages/facts/index.tsx`、`web/src/pages/graph/elements.ts`），
+   枚举一扩 `tsc` 就报 TS2739，而这两个文件不在 T30 的路径里。**T67**（`planner_delegate`）一次性改
+   openapi + 生成物 + 两张标签表 + 清空 `contracts/tests/test_m2m4_contracts.py` 的 `STAGED_FACT_KINDS`。
+   在那之前，M3 的私有资料抽取（T54）、KYB（T57）、gateway 过滤（T59）、港股抽取（T66）都 depends_on T67。
 4. **vLLM / Docker Desktop K8s / LoRA 训练**需要用户本人操作（安装 `vllm-metal`、启用 K8s、跑训练）。
    对应任务都有降级路径，**没有这些条件也能用 fake 测试通过**。
 
@@ -55,8 +62,8 @@
 
 | wave | 任务 | 为什么在这一波 |
 |---|---|---|
-| 7（20） | T31–T49、T65 | 契约/迁移/fixture 已在本分支定稿；这些任务互不依赖，前端只用 MSW + 已生成的 TS 类型 |
-| 8（14） | T50–T62、T64 | 都要用 T31 的 ORM 模型/配置/错误码（或 T32/T36/T37/T38/T39/T40 的产出）。同一服务的 `app.py`/`tasks.py` 只归一个任务，其余任务只新增文件、测试里自建 FastAPI app 挂 router |
+| 7（21） | T31–T49、T65、T67 | 契约/迁移/fixture 已在本分支定稿；这些任务互不依赖，前端只用 MSW + 已生成的 TS 类型 |
+| 8（15） | T50–T62、T64、T66 | 都要用 T31 的 ORM 模型/配置/错误码（或 T32/T36/T37/T38/T39/T40 的产出）。同一服务的 `app.py`/`tasks.py` 只归一个任务，其余任务只新增文件、测试里自建 FastAPI app 挂 router |
 | 9（1） | T63 | agent 的 `app.py` + `tasks.py` 注册，必须等 T56/T61/T62 的模块存在 |
 
 依赖图（只列跨任务的真依赖）：
@@ -66,6 +73,7 @@ T31 ─┬─> T50 (opa_url)          T32 ─> T50/T59/T62
      ├─> T51..T62（模型/错误码）
      └─> T64
 T65 ─> T50/T52/T58/T61/T63（新任务的路由与熔断器名）
+T67 ─> T54/T57/T59/T66（FactKind 扩到 18 个后，这四个任务才能产出/读取新类型）
 T36 ─> T60（hkex 复用 adapters 的动态发现）
 T37 ─> T57（ubo executor 的端口）
 T38 ─> T52（provider 基类与 data 链顺序）
@@ -447,6 +455,26 @@ consumes：`eval/datasets/`、`eval_runs/eval_cases`。
 **Algorithm** 逐项与契约对齐（name → queue 双向一致；队列名必须在 `QUEUES` 里），否则 Celery 会静默丢消息 /
 `breaker()` 抛 ValueError。`contracts/` 是受保护路径，所以这个任务标 `planner_delegate: true`。
 **Tests** `test_contracts_constants.py::test_task_names_match_contract`、`::test_task_names_queues_known`、`::test_breaker_names`、`::test_task_keys_render`。
+
+### T66 港股招股书事实抽取（underwriter / connected_transaction）
+**Files** `services/extract_worker/src/nexus_extract_worker/prompts/hk/`、`service/hk_extract.py`；`tests/unit/test_hk_extract.py`
+**Interfaces** produces：`plan_hk_chunks(sections: list[SectionNode], pages: dict[int, str], tables: list[TableRow], kind: str) -> list[ExtractChunk]`；
+`KIND_BY_SECTION: dict[str, str]`（`cornerstone`→`cornerstone_investor`、`connected_transactions`→`connected_transaction`、
+承销团章节→`underwriter`）；`extract_hk_facts(document_id: UUID) -> ExtractStats`。consumes：T11 的 `merge_facts`/`verify_quote`、
+`complete_json(purpose="extract")`、`sections.kind`（M1 已含 `cornerstone`/`connected_transactions`）。
+**Algorithm** 章节 kind + 标题关键词（繁体/简体）路由 → 切片 → 抽取 → 合并 → 引用校验；同一机构多角色合并为一条 `underwriter`。
+**Tests** `test_hk_extract.py::test_connected_transactions_three_rows`、`::test_cornerstone_investors`、`::test_underwriter_roles_merged`、
+`::test_unverified_quote_excluded`、`::test_traditional_and_simplified_headings`、`::test_no_connected_chapter_yields_nothing`。
+
+### T67 事实类型 FactKind 契约扩展（planner_delegate，T30 的第二阶段）
+**Files** `contracts/openapi.yaml`、`contracts/ts/api.d.ts`、`contracts/python/src/nexus_contracts/generated/`、
+`contracts/tests/test_m2m4_contracts.py`、`web/src/pages/facts/index.tsx`、`web/src/pages/graph/elements.ts`
+**Interfaces** produces：`FactKind` 18 值（+`confirmation`/`connected_transaction`/`control_arrangement`/`underwriter`）；
+两张 `FACT_KIND_LABELS: Record<Schemas["FactKind"], string>` 各 +4 条中文标签；`STAGED_FACT_KINDS` 清空。
+consumes：`contracts/types/facts.schema.json`（T30 已定的 payload）、`contracts/types/llm/extraction.schema.json`。
+**Algorithm** 一处改 openapi → `make contracts` → 两个标签表补齐 → 清空分阶段表；三者必须原子地一起改，否则 `tsc` 或契约测试失败。
+**Tests** `contracts/tests/test_m2m4_contracts.py::test_new_fact_kinds_declared_everywhere`、`::test_staged_fact_kinds_have_an_owner_task`、
+`::test_openapi_fact_kind_matches_web_labels`；前端 `npx tsc -b --noEmit`。
 
 ## 6. 契约点（worker 不能改，只能照做）
 

@@ -1196,7 +1196,7 @@ tasks:
     wave: 8
     complexity: 6
     risk: medium
-    depends_on: [T31]
+    depends_on: [T31, T67]
     owned_paths:
       - services/extract_worker/src/nexus_extract_worker/tasks.py
       - services/extract_worker/src/nexus_extract_worker/tasks_private.py
@@ -1366,7 +1366,7 @@ tasks:
     wave: 8
     complexity: 7
     risk: high
-    depends_on: [T31, T37]
+    depends_on: [T31, T37, T67]
     owned_paths:
       - services/rules/src/nexus_rules/app.py
       - services/rules/src/nexus_rules/routers/ubo.py
@@ -1488,7 +1488,7 @@ tasks:
     wave: 8
     complexity: 9
     risk: high
-    depends_on: [T31, T32]
+    depends_on: [T31, T32, T67]
     owned_paths:
       - services/gateway/src/nexus_gateway/app.py
       - services/gateway/src/nexus_gateway/middleware.py
@@ -1839,3 +1839,118 @@ tasks:
     tests:
       - packages/nexus-common/tests/unit/test_contracts_constants.py
       - packages/nexus-common/tests/unit/test_task_key.py
+
+  # ================================================================== wave 7：事实类型的第二阶段（planner_delegate）
+  - id: T67
+    title: 事实类型 FactKind 契约扩展（confirmation / connected_transaction / control_arrangement / underwriter）
+    wave: 7
+    complexity: 4
+    risk: medium
+    planner_delegate: true
+    depends_on: []
+    owned_paths:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - contracts/python/src/nexus_contracts/generated/
+      - contracts/tests/test_m2m4_contracts.py
+      - web/src/pages/facts/index.tsx
+      - web/src/pages/graph/elements.ts
+    refs:
+      - contracts/types/facts.schema.json
+      - contracts/types/llm/extraction.schema.json
+      - planning/plan-m2m4.md
+      - contracts/tests/test_m2m4_contracts.py
+    description: |
+      T30 已经把 4 个新事实类型的 **payload schema、抽取输出 schema、0002 的 facts.kind CHECK** 定好了，
+      但刻意没扩 openapi 的 `FactKind`：M1 的两个页面用 `Record<Schemas["FactKind"], string>` 做中文标签
+      （`web/src/pages/facts/index.tsx`、`web/src/pages/graph/elements.ts`），枚举一扩 `tsc` 就报缺 key，
+      而这两个文件不在 T30 的路径里（T30 改它们会越界）。本任务把这一半补齐：
+
+      1. `contracts/openapi.yaml` 的 `FactKind` 加上 `confirmation`、`connected_transaction`、
+         `control_arrangement`、`underwriter`，去掉临时说明；`Fact.kind` / `listFacts.kind` 自动跟着扩大。
+      2. 运行 `make contracts`，提交生成物（`contracts/python/src/nexus_contracts/generated/*.py`、
+         `contracts/ts/api.d.ts`）。
+      3. 两个页面的 `FACT_KIND_LABELS` 各加 4 条中文标签（函证、港股关连交易、控制安排、承销团），
+         `web/src/pages/facts/index.tsx` 的筛选下拉自动多出 4 项。
+      4. 把 `contracts/tests/test_m2m4_contracts.py` 的 `STAGED_FACT_KINDS` 清空（测试会断言：
+         分阶段表与 openapi 必须互斥 → 扩展完必须删表项）。
+    acceptance:
+      - id: AC1
+        given: 'openapi.yaml 的 FactKind'
+        when: '与 contracts/types/facts.schema.json 的 payload $defs 对比'
+        then: '两边都恰好是 18 个类型（14 个 M1 + 4 个 M2–M4），没有任何分阶段项'
+      - id: AC2
+        given: 'web/src/pages/facts/index.tsx 与 web/src/pages/graph/elements.ts 的 FACT_KIND_LABELS'
+        when: '跑 `npx tsc -b --noEmit`'
+        then: '通过（两张表的 key 集合 = openapi FactKind）'
+      - id: AC3
+        given: 'contracts/tests/test_m2m4_contracts.py 的 STAGED_FACT_KINDS'
+        when: '跑该测试文件'
+        then: 'STAGED_FACT_KINDS 为空，且 test_staged_fact_kinds_have_an_owner_task 仍然通过（空表即通过）'
+      - id: AC4
+        given: 'make contracts'
+        when: '重复运行'
+        then: '生成物不再变化（确定性输出）'
+    edge_cases:
+      - 只改 openapi 不重新生成 → AC2 失败（api.d.ts 还是 14 个）
+      - 只加标签不改 openapi → 测试断言"多出未知键"失败
+      - 忘了清空 STAGED_FACT_KINDS → test_new_fact_kinds_declared_everywhere 的互斥断言失败
+    tests:
+      - contracts/tests/test_m2m4_contracts.py
+
+  # ================================================================== wave 8：港股抽取
+  - id: T66
+    title: 港股招股书事实抽取（underwriter / connected_transaction，14A 与基石所需）
+    wave: 8
+    complexity: 6
+    risk: medium
+    depends_on: [T31, T67]
+    owned_paths:
+      - services/extract_worker/src/nexus_extract_worker/prompts/hk/
+      - services/extract_worker/src/nexus_extract_worker/service/hk_extract.py
+      - services/extract_worker/tests/unit/test_hk_extract.py
+    refs:
+      - planning/spec.md
+      - contracts/types/facts.schema.json
+      - contracts/types/llm/extraction.schema.json
+      - contracts/rulesets/hk_14a.yaml
+      - contracts/rulesets/hk_cornerstone.yaml
+    description: |
+      hk_14a / hk_cornerstone 需要的事实目前没有任务产出：`officer`、`shareholder`、`cornerstone_investor`
+      由 M1 的抽取链覆盖（港股招股书的对应章节 kind 已存在），但下面两类没有：
+        - `underwriter`：承销团（保荐人 / 整体协调人 / 账簿管理人 / 牵头经办人 / 包销商）——HKC-01 的目标侧；
+        - `connected_transaction`：招股书「關連交易」章节的披露（对方、类型、期间、金额、年度上限、豁免条款）
+          ——HK-05 判定"未披露"用的基准。
+      实现 `service/hk_extract.py`：
+        - `plan_hk_chunks(sections, pages, tables) -> list[ExtractChunk]`：按 `sections.kind` 路由
+          （`cornerstone` → 基石章节，`connected_transactions` → 关连交易章节，`other` + 标题含"包銷/整體協調人/保薦人"
+          → 承销团章节）；
+        - `KIND_BY_SECTION`：cornerstone → cornerstone_investor；connected_transactions → connected_transaction；
+          underwriting → underwriter；
+        - prompt 放 `prompts/hk/<kind>.v1.md`；走 `complete_json(purpose="extract")`（公开招股书 → data_class=public）；
+        - 引用校验复用 T11 的 `verify_quote`（港股 PDF 多为文本层；扫描件按 fuzzy）。
+    acceptance:
+      - id: AC1
+        given: 一份港股招股书的「關連交易」章节（含 3 笔交易、1 笔有豁免条款）
+        when: 抽取
+        then: 输出 3 条 `connected_transaction` 事实，payload 通过 facts.schema 校验，listed_rules_ref 与 continuing 正确
+      - id: AC2
+        given: 「基石投資者」章节
+        when: 抽取
+        then: 每个基石投资者一条 `cornerstone_investor`，investor_name 与金额正确
+      - id: AC3
+        given: 「包銷」/「整體協調人」章节
+        when: 抽取
+        then: 输出 `underwriter` 事实（role ∈ sponsor/overall_coordinator/bookrunner/lead_manager/underwriter），
+              保荐人与整体协调人分别成条，同一机构多角色时合并成一条多角色
+      - id: AC4
+        given: 引用在页面文本中找不到
+        when: 校验
+        then: 该事实标 unverified、不参与规则（HK-05 的披露基准只认 verified/verified_fuzzy）
+    edge_cases:
+      - 章节标题用繁体（關連交易/基石投資者/包銷）与简体混排都要能路由
+      - 同一机构既是保荐人又是整体协调人 → 一条事实、roles 合并，不重复
+      - 招股书没有「關連交易」章节 → 不产出事实（HK-05 按 treats_missing_chapter 处理，不是这里编造）
+      - 一段文字里列了 5 家承销商 → 每家具名成条，不合并成一条
+    tests:
+      - services/extract_worker/tests/unit/test_hk_extract.py

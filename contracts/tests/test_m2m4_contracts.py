@@ -272,23 +272,43 @@ FACT_KINDS_M1 = {
 }
 FACT_KINDS_M3 = {"confirmation", "connected_transaction", "control_arrangement", "underwriter"}
 
+#: 分阶段落地的 M3 事实类型：payload / 抽取 schema / 迁移 CHECK 已在 T30 定义，但 openapi 的 `FactKind` 还没扩。
+#: 原因：M1 的两个页面用 `Record<Schemas["FactKind"], string>`（`web/src/pages/facts/index.tsx`、
+#: `web/src/pages/graph/elements.ts`），枚举一扩 `tsc` 就会报缺 key，而这两个文件不在 T30 的路径里。
+#: T67（planner_delegate）一次性把 openapi + 生成物 + 两张标签表改完，并从这张表里删掉对应条目。
+#: 这个映射不是"放宽断言"：下面同时断言了 ① 分阶段项必须与 openapi 互斥（T67 落地后必须删表项）
+#: ② 每个分阶段项都必须有任务承接，且该任务的 owned_paths 覆盖 openapi 与两个 web 标签文件。
+STAGED_FACT_KINDS: dict[str, str] = {
+    "confirmation": "T67",
+    "connected_transaction": "T67",
+    "control_arrangement": "T67",
+    "underwriter": "T67",
+}
+
 
 def _openapi() -> dict[str, Any]:
     return _load_yaml(CONTRACTS / "openapi.yaml")
 
 
 def test_new_fact_kinds_declared_everywhere() -> None:
-    """新事实类型必须在四处分毫不差：openapi FactKind、facts.schema $defs、抽取输出 schema、0002 的 CHECK。"""
+    """新事实类型必须在四处分毫不差：openapi FactKind（或已在计划中分阶段扩展）、facts.schema $defs、
+    抽取输出 schema、0002 的 CHECK。"""
     expected = FACT_KINDS_M1 | FACT_KINDS_M3
     openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
-    assert openapi_kinds == expected
+    staged = set(STAGED_FACT_KINDS)
+    assert not (openapi_kinds & staged), (
+        f"这些类型已经进了 openapi，请从 STAGED_FACT_KINDS 删掉：{openapi_kinds & staged}"
+    )
+    assert openapi_kinds | staged == expected, (
+        f"既不在 openapi 也不在分阶段表里：{expected - openapi_kinds - staged}"
+    )
 
     facts_schema = _load_json(CONTRACTS / "types" / "facts.schema.json")
     payload_kinds = {
         k for k, v in facts_schema["$defs"].items() if isinstance(v, dict) and v.get("type") == "object"
     }
     # $defs 里还有 money/ratio/name 等基础类型，只比较"看起来是 payload 的"那些
-    assert FACT_KINDS_M1 | FACT_KINDS_M3 <= payload_kinds
+    assert expected <= payload_kinds
     for kind in FACT_KINDS_M3:
         assert "required" in facts_schema["$defs"][kind]
 
@@ -299,6 +319,34 @@ def test_new_fact_kinds_declared_everywhere() -> None:
     assert "facts_kind_check" in up
     for kind in FACT_KINDS_M3:
         assert f"'{kind}'" in up, f"0002 的 facts.kind CHECK 缺 {kind}"
+
+
+def test_staged_fact_kinds_have_an_owner_task() -> None:
+    """分阶段的事实类型不是"以后再说"：必须有一个任务把它和两张 web 标签表一起改完。"""
+    tasks = {t["id"]: t for t in _tasks()}
+    for kind, tid in STAGED_FACT_KINDS.items():
+        assert tid in tasks, f"{kind} 分阶段到 {tid}，但任务不存在"
+        owned = tasks[tid]["owned_paths"]
+        assert any(p == "contracts/openapi.yaml" for p in owned), f"{tid} 必须能改 contracts/openapi.yaml"
+        assert any(p.startswith("web/src/pages/facts") for p in owned), f"{tid} 必须能改 facts 页面的标签表"
+        assert any(p.startswith("web/src/pages/graph") for p in owned), f"{tid} 必须能改 graph 页面的标签表"
+        assert tasks[tid].get("planner_delegate") is True, f"{tid} 改 contracts/ 必须是 planner_delegate"
+        assert kind in _text_of(tasks[tid]), f"{tid} 的任务描述里没有提到 {kind}"
+
+
+def test_openapi_fact_kind_matches_web_labels() -> None:
+    """openapi 的 FactKind 与 web 的两张标签表必须同时扩展——这是 T30 分阶段的原因，T67 落地后仍要成立。"""
+    openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
+    sources = {
+        "facts": (ROOT / "web/src/pages/facts/index.tsx").read_text(encoding="utf-8"),
+        "graph": (ROOT / "web/src/pages/graph/elements.ts").read_text(encoding="utf-8"),
+    }
+    for name, source in sources.items():
+        block = source.split("FACT_KIND_LABELS", 1)[1]
+        for kind in openapi_kinds:
+            assert f"{kind}:" in block, f"{name} 的标签表缺 {kind}（tsc 会报缺 key）"
+        for kind in STAGED_FACT_KINDS:
+            assert f"{kind}:" not in block, f"{name} 已经加了 {kind}，说明 T67 该落地并从 STAGED 删掉了"
 
 
 def test_new_error_codes_are_in_errorcode_enum() -> None:
