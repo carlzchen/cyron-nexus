@@ -281,7 +281,7 @@ tasks:
         - 合同 PDF/docx（单价、信用期、结算方式，其中 1 份明显偏离同类中位数 > 30% → PV-06）；
         - 走访记录 docx（1 份的地址 = 某关联方注册地址 → PV-07）；
         - 函证 PDF；
-        - '`manifest.json`：每个文件的植入模式、期望命中的规则 id、正负样本标记（每类模式正负各 ≥ 20 个由参数 `--patterns-per-type` 控制，默认 2，E9 数据集用 20）。'
+        - `manifest.json`：每个文件的植入模式、期望命中的规则 id、正负样本标记（每类模式正负各 ≥ 20 个由参数 `--patterns-per-type` 控制，默认 2，E9 数据集用 20）。
       所有文件名带 `synthetic_` 前缀，文件内首页与 metadata 都有"合成数据"字样。不写入任何真实公司/个人信息。
     acceptance:
       - id: AC1
@@ -326,11 +326,11 @@ tasks:
       - planning/spec.md
     description: |
       实现 `BseCollector(Collector)`，以 `services/ingest/tests/fixtures/bse/` 的真实录制响应为唯一依据：
-        - '`search(q, page, size)`：`POST https://www.bse.cn/projectNewsController/infoResult.do`， body `page=<0 起>&pageSize=<size>&keyword=<q>`，必须带 `X-Requested-With: XMLHttpRequest` 与 Referer （缺了直接 403 返回 HTML）。响应是 JSONP `null(...)`，先剥外衣；结果在 `[0].listInfo.content[]`、总数 `[0].listInfo.totalElements`。`id` 是详情主键，`itemNo` 是 GF 编号。'
-        - '`get_issuer(external_ref)`：用 `itemNo`/`id` 在列表里定位；status 映射见 plan-m2m4.md。'
-        - '`list_files(external_ref)`：`POST .../infoDetailResult.do` body `id=<id>`（只认 `id`，传 itemNo 返回 `[{}]`）。 遍历 `[0].xxgkInfo.<材料类型>.<SYG|BHG|SBG>[]`、`wxhfhInfo[]`、`hyggjgInfo[]`、`hztzInfo[]`， 按 `disclosureTitle` 关键词归类 doc_type（招股说明书/申报稿/上会稿/注册稿、问询函、问询回复、 上市委会议结果公告、其他），`inquiry_round` 从标题里的"第 X 轮"解析，日期取 `publishDate` （`YYYY-MM-DD`；没有就用 `pubDate.time` 毫秒转 UTC）。'
-        - '`download(f)`：`https://www.bse.cn` + `destFilePath`，用 `nexus_common.http.client("bse")`（read 120s）。'
-        - '`adapters/__init__.py::get_collector` 改为按交易所名动态导入 `adapters.<exchange>` 并取 `COLLECTOR` 常量；未实现的交易所抛 `NexusError("NOT_IMPLEMENTED")`。bse 之外的行为不变。'
+        - `search(q, page, size)`：`POST https://www.bse.cn/projectNewsController/infoResult.do`， body `page=<0 起>&pageSize=<size>&keyword=<q>`，必须带 `X-Requested-With: XMLHttpRequest` 与 Referer （缺了直接 403 返回 HTML）。响应是 JSONP `null(...)`，先剥外衣；结果在 `[0].listInfo.content[]`、总数 `[0].listInfo.totalElements`。`id` 是详情主键，`itemNo` 是 GF 编号。
+        - `get_issuer(external_ref)`：用 `itemNo`/`id` 在列表里定位；status 映射见 plan-m2m4.md。
+        - `list_files(external_ref)`：`POST .../infoDetailResult.do` body `id=<id>`（只认 `id`，传 itemNo 返回 `[{}]`）。 遍历 `[0].xxgkInfo.<材料类型>.<SYG|BHG|SBG>[]`、`wxhfhInfo[]`、`hyggjgInfo[]`、`hztzInfo[]`， 按 `disclosureTitle` 关键词归类 doc_type（招股说明书/申报稿/上会稿/注册稿、问询函、问询回复、 上市委会议结果公告、其他），`inquiry_round` 从标题里的"第 X 轮"解析，日期取 `publishDate` （`YYYY-MM-DD`；没有就用 `pubDate.time` 毫秒转 UTC）。
+        - `download(f)`：`https://www.bse.cn` + `destFilePath`，用 `nexus_common.http.client("bse")`（read 120s）。
+        - `adapters/__init__.py::get_collector` 改为按交易所名动态导入 `adapters.<exchange>` 并取 `COLLECTOR` 常量；未实现的交易所抛 `NexusError("NOT_IMPLEMENTED")`。bse 之外的行为不变。
       错误：接口返回 HTML/非 JSON → `TransientError`（让任务重试并计入 missing）；单文件 404 → 跳过该文件。
     acceptance:
       - id: AC1
@@ -492,10 +492,10 @@ tasks:
       - contracts/openapi.yaml
     description: |
       为 4 个内置模板各写一份 `docx`（docxtpl 占位符 `{{ ... }}`）与 `mapping.yaml`：
-        - '`sac_ipo`：中证协目录，必须含 5-12 全节（5-12-1-1、5-12-1-2、5-12-13、5-12-14 及其 6 个子项、 5-12-14-2/3/4/5/6）、3-8 节（流水）、2-2-11-3、2-3-7-3、1-1-4、1-6-9；每个目录项在 mapping.yaml 里 声明 `source`（rule / fact_query / graph / manual）与 `when_missing`（manual_required / not_applicable）。'
-        - '`cicpa_1323`：审计准则 1323 第 29 条要求的三要素（关联方名称、关系性质、交易类型和要素）。'
-        - '`kyb_ubo`：受益所有人表（姓名/持股比例/控制方式/路径/证件信息"待客户提供"/结论完整性）。'
-        - '`generic_dd`：通用尽调报告。'
+        - `sac_ipo`：中证协目录，必须含 5-12 全节（5-12-1-1、5-12-1-2、5-12-13、5-12-14 及其 6 个子项、 5-12-14-2/3/4/5/6）、3-8 节（流水）、2-2-11-3、2-3-7-3、1-1-4、1-6-9；每个目录项在 mapping.yaml 里 声明 `source`（rule / fact_query / graph / manual）与 `when_missing`（manual_required / not_applicable）。
+        - `cicpa_1323`：审计准则 1323 第 29 条要求的三要素（关联方名称、关系性质、交易类型和要素）。
+        - `kyb_ubo`：受益所有人表（姓名/持股比例/控制方式/路径/证件信息"待客户提供"/结论完整性）。
+        - `generic_dd`：通用尽调报告。
       docx 用 `python-docx`（已在锁文件里，通过 docxtpl 依赖）生成，脚本 `templates/build.py` 可重现；
       mapping.yaml 的结构用 `contracts/types/template-mapping.schema.json`（本任务同时定义该 schema 的必要字段说明在 README）。
       占位符命名规范：`{{ item.<code>.body }}`、`{{ item.<code>.status }}`、`{{ item.<code>.reason }}`、
@@ -539,7 +539,7 @@ tasks:
       - planning/data-model.md
     description: |
       `eval/datasets/<suite>/<version>/` 下每套数据集：
-        - '`cases.jsonl`（每行一个 case：`case_key`、`input`、`expected`、`negative`、`tags`）与 `meta.json` （suite、version、case_count、来源、许可、整理人、诚实说明）。'
+        - `cases.jsonl`（每行一个 case：`case_key`、`input`、`expected`、`negative`、`tags`）与 `meta.json` （suite、version、case_count、来源、许可、整理人、诚实说明）。
         - E1：20 家公司的问询函关联关系 ground truth（正样本 = 问询追问且回复确认；负样本 = 追问后排除）；
           **仓库里只放 10 家的公开来源清单 + 结构完整的空壳样本**，真实标注由用户按 README 补齐（不伪造）。
         - E2：10 份招股书约 200 条字段级金标准（结构与样例各 20 条真实抽取，其余用 `pending` 标记）。
@@ -1156,8 +1156,8 @@ tasks:
          `private-<org_id>` 桶；vault 校验 sha256、写 documents(source=upload, retention_until)、
          project_documents、upload_batches）；投递 `vault.import_document`。
       2. 流水标准化：
-         - '`POST /internal/vault/bank/imports`：已知银行格式（`bank_statement_mappings` 的内置模板， 见 `services/vault/src/nexus_vault/mappings/*.yaml`：工行/建行/招行的列名、日期格式、借贷分列） 直接建 `bank_imports`；未知格式用 `complete_json(purpose="map_columns")` 建议映射， status=proposed，**必须用户确认**（US-24 AC2）。'
-         - '`POST /internal/vault/bank/imports/{id}/confirm`：写 bank_accounts（account_no 用 `nexus_common.crypto.encrypt`、account_no_hash 用 hmac_hash、last4）、批量插 bank_transactions （单事务；失败整体回滚 + status=failed），余额连续性校验（上一行 balance ± amount = 本行 balance， 不连续标 balance_ok=false 并计数，不丢弃），内部转账配对（按金额、时间、对手方账号 hash 配对， 写 paired_txn_id，边界条件 19）。'
+         - `POST /internal/vault/bank/imports`：已知银行格式（`bank_statement_mappings` 的内置模板， 见 `services/vault/src/nexus_vault/mappings/*.yaml`：工行/建行/招行的列名、日期格式、借贷分列） 直接建 `bank_imports`；未知格式用 `complete_json(purpose="map_columns")` 建议映射， status=proposed，**必须用户确认**（US-24 AC2）。
+         - `POST /internal/vault/bank/imports/{id}/confirm`：写 bank_accounts（account_no 用 `nexus_common.crypto.encrypt`、account_no_hash 用 hmac_hash、last4）、批量插 bank_transactions （单事务；失败整体回滚 + status=failed），余额连续性校验（上一行 balance ± amount = 本行 balance， 不连续标 balance_ok=false 并计数，不丢弃），内部转账配对（按金额、时间、对手方账号 hash 配对， 写 paired_txn_id，边界条件 19）。
          - 日期格式混杂（2024/1/5、20240105、2024年1月5日）、金额千分位/负号/全角 → 统一解析（Decimal，
            不用 float）。
       3. `vault.import_document` 任务：bank_statement → 上面两步的前半段（propose）；contract/visit_record/
@@ -1336,7 +1336,7 @@ tasks:
            not_applicable（reason）。5-12 节全部条目必须存在（US-10 AC1、SC-7）。
          - 打包成 zip 上传 `exports-<org_id>`，写 exports(object_key, manifest, manifest_sha256,
            item_counts, template_version, degraded_level) → status=awaiting_approval。
-         - '`service/manifest.py`：构造 manifest.json（files[] 的 path/sha256/bytes、generated_at、 template_code/version、rule_set_versions、degraded_level、items[]），并实现 `verify_manifest(zip_bytes, manifest) -> list[str]`（复验命令用）。'
+         - `service/manifest.py`：构造 manifest.json（files[] 的 path/sha256/bytes、generated_at、 template_code/version、rule_set_versions、degraded_level、items[]），并实现 `verify_manifest(zip_bytes, manifest) -> list[str]`（复验命令用）。
       2. `service/templates.validate(...)`：docxtpl 解析 docx 占位符，与 mapping.yaml 的 items 对齐，
          逐项错误；通过后写 dd_templates(status=validated, version=自增, placeholders)。
       3. routers：`POST /internal/agent/projects/{id}/exports`、`POST /internal/agent/templates`。
@@ -1528,7 +1528,7 @@ tasks:
         - 写操作走所属服务（vault/agent/rules）；只读查询可以直接用 repository（A6）。
         - 子资源归属一律 load_in_project（T13），越权 404；需要角色的用 authorize（T50 的 OPA 或 off 模式）。
         - 上传：gateway 校验大小/类型 → 写 MinIO `private-<org_id>`（SSE）→ 调 vault；绝不在 gateway 解密账号。
-        - '`middleware.py`：入口限流（机构/用户/路由三维度，`rate_limit()` + 429 + Retry-After）， 幂等键 `X-Request-ID`，OPA 调用失败 fail closed。'
+        - `middleware.py`：入口限流（机构/用户/路由三维度，`rate_limit()` + 429 + Retry-After）， 幂等键 `X-Request-ID`，OPA 调用失败 fail closed。
         - app.py 注册全部新 router（本任务独占该文件）。
     acceptance:
       - id: AC1
@@ -1578,10 +1578,10 @@ tasks:
       - contracts/internal.yaml
     description: |
       实现 `HkexCollector`（不要在 adapters/__init__.py 里登记 —— T36 已改成按模块名动态发现）：
-        - '`search(q, page, size)`：拉 `ncms/json/eds/appactive_app_sehk_c.json`（当日全量申请人 343 条）， 在本地按申请人名子串过滤并分页（接口不支持搜索参数）。`a`=名称、`s`=A/G（主板/GEM）、 `d`=申请日期 DD/MM/YYYY、`id`=内部编号。'
-        - '`get_issuer(external_ref)`：external_ref 用内部 `id`。'
-        - '`list_files(external_ref)`：从 `app[].ls[]` 取文件；`nF` 是类别（申請版本/聆訊後資料集/整體協調人公告…）， `nS1/nS2` 是子类别（全文檔案/多檔案），`u1` 是 PDF，`u2` 是多檔案索引 HTML； doc_type 映射：申請版本 → phip（首次呈交）/ prospectus_hk（其后版本）、聆訊後資料集 → phip、 配發結果 → allotment_result、公告 → announcement；下载地址 = `https://www1.hkexnews.hk/app/` + `u1`。'
-        - '`resolve_stock_id(code)`：`search/prefix.do?&callback=callback&lang=EN&type=A&name=<code>&market=SEHK`， 剥 JSONP 后取 `stockInfo[0].stockId`（配发结果公告按 stockId 查 titleSearchServlet）。'
+        - `search(q, page, size)`：拉 `ncms/json/eds/appactive_app_sehk_c.json`（当日全量申请人 343 条）， 在本地按申请人名子串过滤并分页（接口不支持搜索参数）。`a`=名称、`s`=A/G（主板/GEM）、 `d`=申请日期 DD/MM/YYYY、`id`=内部编号。
+        - `get_issuer(external_ref)`：external_ref 用内部 `id`。
+        - `list_files(external_ref)`：从 `app[].ls[]` 取文件；`nF` 是类别（申請版本/聆訊後資料集/整體協調人公告…）， `nS1/nS2` 是子类别（全文檔案/多檔案），`u1` 是 PDF，`u2` 是多檔案索引 HTML； doc_type 映射：申請版本 → phip（首次呈交）/ prospectus_hk（其后版本）、聆訊後資料集 → phip、 配發結果 → allotment_result、公告 → announcement；下载地址 = `https://www1.hkexnews.hk/app/` + `u1`。
+        - `resolve_stock_id(code)`：`search/prefix.do?&callback=callback&lang=EN&type=A&name=<code>&market=SEHK`， 剥 JSONP 后取 `stockInfo[0].stockId`（配发结果公告按 stockId 查 titleSearchServlet）。
         - 公告（配发结果）用 titleSearchServlet：参数照 plan-m2m4.md，**空结果**（`result:"[]"`）视为无公告、
           skipped(not_applicable)，不抛错（fixture README 记录了这一真实响应）。
     acceptance:
@@ -1774,11 +1774,11 @@ tasks:
       - contracts/openapi.yaml
     description: |
       `finetune/`（不进 compose，用户手动执行）：
-        - '`export_dataset.py`：把 DeepSeek 抽取结果中"引用校验通过 + 人工抽检"的事实导出为 MLX 训练格式 （train/valid/test **按公司划分**，不交叉）；可附带 FinRE 中与持股/交易相关的关系类型。'
-        - '`train_lora.py`：MLX QLoRA，底座 `mlx-community/Qwen3-1.7B-4bit`，参数（rank、lr、iters、 batch size）写 `configs/default.yaml`；输出 adapter 到 `adapters/<code>/`，训练日志写 JSON。'
-        - '`evaluate_adapter.py`：调 E2 数据集的 E4 runner，对比微调模型 vs DeepSeek vs SimpleKGPipeline 的 F1、单篇成本、延迟；结果写入 eval_runs（model_version_id 指向 T31 的 model_versions）。'
-        - '`register_model.py`：把 adapter 上传 MinIO 并调 `POST /system/models` 注册（kind=lora_adapter， metrics 带 F1/成本）。'
-        - '`README.md`：完整命令、显存/内存要求、没装 mlx 时的降级（不训练，直接用 DeepSeek）， 以及"E3/E4 的划分必须按公司"的说明。'
+        - `export_dataset.py`：把 DeepSeek 抽取结果中"引用校验通过 + 人工抽检"的事实导出为 MLX 训练格式 （train/valid/test **按公司划分**，不交叉）；可附带 FinRE 中与持股/交易相关的关系类型。
+        - `train_lora.py`：MLX QLoRA，底座 `mlx-community/Qwen3-1.7B-4bit`，参数（rank、lr、iters、 batch size）写 `configs/default.yaml`；输出 adapter 到 `adapters/<code>/`，训练日志写 JSON。
+        - `evaluate_adapter.py`：调 E2 数据集的 E4 runner，对比微调模型 vs DeepSeek vs SimpleKGPipeline 的 F1、单篇成本、延迟；结果写入 eval_runs（model_version_id 指向 T31 的 model_versions）。
+        - `register_model.py`：把 adapter 上传 MinIO 并调 `POST /system/models` 注册（kind=lora_adapter， metrics 带 F1/成本）。
+        - `README.md`：完整命令、显存/内存要求、没装 mlx 时的降级（不训练，直接用 DeepSeek）， 以及"E3/E4 的划分必须按公司"的说明。
     acceptance:
       - id: AC1
         given: '一份 E2 抽取结果（含 verified 与 unverified）'
