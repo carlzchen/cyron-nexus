@@ -1,0 +1,150 @@
+{
+ "meta": {
+  "goldenCopy": {
+   "publishDate": "2026-10-26T08:00:00Z"
+  }
+ },
+ "data": {
+  "type": "lei-records",
+  "id": "549300CJIDHZBCKJ7T95",
+  "attributes": {
+   "lei": "549300CJIDHZBCKJ7T95",
+   "entity": {
+    "legalName": {
+     "name": "SOCIÉTÉ DES PRODUITS NESTLÉ S.A.",
+     "language": "fr"
+    },
+    "otherNames": [],
+    "transliteratedOtherNames": [
+     {
+      "name": "SOCIETE DES PRODUITS NESTLE S.A.",
+      "language": "fr",
+      "type": "PREFERRED_ASCII_TRANSLITERATED_LEGAL_NAME"
+     }
+    ],
+    "legalAddress": {
+     "language": "fr",
+     "addressLines": [
+      "AVENUE NESTLÉ 55"
+     ],
+     "addressNumber": null,
+     "addressNumberWithinBuilding": null,
+     "mailRouting": null,
+     "city": "VEVEY",
+     "region": "CH-VD",
+     "country": "CH",
+     "postalCode": "1800"
+    },
+    "headquartersAddress": {
+     "language": "fr",
+     "addressLines": [
+      "ENTRE-DEUX-VILLES 10",
+      "LA TOUR-DE-PEILZ"
+     ],
+     "addressNumber": null,
+     "addressNumberWithinBuilding": null,
+     "mailRouting": null,
+     "city": "VEVEY",
+     "region": "CH-VD",
+     "country": "CH",
+     "postalCode": "1814"
+    },
+    "registeredAt": {
+     "id": "RA000549",
+     "other": null
+    },
+    "registeredAs": "CHE-109.815.753",
+    "jurisdiction": "CH",
+    "category": "GENERAL",
+    "legalForm": {
+     "id": "MVII",
+     "other": null
+    },
+    "associatedEntity": {
+     "lei": null,
+     "name": null
+    },
+    "status": "ACTIVE",
+    "expiration": {
+     "date": null,
+     "reason": null
+    },
+    "successorEntity": {
+     "lei": null,
+     "name": null
+    },
+    "successorEntities": [],
+    "creationDate": "1936-12-15T00:00:00Z",
+    "subCategory": null,
+    "otherAddresses": [],
+    "eventGroups": []
+   },
+   "registration": {
+    "initialRegistrationDate": "2017-07-13T02:01:00Z",
+    "lastUpdateDate": "2026-08-18T16:12:24Z",
+    "status": "ISSUED",
+    "nextRenewalDate": "2027-09-12T00:00:00Z",
+    "managingLou": "213800WAVVOPS85N2205",
+    "corroborationLevel": "FULLY_CORROBORATED",
+    "validatedAt": {
+     "id": "RA000549",
+     "other": null
+    },
+    "validatedAs": "CHE-109.815.753",
+    "otherValidationAuthorities": []
+   },
+   "bic": null,
+   "mic": null,
+   "ocid": null,
+   "qcc": "QCH2J3NNED",
+   "gem": null,
+   "spglobal": [
+    "24951580"
+   ],
+   "conformityFlag": "CONFORMING"
+  },
+  "relationships": {
+   "managing-lou": {
+    "links": {
+     "related": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/managing-lou"
+    }
+   },
+   "lei-issuer": {
+    "links": {
+     "related": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/lei-issuer"
+    }
+   },
+   "field-modifications": {
+    "links": {
+     "related": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/field-modifications"
+    }
+   },
+   "direct-parent": {
+    "links": {
+     "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/direct-parent-relationship",
+     "lei-record": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/direct-parent"
+    }
+   },
+   "ultimate-parent": {
+    "links": {
+     "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/ultimate-parent-relationship",
+     "lei-record": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/ultimate-parent"
+    }
+   },
+   "direct-children": {
+    "links": {
+     "relationship-records": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/direct-child-relationships",
+     "related": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/direct-children"
+    }
+   },
+   "isins": {
+    "links": {
+     "related": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95/isins"
+    }
+   }
+  },
+  "links": {
+   "self": "https://api.gleif.org/api/v1/lei-records/549300CJIDHZBCKJ7T95"
+  }
+ }
+}

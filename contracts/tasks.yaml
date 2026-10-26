@@ -75,11 +75,16 @@ tasks:
         chunks: { type: integer }
         embedded: { type: integer, description: 成功写入 embedding 的切片数（model_server 不可用时为 0） }
         degraded_level: { type: integer }
+        ocr_pages: { type: integer, description: "M3 起：走 OCR 的页数（可选字段，M1 不返回）" }
+        ocr_low_confidence: { type: integer, description: "M3 起：OCR 平均置信度低于阈值的页数" }
+        ocr_failed: { type: integer, description: "M3 起：OCR 链全部失败、标 needs_manual 的页数" }
     timeout_s: 1800
     max_retries: 2
     behavior: |
       公开文档已被其他项目解析过（documents.parse_status = parsed）时直接返回统计，不重复解析。
       解析降级链与章节树、切片规则见 spec 11.3、11.4 和 services/parse_worker/README.md。
+      M3：无文本层且含图像的页走 OCR 链（MinerU OCR 模式 → Docling + EasyOCR → needs_manual），每页写 ocr_runs，
+      平均置信度低于阈值（默认 0.80）标 low_confidence，不参与规则判定；表格列数一致性校验失败同样标低置信度。
 
   extract.extract_document:
     service: extract_worker
@@ -209,3 +214,137 @@ tasks:
         interrupted: { type: boolean }
     timeout_s: 3600
     max_retries: 0
+
+  # ------------------------------------------------------------------ M3 私有资料（vault）
+  vault.import_document:
+    service: vault
+    queue: vault
+    step: vault_import
+    version: 1
+    task_key: "{project_id}:vault_import:{document_id}:v{version}"
+    args:
+      document_id: { type: string, format: uuid }
+      doc_type: { type: string, enum: [bank_statement, contract, visit_record, confirmation, other] }
+    returns:
+      type: object
+      required: [document_id, doc_type, parse_status, degraded_level]
+      properties:
+        document_id: { type: string, format: uuid }
+        doc_type: { type: string }
+        parse_status: { type: string, enum: [parsed, partial, failed] }
+        bank_import_id: { type: [string, "null"], format: uuid, description: 流水文档建的 bank_imports.id（status=proposed 或 confirmed） }
+        extraction_task_id: { type: [string, "null"], description: 合同/走访/函证已投递 extract.extract_private_document 的任务 id }
+        degraded_level: { type: integer }
+    timeout_s: 1800
+    max_retries: 2
+    behavior: |
+      vault 解析私有资料（与 parse_worker 同一套解析器，文件在 private-<org_id> 桶）：
+        - bank_statement：识别已知银行格式（bank_statement_mappings，org_id IS NULL 为内置）→ 建 bank_imports；
+          未知格式用 complete_json(purpose="map_columns") 建议列映射，status=proposed 等用户确认。
+        - contract / visit_record / confirmation：投递 extract.extract_private_document。
+      私有资料的 LLM 调用由 complete_json 按 documents.org_id 推导 data_class=private：只能用本地模型，
+      本地不可用时抛 LOCAL_MODEL_UNAVAILABLE（任务等待，不回退云端；org_settings.allow_cloud_llm_for_private 为 true 才允许）。
+      进度写 upload_batches.status（open → processing → imported / failed）。
+
+  vault.purge_expired:
+    service: vault
+    queue: vault
+    step: vault_import
+    version: 1
+    task_key: "{project_id}:vault_import:purge:{inputs_digest}:v{version}"
+    args:
+      dry_run: { type: boolean, default: false }
+    returns:
+      type: object
+      required: [deleted_documents, freed_bytes]
+      properties:
+        deleted_documents: { type: integer }
+        freed_bytes: { type: integer }
+    timeout_s: 3600
+    max_retries: 1
+    behavior: |
+      平台级定时任务（由 `make purge` 或宿主机 cron 调用）：`project_id` 传全零 UUID（平台作用域的占位），
+      `inputs_digest` = 运行日期 `YYYYMMDD`；**不写 pipeline_tasks**（没有项目归属）。
+      按 documents.retention_until < today 找出私有资料，删除 MinIO 原件、软删除派生行、写 audit_logs（result=ok），
+      并填 documents.physical_deleted_at；dry_run=true 只统计。分批处理，单批 ≤ 200 个文档。
+
+  # ------------------------------------------------------------------ M3 私有资料抽取（合同/走访/函证）
+  extract.extract_private_document:
+    service: extract_worker
+    queue: extract
+    step: extract
+    version: 1
+    task_key: "{project_id}:extract_private:{document_id}:v{version}"
+    args:
+      document_id: { type: string, format: uuid }
+      doc_type: { type: string, enum: [contract, visit_record, confirmation, other] }
+    returns:
+      type: object
+      required: [document_id, facts_total, facts_verified, facts_fuzzy, facts_unverified, runs, degraded_level]
+      properties:
+        document_id: { type: string, format: uuid }
+        facts_total: { type: integer }
+        facts_verified: { type: integer }
+        facts_fuzzy: { type: integer }
+        facts_unverified: { type: integer }
+        runs: { type: integer }
+        degraded_level: { type: integer }
+    timeout_s: 1800
+    max_retries: 2
+    behavior: |
+      contract → facts.kind=contract_term；visit_record → visit_record；confirmation → confirmation。
+      扫描件页的引用校验用 verified_fuzzy（相似度 ≥ 0.90），低于阈值 unverified 且不参与规则。
+      与 extract.extract_document 的区别：只抽这三类，不抽公开文档事实；data_class 恒为 private（只走本地模型）。
+
+  # ------------------------------------------------------------------ M2 底稿包 / M4 评测（agent）
+  agent.draft_export:
+    service: agent
+    queue: agent_control
+    step: draft
+    version: 1
+    task_key: "{project_id}:draft:{inputs_digest}:v{version}"
+    args:
+      export_id: { type: string, format: uuid }
+    returns:
+      type: object
+      required: [export_id, status, item_counts, manifest_sha256]
+      properties:
+        export_id: { type: string, format: uuid }
+        status: { type: string, enum: [awaiting_approval, failed] }
+        item_counts: { type: object, additionalProperties: { type: integer } }
+        manifest_sha256: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+    timeout_s: 3600
+    max_retries: 1
+    behavior: |
+      底稿包：表格和图由程序生成（不经过 LLM）；叙述部分由 DeepAgents 生成，输入只限已确认的红旗和已校验的事实，
+      输出引用逐字复验，不通过的句子删除并记数。5-12 节全部目录项都写 export_items（generated / manual_required /
+      not_applicable + 原因）。manifest.json 记录每个文件的 SHA-256、生成时间、模板版本、规则集版本、降级等级；
+      包上传 MinIO exports-<org_id> 桶，exports.status → awaiting_approval（失败 → failed + error）。
+
+  eval.run_suite:
+    service: agent
+    queue: agent_control
+    step: draft
+    version: 1
+    task_key: "{project_id}:eval:{inputs_digest}:v{version}"
+    args:
+      suite: { type: string, enum: [E1, E2, E3, E4, E5, E6, E7, E8, E9, E10] }
+      dataset_version: { type: string }
+      config: { type: object, description: "如 {model_version_id, limit, seed}" }
+    returns:
+      type: object
+      required: [run_id, suite, status, metrics]
+      properties:
+        run_id: { type: string, format: uuid }
+        suite: { type: string }
+        status: { type: string, enum: [succeeded, failed] }
+        metrics: { type: object, additionalProperties: true }
+        cases: { type: integer }
+    timeout_s: 7200
+    max_retries: 0
+    behavior: |
+      平台级任务：`project_id` 传全零 UUID（平台作用域的占位），`inputs_digest` = sha256(suite|dataset_version|
+      规范化后的 config)[:16]，actor=svc:eval；**不写 pipeline_tasks**。结果写 eval_runs + eval_cases，
+      数据集版本对应 eval/datasets/<suite>/<version>/。同一 suite 同时只允许一个 running（部分唯一索引
+      或 Redis 锁 `eval:<suite>`）；第二个请求抛 409 EVAL_RUNNING。E4/E6 需要 model_version_id。

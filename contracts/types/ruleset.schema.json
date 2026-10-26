@@ -65,9 +65,19 @@
         "shareholders",
         "officers",
         "disclosed_related_parties",
-        "controlled_by_controller"
+        "controlled_by_controller",
+        "substantial_shareholders",
+        "connected_persons",
+        "controlled_companies",
+        "former_officers",
+        "cornerstone_investors",
+        "cornerstone_counterparties",
+        "underwriters",
+        "contract_counterparties",
+        "visit_subjects",
+        "ubo_targets"
       ],
-      "description": "实体集合，定义见 services/rules/README.md#实体集合；shareholders 受规则集 thresholds.shareholder_min_ratio 约束"
+      "description": "实体集合，定义见 services/rules/README.md#实体集合 与 planning/plan-m2m4.md#实体集合（M2–M4 新增的最后 9 个）。shareholders 受规则集 thresholds.shareholder_min_ratio 约束；substantial_shareholders 受 thresholds.substantial_shareholder_ratio 约束"
     },
     "rel_type": {
       "enum": [
@@ -136,7 +146,14 @@
             "fact_filter",
             "overlap",
             "pairwise_path",
-            "officer_concurrent_post"
+            "officer_concurrent_post",
+            "connected_party",
+            "disclosure_gap",
+            "ubo",
+            "bank_pattern",
+            "terms_deviation",
+            "address_overlap",
+            "counterparty_condition"
           ]
         },
         "params": {
@@ -241,6 +258,118 @@
             "properties": {
               "params": {
                 "$ref": "#/$defs/officer_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "connected_party"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/connected_party_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "disclosure_gap"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/disclosure_gap_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "ubo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/ubo_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "bank_pattern"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/bank_pattern_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "terms_deviation"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/terms_deviation_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "address_overlap"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/address_overlap_params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executor": {
+                "const": "counterparty_condition"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/counterparty_condition_params"
               }
             }
           }
@@ -367,6 +496,268 @@
           }
         }
       }
+    },
+    "connected_party_params": {
+      "type": "object",
+      "description": "HK-01～HK-04（《上市规则》14A 章口径）。语义见 planning/plan-m2m4.md#connected_party。",
+      "additionalProperties": false,
+      "required": [
+        "targets",
+        "category"
+      ],
+      "properties": {
+        "targets": {
+          "$ref": "#/$defs/entity_set"
+        },
+        "category": {
+          "enum": [
+            "director_or_senior_management_12m",
+            "substantial_shareholder",
+            "associate_of_connected_person",
+            "connected_subsidiary"
+          ]
+        },
+        "lookback_months": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "description": "HK-01 的「过去 12 个月」；缺省取规则集 thresholds.lookback_months"
+        },
+        "substantial_shareholder_ratio": {
+          "$ref": "#/$defs/decimal_string"
+        },
+        "control_ratio": {
+          "$ref": "#/$defs/decimal_string"
+        },
+        "subsidiary_voting_ratio": {
+          "$ref": "#/$defs/decimal_string"
+        }
+      }
+    },
+    "disclosure_gap_params": {
+      "type": "object",
+      "description": "HK-05：按 connected_party 系列的规则命中（构成关连人士）但未在「关连交易」章节披露。",
+      "additionalProperties": false,
+      "required": [
+        "connected_rules",
+        "disclosure_kind"
+      ],
+      "properties": {
+        "connected_rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "本次运行中这些规则命中即视为关连人士（引用本规则集内的规则 id）"
+        },
+        "disclosure_kind": {
+          "type": "string",
+          "description": "披露事实的 kind，固定为 connected_transaction"
+        },
+        "treat_missing_disclosure_chapter_as": {
+          "enum": [
+            "data_insufficient",
+            "not_disclosed"
+          ],
+          "description": "招股书完全没有「关连交易」章节时的处理：data_insufficient（缺数据）或 not_disclosed（视为未披露）"
+        }
+      }
+    },
+    "ubo_params": {
+      "type": "object",
+      "description": "KYB-01～KYB-03：穿透持股（路径比例相乘、同一自然人求和、环形截断 ≥ 阈值）与实际控制。",
+      "additionalProperties": false,
+      "required": [
+        "root_sets",
+        "threshold"
+      ],
+      "properties": {
+        "root_sets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/entity_set"
+          }
+        },
+        "threshold": {
+          "$ref": "#/$defs/decimal_string",
+          "description": "持股阈值，默认 0.25（《受益所有人信息管理办法》）"
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "control_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "视为实际控制的事实 kind：control_arrangement、voting_proxy、concert_party"
+        },
+        "fallback": {
+          "enum": [
+            "senior_management",
+            "none"
+          ],
+          "description": "无法识别受益所有人时按办法兜底为高级管理人员（KYB-03）"
+        },
+        "treat_cycle_as": {
+          "enum": [
+            "approximate",
+            "truncate"
+          ],
+          "description": "环形持股：approximate = 截断并标注近似值（US-18 AC2）"
+        }
+      }
+    },
+    "bank_pattern_params": {
+      "type": "object",
+      "description": "PV-01～PV-05（cn_private）：在 bank_transactions 上按模式取窗口内的交易对。",
+      "additionalProperties": false,
+      "required": [
+        "pattern"
+      ],
+      "properties": {
+        "pattern": {
+          "enum": [
+            "offsetting_flows",
+            "related_party_funds",
+            "large_unusual",
+            "personal_account_settlement",
+            "period_end_spike"
+          ]
+        },
+        "target_sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entity_set"
+          }
+        },
+        "window_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 90
+        },
+        "amount_threshold": {
+          "$ref": "#/$defs/decimal_string"
+        },
+        "ratio_threshold": {
+          "$ref": "#/$defs/decimal_string"
+        },
+        "period_end_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "min_occurrences": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exclude_paired_transfers": {
+          "type": "boolean",
+          "description": "内部转账配对（边界条件 19）不重复计入"
+        }
+      }
+    },
+    "terms_deviation_params": {
+      "type": "object",
+      "description": "PV-06：同类合同条款（单价、信用期、结算方式）偏离中位数 ± 阈值。",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "max_deviation"
+      ],
+      "properties": {
+        "field": {
+          "enum": [
+            "unit_price",
+            "credit_days",
+            "settlement"
+          ]
+        },
+        "group_by": {
+          "type": "string",
+          "description": "同类合同的归组字段（默认 counterparty_name 之外的 product/subject）"
+        },
+        "max_deviation": {
+          "$ref": "#/$defs/decimal_string",
+          "description": "默认 0.30；|x - median| / median > max_deviation 即命中"
+        },
+        "min_samples": {
+          "type": "integer",
+          "minimum": 3
+        }
+      }
+    },
+    "address_overlap_params": {
+      "type": "object",
+      "description": "PV-07：走访地址/受访人与图谱实体（注册地址、其他实体名称）重合。",
+      "additionalProperties": false,
+      "required": [
+        "visit_field"
+      ],
+      "properties": {
+        "visit_field": {
+          "enum": [
+            "address",
+            "interviewee_name",
+            "org_name"
+          ]
+        },
+        "entity_field": {
+          "enum": [
+            "registered_address",
+            "name"
+          ]
+        },
+        "min_name_length": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    },
+    "counterparty_condition_params": {
+      "type": "object",
+      "description": "CN-05/CN-06/CN-07：按工商数据（registry_facts）或人员履历对交易对手做条件判定。",
+      "additionalProperties": false,
+      "required": [
+        "targets",
+        "check"
+      ],
+      "properties": {
+        "targets": {
+          "$ref": "#/$defs/entity_set"
+        },
+        "check": {
+          "enum": [
+            "deregistered_after_transaction",
+            "newly_established",
+            "former_employee"
+          ]
+        },
+        "established_within_months": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "min_share": {
+          "$ref": "#/$defs/decimal_string"
+        },
+        "lookback_years": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "require_transaction_after_change": {
+          "type": "boolean"
+        }
+      }
+    },
+    "decimal_string": {
+      "type": "string",
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
     }
   }
 }

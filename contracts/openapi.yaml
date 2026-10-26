@@ -30,6 +30,15 @@ tags:
   - name: graph
   - name: flags
   - name: candidates
+  - name: exports
+  - name: templates
+  - name: uploads
+  - name: bank
+  - name: qa
+  - name: kyb
+  - name: org
+  - name: system
+  - name: eval
   - name: health
 
 paths:
@@ -542,18 +551,38 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
+  /entities/search:
+    get:
+      tags: [graph]
+      operationId: searchEntities
+      summary: 按名称/统一社会信用代码/LEI 搜索实体（US-09 的输入；只返回公开图谱 + 本机构可见的实体）
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: kind, in: query, required: false, schema: { $ref: "#/components/schemas/EntityKind" } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 按匹配度排序
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EntityPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /entities/{entity_id}/issuers:
     parameters:
       - { name: entity_id, in: path, required: true, schema: { type: string, format: uuid } }
     get:
       tags: [graph]
       operationId: crossIssuerLookup
-      summary: 跨公司穿透（US-09，M2 实现；M1 返回 501 NOT_IMPLEMENTED）
+      summary: 跨公司穿透（US-09）：输入实体，返回 k 跳内关联的发行人及路径（只含公开图谱 + 本机构私有内容）
       parameters:
         - { name: max_hops, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 5, default: 3 } }
+        - { name: include_weak, in: query, required: false, schema: { type: boolean, default: false } }
       responses:
         "200":
-          description: OK
+          description: OK；实体名称有多个匹配时由 /entities/search 先让用户选择（不在本接口自动选择）
           content:
             application/json:
               schema:
@@ -562,11 +591,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404":
           description: ENTITY_NOT_FOUND
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "501":
-          description: NOT_IMPLEMENTED
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -698,6 +722,792 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
+  # ------------------------------------------------------------------ M2 底稿包（US-10）
+  /projects/{project_id}/exports:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [exports]
+      operationId: listExports
+      summary: 本项目的底稿包（按 created_at 倒序）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [exports]
+      operationId: createExport
+      summary: |
+        组装底稿包（需要 analyst；模板必须是本机构可见的内置或自定义模板）。前置：复核已完成
+        （有 target_type=project 的 complete_review 记录），否则 409 REVIEW_INCOMPLETE；
+        仍有 open 的 hit 红旗时 409 OPEN_FLAGS_REMAIN（US-10 AC4）。任务异步，返回 202
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportCreate" }
+      responses:
+        "202":
+          description: Accepted（status=pending）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: PROJECT_NOT_FOUND / TEMPLATE_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: OPEN_FLAGS_REMAIN / REVIEW_INCOMPLETE / PIPELINE_RUNNING
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /projects/{project_id}/exports/{export_id}:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: export_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [exports]
+      operationId: getExport
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / EXPORT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /projects/{project_id}/exports/{export_id}:approve:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: export_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [exports]
+      operationId: approveExport
+      summary: |
+        批准导出（ABAC P4：必须是有 reviewer 角色且在本项目复核人名单内的用户，且不是本项目 analyst/创建者）。
+        状态必须是 awaiting_approval，否则 409 EXPORT_NOT_READY。写一条 decision=approve_export 的复核记录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReasonBody" }
+      responses:
+        "200":
+          description: OK（status=approved）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: PROJECT_NOT_FOUND / EXPORT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: EXPORT_NOT_READY / SELF_REVIEW_FORBIDDEN
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /projects/{project_id}/exports/{export_id}/manifest:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: export_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [exports]
+      operationId: getExportManifest
+      summary: manifest.json 内容 + 预签名下载地址（`nexus verify-exports` 可复验每个文件的 SHA-256）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportManifest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / EXPORT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: EXPORT_NOT_READY（还没生成完）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  # ------------------------------------------------------------------ M2 机构自定义模板（US-11）
+  /templates:
+    get:
+      tags: [templates]
+      operationId: listTemplates
+      summary: 本机构可用的底稿模板（内置 + 本机构自定义）
+      parameters:
+        - { name: kind, in: query, required: false, schema: { $ref: "#/components/schemas/TemplateKind" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplatePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [templates]
+      operationId: uploadTemplate
+      summary: |
+        上传机构自定义模板（需要 org_admin；multipart：docx + 映射 YAML）。上传时用 docxtpl 解析占位符，
+        与映射 YAML 的 keys 对齐；任何占位符无法解析或未映射 → 422 TEMPLATE_INVALID，errors 逐项列出（US-11 AC1）
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/TemplateUpload" }
+      responses:
+        "201":
+          description: Created（status=validated，version 自增）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          description: FILE_TOO_LARGE
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "415":
+          description: UNSUPPORTED_FILE_TYPE
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: TEMPLATE_INVALID（errors 为逐项占位符错误）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /templates/{template_id}:
+    parameters:
+      - { name: template_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [templates]
+      operationId: getTemplate
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: TEMPLATE_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      tags: [templates]
+      operationId: deleteTemplate
+      summary: 停用机构自定义模板（软删除；内置模板不能删 → 403）。已有导出引用的版本保留
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: TEMPLATE_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  # ------------------------------------------------------------------ M3 私有资料上传（US-23）
+  /projects/{project_id}/uploads:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [uploads]
+      operationId: listUploadBatches
+      summary: 本项目的私有资料上传批次
+      responses:
+        "200":
+          description: 按 created_at 倒序
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadBatchPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [uploads]
+      operationId: uploadPrivateDocuments
+      summary: |
+        上传私有资料（需要项目成员；支持 xlsx/csv/pdf/docx/jpg/png，单文件 ≤ 100 MiB，单次 ≤ 20 个）。
+        文件存 MinIO `private-<org_id>` 桶（SSE），`documents.source=upload`、`retention_until` 按
+        org_settings.private_retention_days 计算；写审计。返回批次与文件清单，抽取任务异步
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/UploadBatchCreate" }
+      responses:
+        "202":
+          description: Accepted（status=open）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadBatch" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+        "413":
+          description: FILE_TOO_LARGE
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "415":
+          description: UNSUPPORTED_FILE_TYPE
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /projects/{project_id}/uploads/{batch_id}:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: batch_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [uploads]
+      operationId: getUploadBatch
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadBatch" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / UPLOAD_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  # ------------------------------------------------------------------ M3 银行流水标准化（US-24/US-25）
+  /projects/{project_id}/bank/imports:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [bank]
+      operationId: listBankImports
+      summary: 本项目的流水导入（未知格式停在 proposed，需用户确认列映射）
+      responses:
+        "200":
+          description: 按 created_at 倒序
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankImportPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+
+  /projects/{project_id}/bank/imports/{import_id}:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: import_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [bank]
+      operationId: getBankImport
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankImport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / BANK_IMPORT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /projects/{project_id}/bank/imports/{import_id}:confirm:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: import_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [bank]
+      operationId: confirmBankImport
+      summary: |
+        确认列映射并导入（需要 analyst）。已知银行格式可直接传 mapping_id；未知格式必须传 proposed_mapping
+        （LLM 建议的映射，用户逐列确认后提交）。映射不完整/列名不存在 → 422 INVALID_BANK_MAPPING。
+        导入时校验余额连续性：不连续的行照常导入并标记 balance_ok=false（不静默丢弃）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankImportConfirm" }
+      responses:
+        "200":
+          description: OK（status=imported，row_count / balance_breaks 已填）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankImport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: PROJECT_NOT_FOUND / BANK_IMPORT_NOT_FOUND / BANK_MAPPING_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: INVALID_BANK_IMPORT_STATE（已 imported / failed）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: INVALID_BANK_MAPPING
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /projects/{project_id}/bank/transactions:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [bank]
+      operationId: listBankTransactions
+      summary: 统一交易明细（账号只显示后四位；金额、余额为十进制字符串）
+      parameters:
+        - { name: import_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: account_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: from_date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to_date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: balance_ok, in: query, required: false, schema: { type: boolean } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 按 txn_at 正序
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankTransactionPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+
+  # ------------------------------------------------------------------ M3 案件内问答（US-12）
+  /projects/{project_id}/qa/sessions:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [qa]
+      operationId: listQaSessions
+      summary: 当前用户在本项目的问答会话
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QaSessionPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [qa]
+      operationId: createQaSession
+      summary: 新建会话（可绑定某条红旗）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QaSessionCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QaSession" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / FLAG_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /projects/{project_id}/qa/sessions/{session_id}/messages:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: session_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [qa]
+      operationId: listQaMessages
+      responses:
+        "200":
+          description: 按 created_at 正序
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/QaMessage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / QA_SESSION_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    post:
+      tags: [qa]
+      operationId: askQuestion
+      summary: |
+        提问（同步返回，p95 < 30s）。检索范围只限本项目文档；reranker 熔断时降级为 RRF（L1）。
+        引用逐字校验失败的句子不输出，计入 dropped_sentences；没有任何依据时 answer 固定为
+        "在本项目资料中未找到依据"（200，不是 404）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QaAsk" }
+      responses:
+        "200":
+          description: OK（返回这一轮的 user + assistant 两条消息）
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/QaMessage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: PROJECT_NOT_FOUND / QA_SESSION_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: INVALID_PROJECT_STATE（项目还没解析完成）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503":
+          description: LOCAL_MODEL_UNAVAILABLE（私有资料 + 本地模型不可用，L4）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  # ------------------------------------------------------------------ M4 KYB（US-18）
+  /kyb/projects:
+    post:
+      tags: [kyb]
+      operationId: createKybProject
+      summary: |
+        新建 KYB 项目（需要 analyst；scenario=kyb，exchange 为空）。同一机构同一统一社会信用代码的未删除项目
+        已存在 → 409 PROJECT_EXISTS。创建后自动补全股权链并计算受益所有人
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KybProjectCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/ConflictProblem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+
+  /kyb/projects/{project_id}/ubo:
+    parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
+    get:
+      tags: [kyb]
+      operationId: getUboResults
+      summary: 受益所有人清单（按合计持股倒序）。incomplete=true 表示股权链中断，结论标注"不完整"
+      parameters:
+        - { name: entity_id, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UboResultPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [kyb]
+      operationId: computeUbo
+      summary: 重新计算受益所有人（透明持股比例相乘、同一自然人求和、环形持股截断并标注近似值）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UboComputation" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+        "409":
+          description: PIPELINE_RUNNING
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  # ------------------------------------------------------------------ M2/M3 机构设置与审计（US-15/US-22）
+  /org/settings:
+    get:
+      tags: [org]
+      operationId: getOrgSettings
+      summary: 本机构业务策略（org_admin；私有资料是否允许云端模型、保留期、规则阈值覆盖）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrgSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    patch:
+      tags: [org]
+      operationId: updateOrgSettings
+      summary: 修改机构策略（org_admin）。allow_cloud_llm_for_private 变更写 audit_logs 与 config_changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrgSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrgSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /org/audit-logs:
+    get:
+      tags: [org]
+      operationId: listAuditLogs
+      summary: 本机构审计日志（org_admin；只读、不可删除。platform_admin 只能看平台事件）
+      parameters:
+        - { name: action, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: result, in: query, required: false, schema: { type: string, enum: [ok, denied, error] } }
+        - { name: target_type, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: from_time, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to_time, in: query, required: false, schema: { type: string, format: date-time } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 按 created_at 倒序
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ------------------------------------------------------------------ M3 降级开关、模型、故障注入（US-15/US-20）
+  /system/degrade:
+    get:
+      tags: [system]
+      operationId: getDegradeState
+      summary: 当前降级等级与最近的降级事件（platform_admin 或 org_admin）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DegradeState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [system]
+      operationId: setDegradeLevel
+      summary: 手动设置降级等级 L0–L4（org_admin 只能设本机构；platform_admin 可设全局）。写 config_changes 与 audit_logs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DegradeStateUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DegradeState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /system/models:
+    get:
+      tags: [system]
+      operationId: listModelVersions
+      summary: 模型版本（底座、LoRA adapter、embedding、reranker）与状态
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelVersionPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [system]
+      operationId: registerModelVersion
+      summary: 注册一个 LoRA adapter 或底座（platform_admin；训练完成后由 finetune 脚本调用）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelVersionCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelVersion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /system/model-routes:
+    get:
+      tags: [system]
+      operationId: listModelRoutes
+      summary: purpose × data_class 的模型路由（私有资料的 private 路由只能是本地模型）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelRoutePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [system]
+      operationId: setModelRoute
+      summary: 设置路由（org_admin 只能改本机构；private 路由指向云端模型 → 422 VALIDATION_ERROR）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelRouteUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelRoute" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: MODEL_VERSION_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /system/fault-injections:
+    post:
+      tags: [system]
+      operationId: createFaultInjection
+      summary: 故障注入（E7；platform_admin）。临时把某组件置为 off/timeout/error/circuit_open/slow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FaultInjectionCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FaultInjection" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  # ------------------------------------------------------------------ M4 评测（US-19 / E1–E10）
+  /eval/runs:
+    get:
+      tags: [eval]
+      operationId: listEvalRuns
+      summary: 评测运行历史（platform_admin）
+      parameters:
+        - { name: suite, in: query, required: false, schema: { $ref: "#/components/schemas/EvalSuite" } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [running, succeeded, failed] } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 按 started_at 倒序
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvalRunPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [eval]
+      operationId: startEvalRun
+      summary: 触发一次评测（platform_admin；异步，同一 suite 同时只允许一个运行）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvalRunCreate" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvalRun" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: EVAL_RUNNING
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /eval/runs/{run_id}:
+    parameters:
+      - { name: run_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [eval]
+      operationId: getEvalRun
+      summary: 单次评测的指标与逐例结果（期望 vs 实际）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvalRunDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: EVAL_RUN_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /eval/summary:
+    get:
+      tags: [eval]
+      operationId: getEvalSummary
+      summary: SC-1～SC-4 的最新结果与历史趋势（评测面板首屏）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvalSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /healthz:
     get:
       tags: [health]
@@ -749,6 +1559,11 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    ConflictProblem:
+      description: 409（PROJECT_EXISTS / PIPELINE_RUNNING / INVALID_PROJECT_STATE）
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProjectExistsProblem" }
 
   schemas:
     ErrorCode:
@@ -788,6 +1603,25 @@ components:
         - MEMBER_NOT_FOUND
         - NO_ACTIVE_RUN
         - RULE_RUN_NOT_FOUND
+        # ---- M2–M4（T30 新增；nexus_common.errors.ErrorCode 同步由 T31 完成）
+        - EXPORT_NOT_FOUND
+        - EXPORT_NOT_READY
+        - TEMPLATE_NOT_FOUND
+        - TEMPLATE_INVALID
+        - UPLOAD_NOT_FOUND
+        - UNSUPPORTED_FILE_TYPE
+        - FILE_TOO_LARGE
+        - BANK_IMPORT_NOT_FOUND
+        - BANK_MAPPING_NOT_FOUND
+        - INVALID_BANK_MAPPING
+        - INVALID_BANK_IMPORT_STATE
+        - QA_SESSION_NOT_FOUND
+        - MODEL_VERSION_NOT_FOUND
+        - MODEL_UNAVAILABLE
+        - EVAL_RUN_NOT_FOUND
+        - EVAL_RUNNING
+        - REVIEW_INCOMPLETE
+        - CONFIG_KEY_UNKNOWN
 
     Problem:
       type: object
@@ -1200,7 +2034,8 @@ components:
       type: string
       enum: [shareholder, officer, subsidiary, disclosed_related_party, top_customer, top_supplier,
              related_transaction, concert_party, voting_proxy, trust_or_platform, cornerstone_investor,
-             inquiry_verification, alias, contract_term, visit_record]
+             inquiry_verification, alias, contract_term, visit_record,
+             confirmation, connected_transaction, control_arrangement, underwriter]
 
     VerifyStatus:
       type: string
@@ -1504,3 +2339,663 @@ components:
         page: { type: integer }
         size: { type: integer }
         total: { type: integer }
+
+    # ------------------------------------------------------------------ M2–M4（T30）
+    EntityPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/EntityRef" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    ExportStatus:
+      type: string
+      enum: [pending, building, awaiting_approval, approved, failed]
+
+    ExportCreate:
+      type: object
+      additionalProperties: false
+      required: [template_id]
+      properties:
+        template_id: { type: string, format: uuid }
+        note: { type: string, maxLength: 1000 }
+
+    Export:
+      type: object
+      required: [id, project_id, template_id, template_code, status, degraded_level, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        template_id: { type: string, format: uuid }
+        template_code: { type: string, description: "内置模板代码或机构模板 code" }
+        template_version: { type: [integer, "null"] }
+        status: { $ref: "#/components/schemas/ExportStatus" }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+        item_counts:
+          type: object
+          description: 目录项统计；每个键都来自 export_items（US-10 AC1）
+          properties:
+            generated: { type: integer }
+            manual_required: { type: integer }
+            not_applicable: { type: integer }
+            failed: { type: integer }
+          additionalProperties: { type: integer }
+        manifest_sha256: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+        approved_by: { type: [string, "null"], format: uuid }
+        approved_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ExportPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Export" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    ExportItemStatus:
+      type: string
+      enum: [generated, manual_required, not_applicable, failed]
+
+    ExportItem:
+      type: object
+      required: [code, title, status, sort_order]
+      properties:
+        code: { type: string, description: 中证协目录编号，如 5-12-14-2 }
+        title: { type: string }
+        status: { $ref: "#/components/schemas/ExportItemStatus" }
+        reason: { type: [string, "null"], description: 不适用/需人工补充的原因（status 不为 generated 时必填） }
+        object_key: { type: [string, "null"], description: 包内相对路径 }
+        sha256: { type: [string, "null"] }
+        sort_order: { type: integer }
+
+    ExportManifestEntry:
+      type: object
+      required: [path, sha256, bytes]
+      properties:
+        path: { type: string }
+        sha256: { type: string }
+        bytes: { type: integer }
+
+    ExportManifest:
+      type: object
+      required: [manifest_sha256, generated_at, template_code, template_version, rule_set_versions, degraded_level, items, files, download_url]
+      properties:
+        manifest_sha256: { type: string }
+        generated_at: { type: string, format: date-time }
+        template_code: { type: string }
+        template_version: { type: integer }
+        rule_set_versions: { type: object, additionalProperties: { type: string }, description: "rule_set code → version" }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+        items: { type: array, items: { $ref: "#/components/schemas/ExportItem" } }
+        files: { type: array, items: { $ref: "#/components/schemas/ExportManifestEntry" } }
+        download_url: { type: string, description: 预签名 URL（60 秒） }
+
+    TemplateKind:
+      type: string
+      enum: [sac_ipo, cicpa_1323, kyb_ubo, generic_dd, custom]
+
+    TemplateDefinitionError:
+      type: object
+      required: [placeholder, message]
+      properties:
+        placeholder: { type: string }
+        message: { type: string }
+
+    Template:
+      type: object
+      required: [id, code, kind, name, version, is_builtin, status, placeholders, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        kind: { $ref: "#/components/schemas/TemplateKind" }
+        name: { type: string }
+        version: { type: integer }
+        is_builtin: { type: boolean }
+        status: { type: string, enum: [draft, validated, disabled] }
+        placeholders: { type: array, items: { type: string } }
+        errors: { type: array, items: { $ref: "#/components/schemas/TemplateDefinitionError" } }
+        created_at: { type: string, format: date-time }
+
+    TemplatePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Template" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    TemplateUpload:
+      type: object
+      required: [file, mapping, code, name]
+      properties:
+        file: { type: string, format: binary, description: "docx（docxtpl 占位符），≤ 20 MiB" }
+        mapping: { type: string, description: "映射 YAML 文本：目录编号 → 数据查询/规则 → 输出格式" }
+        code: { type: string, pattern: "^[a-z0-9_]{2,40}$" }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        kind: { $ref: "#/components/schemas/TemplateKind" }
+
+    UploadBatchStatus:
+      type: string
+      enum: [open, processing, imported, failed]
+
+    UploadedFile:
+      type: object
+      required: [document_id, title, doc_type, sha256, is_synthetic]
+      properties:
+        document_id: { type: string, format: uuid }
+        title: { type: string }
+        doc_type: { $ref: "#/components/schemas/DocType" }
+        sha256: { type: string }
+        mime_type: { type: string }
+        page_count: { type: [integer, "null"] }
+        retention_until: { type: [string, "null"], format: date }
+        is_synthetic: { type: boolean }
+        parse_status: { $ref: "#/components/schemas/ParseStatus" }
+
+    UploadBatch:
+      type: object
+      required: [id, project_id, status, file_count, files, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/UploadBatchStatus" }
+        note: { type: [string, "null"] }
+        file_count: { type: integer }
+        files: { type: array, items: { $ref: "#/components/schemas/UploadedFile" } }
+        created_at: { type: string, format: date-time }
+
+    UploadBatchPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/UploadBatch" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    UploadBatchCreate:
+      type: object
+      required: [files, doc_type]
+      properties:
+        files:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, format: binary }
+        doc_type:
+          type: string
+          enum: [bank_statement, contract, visit_record, confirmation, other]
+        note: { type: string, maxLength: 1000, description: 来源说明（US-23 AC1） }
+        is_synthetic: { type: boolean, default: false }
+
+    BankImportStatus:
+      type: string
+      enum: [proposed, confirmed, imported, failed]
+
+    BankColumnMapping:
+      type: object
+      additionalProperties: false
+      required: [columns]
+      properties:
+        header_row: { type: integer, minimum: 1, default: 1 }
+        columns:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            统一字段 → 源列名。必填 txn_at、amount、direction_expr（或 debit/credit 两列）、counterparty_name；
+            可选 balance、summary、counterparty_account、currency。
+        debit_credit:
+          type: object
+          description: 借贷分列时的两列名
+          properties:
+            debit: { type: string }
+            credit: { type: string }
+        date_formats: { type: array, items: { type: string }, description: "如 %Y/%m/%d、%Y%m%d、%Y年%m月%d日" }
+        amount_sign: { type: string, enum: [as_is, invert], default: as_is }
+
+    BankImport:
+      type: object
+      required: [id, project_id, document_id, status, row_count, balance_breaks, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        document_title: { type: string }
+        status: { $ref: "#/components/schemas/BankImportStatus" }
+        mapping_id: { type: [string, "null"], format: uuid }
+        mapping_bank_code: { type: [string, "null"] }
+        proposed_mapping: { anyOf: [ { $ref: "#/components/schemas/BankColumnMapping" }, { type: "null" } ] }
+        account_id: { type: [string, "null"], format: uuid }
+        account_last4: { type: [string, "null"] }
+        row_count: { type: integer }
+        balance_breaks: { type: integer }
+        error: { type: [string, "null"] }
+        confirmed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    BankImportPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/BankImport" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    BankImportConfirm:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        mapping_id: { type: string, format: uuid, description: 已知银行格式的映射模板；与 proposed_mapping 二选一 }
+        proposed_mapping: { $ref: "#/components/schemas/BankColumnMapping" }
+        account:
+          type: object
+          required: [holder_name, bank_name, account_no]
+          properties:
+            holder_name: { type: string }
+            bank_name: { type: string }
+            account_no: { type: string, description: "完整账号（服务端 AES-256-GCM 加密后只保留后四位可读）" }
+            account_type: { type: string, enum: [corporate, personal], default: corporate }
+            holder_entity_id: { type: [string, "null"], format: uuid }
+            currency: { type: string, pattern: "^[A-Z]{3}$", default: CNY }
+
+    BankTransaction:
+      type: object
+      required: [id, account_id, account_last4, txn_at, amount, direction, currency, source_row, balance_ok]
+      properties:
+        id: { type: string, format: uuid }
+        import_id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        account_last4: { type: string }
+        txn_at: { type: string, format: date-time }
+        amount: { type: string, description: 十进制字符串，恒为正 }
+        direction: { type: string, enum: [in, out] }
+        balance: { type: [string, "null"], description: 十进制字符串 }
+        currency: { type: string }
+        counterparty_name: { type: [string, "null"] }
+        counterparty_last4: { type: [string, "null"] }
+        counterparty_entity: { anyOf: [ { $ref: "#/components/schemas/EntityRef" }, { type: "null" } ] }
+        summary: { type: [string, "null"] }
+        source_row: { type: integer }
+        balance_ok: { type: boolean }
+        paired_txn_id: { type: [string, "null"], format: uuid }
+
+    BankTransactionPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/BankTransaction" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    QaSession:
+      type: object
+      required: [id, project_id, title, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        flag_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        created_at: { type: string, format: date-time }
+
+    QaSessionPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/QaSession" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    QaSessionCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        flag_id: { type: string, format: uuid }
+        title: { type: string, maxLength: 200 }
+
+    QaCitation:
+      type: object
+      required: [document_id, page_start, quote]
+      properties:
+        document_id: { type: string, format: uuid }
+        document_title: { type: [string, "null"] }
+        page_start: { type: integer }
+        page_end: { type: integer }
+        quote: { type: string }
+        chunk_id: { type: [string, "null"], format: uuid }
+
+    QaMessage:
+      type: object
+      required: [id, session_id, role, content, citations, dropped_sentences, degraded_level, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+        rewritten_query: { type: [string, "null"] }
+        linked_entities: { type: array, items: { $ref: "#/components/schemas/EntityRef" } }
+        citations: { type: array, items: { $ref: "#/components/schemas/QaCitation" } }
+        dropped_sentences: { type: integer }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+        created_at: { type: string, format: date-time }
+
+    QaAsk:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 2000 }
+
+    KybProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [uscc, group_id]
+      properties:
+        uscc: { type: string, pattern: "^[0-9A-HJ-NPQRTUWXY]{2}[0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}$" }
+        group_id: { type: string, format: uuid }
+        title: { type: string, minLength: 1, maxLength: 200, description: 缺省为企业名称 }
+        company_name: { type: string, maxLength: 300, description: "工商名称（补全前显示用）" }
+
+    UboControlType:
+      type: string
+      enum: [equity_25, voting_proxy, concert_action, agreement_control, senior_management_fallback]
+
+    UboResult:
+      type: object
+      required: [id, entity_id, person_name, ratio, control_type, path, incomplete]
+      properties:
+        id: { type: string, format: uuid }
+        entity_id: { type: string, format: uuid }
+        person_entity_id: { type: [string, "null"], format: uuid }
+        person_name: { type: string }
+        ratio: { type: string, description: 十进制字符串 0–1（同一自然人求和后的值） }
+        control_type: { $ref: "#/components/schemas/UboControlType" }
+        path: { type: array, items: { $ref: "#/components/schemas/PathStep" } }
+        incomplete: { type: boolean, description: true = 股权链中断，结论不完整 }
+        missing_note: { type: [string, "null"] }
+
+    UboResultPage:
+      type: object
+      required: [items, incomplete, computed_at]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/UboResult" } }
+        incomplete: { type: boolean }
+        computed_at: { type: [string, "null"], format: date-time }
+
+    UboComputation:
+      type: object
+      required: [entity_id, owners, incomplete, cycles_truncated, layers]
+      properties:
+        entity_id: { type: string, format: uuid }
+        owners: { type: array, items: { $ref: "#/components/schemas/UboResult" } }
+        incomplete: { type: boolean }
+        cycles_truncated: { type: boolean, description: 存在环形持股，比例为近似值 }
+        layers: { type: object, additionalProperties: { type: integer }, description: "provider → 使用的数据层次数" }
+
+    OrgSettings:
+      type: object
+      required: [allow_cloud_llm_for_private, private_retention_days, rule_threshold_overrides, updated_at]
+      properties:
+        allow_cloud_llm_for_private: { type: boolean }
+        private_retention_days: { type: integer, minimum: 1, maximum: 3650 }
+        rule_threshold_overrides: { type: object, additionalProperties: { type: object, additionalProperties: { type: string } } }
+        updated_at: { type: string, format: date-time }
+
+    OrgSettingsUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        allow_cloud_llm_for_private: { type: boolean }
+        private_retention_days: { type: integer, minimum: 1, maximum: 3650 }
+        rule_threshold_overrides: { type: object, additionalProperties: { type: object, additionalProperties: { type: string } } }
+        reason: { type: string, minLength: 1, maxLength: 1000, description: 变更理由（写 audit_logs） }
+
+    AuditLog:
+      type: object
+      required: [id, actor, action, target_type, result, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor: { type: string }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: [string, "null"] }
+        result: { type: string, enum: [ok, denied, error] }
+        detail: { type: object, additionalProperties: true }
+        trace_id: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+
+    AuditLogPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AuditLog" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    DegradeEvent:
+      type: object
+      required: [level, component, reason, trigger, at]
+      properties:
+        level: { type: integer, minimum: 1, maximum: 4 }
+        component: { type: string }
+        reason: { type: string }
+        trigger: { type: string, enum: [auto, manual, fault_injection] }
+        project_id: { type: [string, "null"], format: uuid }
+        at: { type: string, format: date-time }
+
+    DegradeState:
+      type: object
+      required: [level, global_level, org_level, breakers, events]
+      properties:
+        level: { type: integer, minimum: 0, maximum: 4, description: "实际生效的等级（全局与本机构取较大值）" }
+        global_level: { type: integer, minimum: 0, maximum: 4 }
+        org_level: { type: integer, minimum: 0, maximum: 4 }
+        breakers:
+          type: object
+          additionalProperties: { type: string, enum: [closed, open, half_open] }
+          description: 各熔断器状态（来自 Redis）
+        events: { type: array, items: { $ref: "#/components/schemas/DegradeEvent" } }
+
+    DegradeStateUpdate:
+      type: object
+      additionalProperties: false
+      required: [level]
+      properties:
+        level: { type: integer, minimum: 0, maximum: 4 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+        scope: { type: string, enum: [org, global], default: org, description: global 仅 platform_admin }
+
+    ModelVersionKind:
+      type: string
+      enum: [base_chat, lora_adapter, embedding, reranker]
+
+    ModelVersion:
+      type: object
+      required: [id, code, kind, provider, model_name, status, context_budget_tokens, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        kind: { $ref: "#/components/schemas/ModelVersionKind" }
+        provider: { type: string, enum: [vllm, deepseek, model_server] }
+        model_name: { type: string }
+        base_model_code: { type: [string, "null"] }
+        adapter_object_key: { type: [string, "null"] }
+        quantization: { type: [string, "null"] }
+        context_budget_tokens: { type: integer }
+        status: { type: string, enum: [available, unavailable, disabled] }
+        metrics: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+
+    ModelVersionPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ModelVersion" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    ModelVersionCreate:
+      type: object
+      additionalProperties: false
+      required: [code, kind, provider, model_name]
+      properties:
+        code: { type: string, pattern: "^[a-z0-9][a-z0-9._-]{1,60}$" }
+        kind: { $ref: "#/components/schemas/ModelVersionKind" }
+        provider: { type: string, enum: [vllm, deepseek, model_server] }
+        model_name: { type: string }
+        base_model_code: { type: string }
+        adapter_object_key: { type: string }
+        quantization: { type: string }
+        context_budget_tokens: { type: integer, minimum: 512, maximum: 200000 }
+        metrics: { type: object, additionalProperties: true }
+
+    ModelRoute:
+      type: object
+      required: [purpose, data_class, primary, fallback]
+      properties:
+        purpose: { type: string, enum: [extract, qa, draft, map_columns] }
+        data_class: { type: string, enum: [public, private] }
+        primary: { $ref: "#/components/schemas/ModelVersion" }
+        fallback: { anyOf: [ { $ref: "#/components/schemas/ModelVersion" }, { type: "null" } ] }
+        updated_at: { type: string, format: date-time }
+
+    ModelRoutePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ModelRoute" } }
+
+    ModelRouteUpdate:
+      type: object
+      additionalProperties: false
+      required: [purpose, data_class, primary_model_id]
+      properties:
+        purpose: { type: string, enum: [extract, qa, draft, map_columns] }
+        data_class: { type: string, enum: [public, private] }
+        primary_model_id: { type: string, format: uuid }
+        fallback_model_id: { type: [string, "null"], format: uuid }
+
+    FaultInjection:
+      type: object
+      required: [id, component, mode, active_until, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        component: { type: string }
+        mode: { type: string, enum: [off, timeout, error, circuit_open, slow] }
+        params: { type: object, additionalProperties: true }
+        active_until: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    FaultInjectionCreate:
+      type: object
+      additionalProperties: false
+      required: [component, mode, duration_s]
+      properties:
+        component: { type: string, enum: [deepseek, vllm, neo4j, model_server, mineru, qcc_mcp, akshare, gleif, sse, szse, bse, hkex] }
+        mode: { type: string, enum: [off, timeout, error, circuit_open, slow] }
+        duration_s: { type: integer, minimum: 1, maximum: 3600 }
+        params: { type: object, additionalProperties: true }
+        org_id: { type: [string, "null"], format: uuid, description: 只影响该机构；空 = 全局" }
+
+    EvalSuite:
+      type: string
+      enum: [E1, E2, E3, E4, E5, E6, E7, E8, E9, E10]
+
+    EvalRunCreate:
+      type: object
+      additionalProperties: false
+      required: [suite, dataset_version]
+      properties:
+        suite: { $ref: "#/components/schemas/EvalSuite" }
+        dataset_version: { type: string, maxLength: 40 }
+        model_version_id: { type: string, format: uuid }
+        config: { type: object, additionalProperties: true }
+
+    EvalRun:
+      type: object
+      required: [id, suite, dataset_version, status, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        suite: { $ref: "#/components/schemas/EvalSuite" }
+        dataset_version: { type: string }
+        model_version_id: { type: [string, "null"], format: uuid }
+        status: { type: string, enum: [running, succeeded, failed] }
+        metrics: { type: object, additionalProperties: true, description: "E1 是 recall/precision；E2 是字段级 P/R/F1 与引用通过率……" }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+
+    EvalRunPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/EvalRun" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+
+    EvalCase:
+      type: object
+      required: [case_key, expected, actual, passed]
+      properties:
+        case_key: { type: string }
+        expected: { type: object, additionalProperties: true }
+        actual: { anyOf: [ { type: object, additionalProperties: true }, { type: "null" } ] }
+        passed: { type: boolean }
+        note: { type: [string, "null"] }
+
+    EvalRunDetail:
+      allOf:
+        - $ref: "#/components/schemas/EvalRun"
+        - type: object
+          required: [cases]
+          properties:
+            cases: { type: array, items: { $ref: "#/components/schemas/EvalCase" } }
+
+    EvalMetric:
+      type: object
+      required: [key, label, value, target]
+      properties:
+        key: { type: string, description: "SC-1～SC-4 或 E* 指标键，如 recall、precision、quote_pass_rate、f1" }
+        label: { type: string }
+        value: { type: [string, "null"], description: 十进制字符串或比率；无数据时为 null }
+        target: { type: [string, "null"], description: 规格里的目标值（spec §4） }
+        passed: { type: boolean }
+
+    EvalSummary:
+      type: object
+      required: [generated_at, suites, sc]
+      properties:
+        generated_at: { type: string, format: date-time }
+        sc:
+          type: array
+          description: SC-1～SC-4 的最新值
+          items: { $ref: "#/components/schemas/EvalMetric" }
+        suites:
+          type: array
+          items:
+            type: object
+            required: [suite, latest_run, trend]
+            properties:
+              suite: { $ref: "#/components/schemas/EvalSuite" }
+              latest_run: { anyOf: [ { $ref: "#/components/schemas/EvalRun" }, { type: "null" } ] }
+              trend:
+                type: array
+                description: 历史趋势（最多 20 个点，按时间正序）
+                items:
+                  type: object
+                  required: [started_at, metrics]
+                  properties:
+                    started_at: { type: string, format: date-time }
+                    metrics: { type: object, additionalProperties: true }

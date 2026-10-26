@@ -206,6 +206,295 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
 
+  /internal/ingest/issuers/{exchange}/{external_ref}/files:
+    get:
+      operationId: ingestListIssuerFiles
+      summary: 列出某审核项目在交易所公开的文件（招股书各版本、问询函、回复、配发结果等）
+      parameters:
+        - { name: exchange, in: path, required: true, schema: { $ref: "openapi.yaml#/components/schemas/Exchange" } }
+        - { name: external_ref, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RemoteFile" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "501": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+
+  /internal/registry/search:
+    post:
+      operationId: registrySearchEntity
+      summary: 按名称/统一社会信用代码/LEI 在工商数据链上定位实体（KYB 项目创建、跨公司穿透的输入）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistrySearchRequest" }
+      responses:
+        "200":
+          description: OK（可能为空；不要自动选第一条，由用户选择 —— UC-2 异常）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrySearchResult" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/registry/quota:
+    get:
+      operationId: registryQuota
+      summary: 各付费/限额 provider 的当日剩余额度（Redis 实时值 + provider_quota_days 持久值）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QuotaReport" }
+
+  /internal/graph/entities/search:
+    get:
+      operationId: graphSearchEntities
+      summary: 实体搜索（公开图谱 + 本机构私有实体）
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: kind, in: query, required: false, schema: { $ref: "openapi.yaml#/components/schemas/EntityKind" } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "openapi.yaml#/components/schemas/EntityRef" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/graph/cross-issuers:
+    post:
+      operationId: graphCrossIssuers
+      summary: 跨公司穿透（US-09）：输入实体，返回 max_hops 内的发行人与路径，只含公开 + 本机构
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CrossIssuerQuery" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CrossIssuerResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/graph/projects/{project_id}/ubo:
+    post:
+      operationId: graphComputeUbo
+      summary: 在图上做穿透持股计算（路径比例相乘、同一自然人求和、环形截断），供 rules 的 ubo executor 使用
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UboQuery" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UboGraphResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/rules/ubo:
+    post:
+      operationId: rulesComputeUbo
+      summary: 运行 kyb_ubo 规则集并写 ubo_results（KYB 项目的受益所有人清单）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UboRunRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UboRunResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/vault/uploads:
+    post:
+      operationId: vaultCreateUploadBatch
+      summary: 登记一次私有资料上传（文件已由 gateway 写入 MinIO private-<org> 桶），返回批次与 documents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UploadBatchRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadBatchResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/vault/bank/imports:
+    post:
+      operationId: vaultProposeBankImport
+      summary: 为一个流水文档建立导入记录：已知银行格式直接给映射，未知格式返回 LLM 建议的 proposed 映射
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankImportRequest" }
+      responses:
+        "201":
+          description: Created（status=proposed 或 confirmed）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankImportResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/vault/bank/imports/{import_id}/confirm:
+    post:
+      operationId: vaultConfirmBankImport
+      summary: 用户确认列映射后导入交易明细（余额连续性校验；不连续的行标记而非丢弃）
+      parameters:
+        - { name: import_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankImportConfirmRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankImportResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /internal/vault/purge:
+    post:
+      operationId: vaultPurgeExpired
+      summary: 按机构保留期物理删除到期的私有资料原件并软删除派生行（写审计）；由定时任务调用
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                org_id: { type: [string, "null"], format: uuid, description: 空 = 所有机构 }
+                dry_run: { type: boolean, default: false }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted_documents]
+                properties:
+                  deleted_documents: { type: integer }
+                  freed_bytes: { type: integer }
+
+  /internal/agent/projects/{project_id}/exports:
+    post:
+      operationId: agentBuildExport
+      summary: 组装底稿包（文档叙述 + 程序生成的表格/图 + manifest），写 exports/export_items 并上传 MinIO
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportBuildRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportBuildResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /internal/agent/templates:
+    post:
+      operationId: agentValidateTemplate
+      summary: 校验机构模板（docxtpl 占位符 vs 映射 YAML），返回逐项错误；通过后写 dd_templates
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateValidateRequest" }
+      responses:
+        "201":
+          description: Created（status=validated）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplateValidateResult" }
+        "422":
+          description: TEMPLATE_INVALID
+          content:
+            application/problem+json:
+              schema: { $ref: "openapi.yaml#/components/schemas/Problem" }
+
+  /internal/agent/projects/{project_id}/qa:
+    post:
+      operationId: agentAnswerQuestion
+      summary: 案件内问答（改写 → 主体识别 → 混合检索 → RRF → rerank → 带引用回答 → 逐字校验）
+      parameters:
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QaRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QaResult" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503":
+          description: LOCAL_MODEL_UNAVAILABLE
+          content:
+            application/problem+json:
+              schema: { $ref: "openapi.yaml#/components/schemas/Problem" }
+
+  /internal/agent/eval/runs:
+    post:
+      operationId: agentStartEvalRun
+      summary: 触发一次评测（异步任务 eval.run_suite）；评测脚本在 eval/，结果写 eval_runs / eval_cases
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvalRunRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvalRunAccepted" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
   /embed:
     post:
       operationId: modelEmbed
@@ -448,3 +737,335 @@ components:
       properties:
         model: { type: string, const: bge-reranker-v2-m3 }
         scores: { type: array, items: { type: number }, description: 与 passages 一一对应 }
+
+    # ------------------------------------------------------------------ M2–M4（T30）
+    RemoteFile:
+      type: object
+      required: [title, url, doc_type]
+      properties:
+        title: { type: string }
+        url: { type: string }
+        doc_type: { $ref: "openapi.yaml#/components/schemas/DocType" }
+        published_at: { type: [string, "null"], format: date }
+        inquiry_round: { type: [integer, "null"], minimum: 1, maximum: 9 }
+        size_bytes: { type: [integer, "null"] }
+        extra: { type: object, additionalProperties: true, description: "交易所原始字段（供排查，不参与业务判断）" }
+
+    RegistrySearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 200 }
+        query_type: { type: string, enum: [name, uscc, lei, hk_cr_no], default: name }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        project_id: { type: [string, "null"], format: uuid, description: 用于计量归属 }
+
+    RegistrySearchHit:
+      type: object
+      required: [name, provider, confidence]
+      properties:
+        entity_id: { type: [string, "null"], format: uuid, description: 已在本库中匹配到的实体 }
+        name: { type: string }
+        uscc: { type: [string, "null"] }
+        lei: { type: [string, "null"] }
+        hk_cr_no: { type: [string, "null"] }
+        provider: { $ref: "#/components/schemas/RegistryProvider" }
+        confidence: { type: string, description: 十进制字符串 0–1（名称匹配度，仅供排序） }
+        registered_address: { type: [string, "null"] }
+        status_text: { type: [string, "null"] }
+
+    RegistrySearchResult:
+      type: object
+      required: [hits, skipped]
+      properties:
+        hits: { type: array, items: { $ref: "#/components/schemas/RegistrySearchHit" } }
+        skipped: { type: array, items: { $ref: "#/components/schemas/SkippedProvider" } }
+
+    ProviderQuota:
+      type: object
+      required: [provider, remaining, quota, reset_at]
+      properties:
+        provider: { $ref: "#/components/schemas/RegistryProvider" }
+        remaining: { type: integer }
+        quota: { type: integer }
+        used_today: { type: integer }
+        reset_at: { type: string, format: date-time, description: "额度重置时间（本地时区次日 00:00）" }
+        degraded: { type: boolean, description: 额度 < 20% 时为 true（US-20 告警阈值） }
+
+    QuotaReport:
+      type: object
+      required: [providers]
+      properties:
+        providers: { type: array, items: { $ref: "#/components/schemas/ProviderQuota" } }
+
+    CrossIssuerQuery:
+      type: object
+      additionalProperties: false
+      required: [entity_id, max_hops]
+      properties:
+        entity_id: { type: string, format: uuid }
+        max_hops: { type: integer, minimum: 1, maximum: 5 }
+        include_weak: { type: boolean, default: false }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+    CrossIssuerResult:
+      type: object
+      required: [issuers, backend, truncated]
+      properties:
+        issuers: { type: array, items: { $ref: "openapi.yaml#/components/schemas/IssuerPath" } }
+        backend: { $ref: "openapi.yaml#/components/schemas/GraphBackend" }
+        truncated: { type: boolean }
+
+    UboQuery:
+      type: object
+      additionalProperties: false
+      required: [root_entity_id]
+      properties:
+        root_entity_id: { type: string, format: uuid }
+        threshold: { type: string, description: 十进制字符串；仅用于结果标注，过滤在 rules 侧做 }
+        max_hops: { type: integer, minimum: 1, maximum: 10, default: 10 }
+        treat_cycle_as: { type: string, enum: [approximate, truncate], default: approximate }
+
+    UboOwner:
+      type: object
+      required: [person_entity_id, person_name, ratio, path, incomplete]
+      properties:
+        person_entity_id: { type: [string, "null"], format: uuid }
+        person_name: { type: string }
+        ratio: { type: string }
+        path: { type: array, items: { type: object, additionalProperties: true } }
+        incomplete: { type: boolean }
+
+    UboGraphResult:
+      type: object
+      required: [root_entity_id, owners, incomplete, cycles_truncated, layers]
+      properties:
+        root_entity_id: { type: string, format: uuid }
+        owners: { type: array, items: { $ref: "#/components/schemas/UboOwner" } }
+        incomplete: { type: boolean }
+        cycles_truncated: { type: boolean }
+        layers: { type: object, additionalProperties: { type: integer } }
+
+    UboRunRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id]
+      properties:
+        project_id: { type: string, format: uuid }
+        entity_id: { type: [string, "null"], format: uuid, description: "缺省为 projects.issuer_entity_id" }
+        rule_ids: { type: array, items: { type: string } }
+        persist: { type: boolean, default: true, description: 写 ubo_results }
+
+    UboRunResult:
+      type: object
+      required: [project_id, entity_id, rule_run_id, owners, incomplete, cycles_truncated, degraded_level]
+      properties:
+        project_id: { type: string, format: uuid }
+        entity_id: { type: string, format: uuid }
+        rule_run_id: { type: string, format: uuid }
+        owners: { type: array, items: { type: object, additionalProperties: true } }
+        incomplete: { type: boolean }
+        cycles_truncated: { type: boolean }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+
+    UploadFileRequest:
+      type: object
+      additionalProperties: false
+      required: [title, object_key, sha256, mime_type, doc_type]
+      properties:
+        title: { type: string }
+        object_key: { type: string, description: "private-<org_id>/uploads/..." }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        mime_type: { type: string }
+        doc_type: { type: string, enum: [bank_statement, contract, visit_record, confirmation, other] }
+        size_bytes: { type: integer }
+        is_synthetic: { type: boolean, default: false }
+
+    UploadBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, files]
+      properties:
+        project_id: { type: string, format: uuid }
+        note: { type: [string, "null"], maxLength: 1000 }
+        files: { type: array, minItems: 1, maxItems: 20, items: { $ref: "#/components/schemas/UploadFileRequest" } }
+
+    UploadedDocument:
+      type: object
+      required: [document_id, title, doc_type, sha256, parse_status]
+      properties:
+        document_id: { type: string, format: uuid }
+        title: { type: string }
+        doc_type: { type: string }
+        sha256: { type: string }
+        parse_status: { type: string }
+        retention_until: { type: [string, "null"], format: date }
+
+    UploadBatchResult:
+      type: object
+      required: [batch_id, project_id, files]
+      properties:
+        batch_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        files: { type: array, items: { $ref: "#/components/schemas/UploadedDocument" } }
+        task_ids: { type: array, items: { type: string }, description: 已投递的 vault.import_document 任务 id }
+
+    BankColumnMappingIn:
+      type: object
+      additionalProperties: false
+      required: [columns]
+      properties:
+        header_row: { type: integer, minimum: 1, default: 1 }
+        columns: { type: object, additionalProperties: { type: string } }
+        debit_credit:
+          type: object
+          properties:
+            debit: { type: string }
+            credit: { type: string }
+        date_formats: { type: array, items: { type: string } }
+        amount_sign: { type: string, enum: [as_is, invert], default: as_is }
+
+    BankImportRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, document_id]
+      properties:
+        project_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        mapping_id: { type: [string, "null"], format: uuid, description: 已知银行格式的映射模板 }
+        propose_with_llm: { type: boolean, default: true, description: 未知格式时用 LLM 建议列映射（purpose=map_columns） }
+
+    BankAccountIn:
+      type: object
+      additionalProperties: false
+      required: [holder_name, bank_name, account_no]
+      properties:
+        holder_name: { type: string }
+        bank_name: { type: string }
+        account_no: { type: string }
+        account_type: { type: string, enum: [corporate, personal], default: corporate }
+        holder_entity_id: { type: [string, "null"], format: uuid }
+        currency: { type: string, pattern: "^[A-Z]{3}$", default: CNY }
+
+    BankImportConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        mapping_id: { type: [string, "null"], format: uuid }
+        proposed_mapping: { anyOf: [ { $ref: "#/components/schemas/BankColumnMappingIn" }, { type: "null" } ] }
+        account: { $ref: "#/components/schemas/BankAccountIn" }
+
+    BankImportResult:
+      type: object
+      required: [import_id, project_id, document_id, status, row_count, balance_breaks]
+      properties:
+        import_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        status: { type: string, enum: [proposed, confirmed, imported, failed] }
+        mapping_id: { type: [string, "null"], format: uuid }
+        proposed_mapping: { anyOf: [ { $ref: "#/components/schemas/BankColumnMappingIn" }, { type: "null" } ] }
+        account_id: { type: [string, "null"], format: uuid }
+        row_count: { type: integer }
+        balance_breaks: { type: integer }
+        error: { type: [string, "null"] }
+
+    ExportBuildRequest:
+      type: object
+      additionalProperties: false
+      required: [export_id, template_id]
+      properties:
+        export_id: { type: string, format: uuid }
+        template_id: { type: string, format: uuid }
+
+    ExportBuildResult:
+      type: object
+      required: [export_id, status, item_counts, manifest_sha256]
+      properties:
+        export_id: { type: string, format: uuid }
+        status: { type: string, enum: [building, awaiting_approval, failed] }
+        item_counts: { type: object, additionalProperties: { type: integer } }
+        manifest_sha256: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+
+    TemplateValidateRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, mapping_yaml, docx_object_key]
+      properties:
+        code: { type: string, pattern: "^[a-z0-9_]{2,40}$" }
+        name: { type: string }
+        kind: { type: string, enum: [sac_ipo, cicpa_1323, kyb_ubo, generic_dd, custom], default: custom }
+        mapping_yaml: { type: string }
+        docx_object_key: { type: string }
+        source_filename: { type: [string, "null"] }
+
+    TemplateDefinitionErrorOut:
+      type: object
+      required: [placeholder, message]
+      properties:
+        placeholder: { type: string }
+        message: { type: string }
+
+    TemplateValidateResult:
+      type: object
+      required: [template_id, code, version, ok, errors, placeholders]
+      properties:
+        template_id: { type: string, format: uuid }
+        code: { type: string }
+        version: { type: integer }
+        ok: { type: boolean }
+        errors: { type: array, items: { $ref: "#/components/schemas/TemplateDefinitionErrorOut" } }
+        placeholders: { type: array, items: { type: string } }
+
+    QaRequest:
+      type: object
+      additionalProperties: false
+      required: [session_id, question]
+      properties:
+        session_id: { type: string, format: uuid }
+        question: { type: string, minLength: 1, maxLength: 2000 }
+        history_limit: { type: integer, minimum: 0, maximum: 20, default: 6 }
+
+    QaCitationOut:
+      type: object
+      required: [document_id, page_start, quote]
+      properties:
+        document_id: { type: string, format: uuid }
+        page_start: { type: integer }
+        page_end: { type: integer }
+        quote: { type: string }
+        chunk_id: { type: [string, "null"], format: uuid }
+
+    QaResult:
+      type: object
+      required: [answer, citations, rewritten_query, linked_entity_ids, dropped_sentences, degraded_level]
+      properties:
+        answer: { type: string, description: 无依据时固定为"在本项目资料中未找到依据" }
+        citations: { type: array, items: { $ref: "#/components/schemas/QaCitationOut" } }
+        rewritten_query: { type: string }
+        linked_entity_ids: { type: array, items: { type: string, format: uuid } }
+        dropped_sentences: { type: integer }
+        degraded_level: { type: integer, minimum: 0, maximum: 4 }
+        model: { type: string }
+
+    EvalRunRequest:
+      type: object
+      additionalProperties: false
+      required: [suite, dataset_version]
+      properties:
+        suite: { type: string, enum: [E1, E2, E3, E4, E5, E6, E7, E8, E9, E10] }
+        dataset_version: { type: string }
+        model_version_id: { type: [string, "null"], format: uuid }
+        config: { type: object, additionalProperties: true }
+        requested_by: { type: string }
+
+    EvalRunAccepted:
+      type: object
+      required: [run_id, suite, status]
+      properties:
+        run_id: { type: string, format: uuid }
+        suite: { type: string }
+        status: { type: string, enum: [running] }

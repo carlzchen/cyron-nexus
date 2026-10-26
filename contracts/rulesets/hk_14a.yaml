@@ -1,0 +1,77 @@
+# 港股《上市规则》第 14A 章：关连人士与关连交易（spec 14.2）。与 A 股规则集独立版本管理。
+# structure 见 contracts/types/ruleset.schema.json；connected_party / disclosure_gap 的语义见
+# planning/plan-m2m4.md#executor-语义。
+code: hk_14a
+version: 1.0.0
+jurisdiction: hk
+description: 港股 IPO：按 14A 章口径识别关连人士，并检查招股书"关连交易"章节披露是否完整
+thresholds:
+  lookback_months: "12"                 # HK-01：过去 12 个月内曾任董事
+  substantial_shareholder_ratio: "0.10" # HK-02：主要股东 ≥ 10% 表决权
+  control_ratio: "0.30"                 # HK-03：联系人直接或间接持股 ≥ 30% 的受控公司
+  subsidiary_voting_ratio: "0.10"       # HK-04：关连人士在附属公司可行使 ≥ 10% 表决权
+rules:
+  - id: HK-01
+    title: 交易对手为发行人董事、最高行政人员或监事
+    explanation: "交易对手 {object} 是发行人或其附属公司的董事/最高行政人员/监事（{detail}），构成 14A 章关连人士。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: [officer]
+    requires_any: [top_customer, top_supplier]
+    executor: connected_party
+    params:
+      targets: counterparties
+      category: director_or_senior_management_12m
+      lookback_months: 12
+
+  - id: HK-02
+    title: 交易对手为主要股东
+    explanation: "交易对手 {object} 是发行人的主要股东（{detail}），构成 14A 章关连人士。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: [shareholder]
+    requires_any: [top_customer, top_supplier]
+    executor: connected_party
+    params:
+      targets: counterparties
+      category: substantial_shareholder
+      substantial_shareholder_ratio: "0.10"
+
+  - id: HK-03
+    title: 交易对手是关连人士的联系人
+    explanation: "交易对手 {object} 是关连人士 {subject} 的联系人（直接或间接持股 ≥ 30% 的受控公司，或已披露的家族成员，{detail}）。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: [officer]
+    requires_any: [top_customer, top_supplier]
+    executor: connected_party
+    params:
+      targets: counterparties
+      category: associate_of_connected_person
+      control_ratio: "0.30"
+
+  - id: HK-04
+    title: 交易对手为关连附属公司
+    explanation: "交易对手 {object} 是关连附属公司：关连人士 {subject} 可在其股东大会行使 ≥ 10% 表决权（{detail}）。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: [officer]
+    requires_any: [top_customer, top_supplier]
+    executor: connected_party
+    params:
+      targets: counterparties
+      category: connected_subsidiary
+      subsidiary_voting_ratio: "0.10"
+
+  - id: HK-05
+    title: 构成关连交易但招股书未披露
+    explanation: "交易对手 {object} 按 HK-01～HK-04 构成关连人士，但该交易未在招股书「关连交易」章节披露（{detail}）；高严重度。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: []
+    requires_any: [top_customer, top_supplier]
+    executor: disclosure_gap
+    params:
+      connected_rules: [HK-01, HK-02, HK-03, HK-04]
+      disclosure_kind: connected_transaction
+      treat_missing_disclosure_chapter_as: data_insufficient

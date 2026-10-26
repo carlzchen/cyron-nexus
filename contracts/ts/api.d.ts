@@ -424,6 +424,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/entities/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按名称/统一社会信用代码/LEI 搜索实体（US-09 的输入；只返回公开图谱 + 本机构可见的实体） */
+        get: operations["searchEntities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/entities/{entity_id}/issuers": {
         parameters: {
             query?: never;
@@ -433,7 +450,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 跨公司穿透（US-09，M2 实现；M1 返回 501 NOT_IMPLEMENTED） */
+        /** 跨公司穿透（US-09）：输入实体，返回 k 跳内关联的发行人及路径（只含公开图谱 + 本机构私有内容） */
         get: operations["crossIssuerLookup"];
         put?: never;
         post?: never;
@@ -542,6 +559,500 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 本项目的底稿包（按 created_at 倒序） */
+        get: operations["listExports"];
+        put?: never;
+        /**
+         * 组装底稿包（需要 analyst；模板必须是本机构可见的内置或自定义模板）。前置：复核已完成
+         *     （有 target_type=project 的 complete_review 记录），否则 409 REVIEW_INCOMPLETE；
+         *     仍有 open 的 hit 红旗时 409 OPEN_FLAGS_REMAIN（US-10 AC4）。任务异步，返回 202
+         */
+        post: operations["createExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/exports/{export_id}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批准导出（ABAC P4：必须是有 reviewer 角色且在本项目复核人名单内的用户，且不是本项目 analyst/创建者）。
+         *     状态必须是 awaiting_approval，否则 409 EXPORT_NOT_READY。写一条 decision=approve_export 的复核记录
+         */
+        post: operations["approveExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/exports/{export_id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        /** manifest.json 内容 + 预签名下载地址（`nexus verify-exports` 可复验每个文件的 SHA-256） */
+        get: operations["getExportManifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本机构可用的底稿模板（内置 + 本机构自定义） */
+        get: operations["listTemplates"];
+        put?: never;
+        /**
+         * 上传机构自定义模板（需要 org_admin；multipart：docx + 映射 YAML）。上传时用 docxtpl 解析占位符，
+         *     与映射 YAML 的 keys 对齐；任何占位符无法解析或未映射 → 422 TEMPLATE_INVALID，errors 逐项列出（US-11 AC1）
+         */
+        post: operations["uploadTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getTemplate"];
+        put?: never;
+        post?: never;
+        /** 停用机构自定义模板（软删除；内置模板不能删 → 403）。已有导出引用的版本保留 */
+        delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 本项目的私有资料上传批次 */
+        get: operations["listUploadBatches"];
+        put?: never;
+        /**
+         * 上传私有资料（需要项目成员；支持 xlsx/csv/pdf/docx/jpg/png，单文件 ≤ 100 MiB，单次 ≤ 20 个）。
+         *     文件存 MinIO `private-<org_id>` 桶（SSE），`documents.source=upload`、`retention_until` 按
+         *     org_settings.private_retention_days 计算；写审计。返回批次与文件清单，抽取任务异步
+         */
+        post: operations["uploadPrivateDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/uploads/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getUploadBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/bank/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 本项目的流水导入（未知格式停在 proposed，需用户确认列映射） */
+        get: operations["listBankImports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/bank/imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getBankImport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/bank/imports/{import_id}:confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认列映射并导入（需要 analyst）。已知银行格式可直接传 mapping_id；未知格式必须传 proposed_mapping
+         *     （LLM 建议的映射，用户逐列确认后提交）。映射不完整/列名不存在 → 422 INVALID_BANK_MAPPING。
+         *     导入时校验余额连续性：不连续的行照常导入并标记 balance_ok=false（不静默丢弃）
+         */
+        post: operations["confirmBankImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/bank/transactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 统一交易明细（账号只显示后四位；金额、余额为十进制字符串） */
+        get: operations["listBankTransactions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/qa/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 当前用户在本项目的问答会话 */
+        get: operations["listQaSessions"];
+        put?: never;
+        /** 新建会话（可绑定某条红旗） */
+        post: operations["createQaSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/qa/sessions/{session_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["listQaMessages"];
+        put?: never;
+        /**
+         * 提问（同步返回，p95 < 30s）。检索范围只限本项目文档；reranker 熔断时降级为 RRF（L1）。
+         *     引用逐字校验失败的句子不输出，计入 dropped_sentences；没有任何依据时 answer 固定为
+         *     "在本项目资料中未找到依据"（200，不是 404）
+         */
+        post: operations["askQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kyb/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建 KYB 项目（需要 analyst；scenario=kyb，exchange 为空）。同一机构同一统一社会信用代码的未删除项目
+         *     已存在 → 409 PROJECT_EXISTS。创建后自动补全股权链并计算受益所有人
+         */
+        post: operations["createKybProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kyb/projects/{project_id}/ubo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** 受益所有人清单（按合计持股倒序）。incomplete=true 表示股权链中断，结论标注"不完整" */
+        get: operations["getUboResults"];
+        put?: never;
+        /** 重新计算受益所有人（透明持股比例相乘、同一自然人求和、环形持股截断并标注近似值） */
+        post: operations["computeUbo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/org/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本机构业务策略（org_admin；私有资料是否允许云端模型、保留期、规则阈值覆盖） */
+        get: operations["getOrgSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 修改机构策略（org_admin）。allow_cloud_llm_for_private 变更写 audit_logs 与 config_changes */
+        patch: operations["updateOrgSettings"];
+        trace?: never;
+    };
+    "/org/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本机构审计日志（org_admin；只读、不可删除。platform_admin 只能看平台事件） */
+        get: operations["listAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/degrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前降级等级与最近的降级事件（platform_admin 或 org_admin） */
+        get: operations["getDegradeState"];
+        /** 手动设置降级等级 L0–L4（org_admin 只能设本机构；platform_admin 可设全局）。写 config_changes 与 audit_logs */
+        put: operations["setDegradeLevel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 模型版本（底座、LoRA adapter、embedding、reranker）与状态 */
+        get: operations["listModelVersions"];
+        put?: never;
+        /** 注册一个 LoRA adapter 或底座（platform_admin；训练完成后由 finetune 脚本调用） */
+        post: operations["registerModelVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/model-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** purpose × data_class 的模型路由（私有资料的 private 路由只能是本地模型） */
+        get: operations["listModelRoutes"];
+        /** 设置路由（org_admin 只能改本机构；private 路由指向云端模型 → 422 VALIDATION_ERROR） */
+        put: operations["setModelRoute"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/fault-injections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 故障注入（E7；platform_admin）。临时把某组件置为 off/timeout/error/circuit_open/slow */
+        post: operations["createFaultInjection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/eval/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 评测运行历史（platform_admin） */
+        get: operations["listEvalRuns"];
+        put?: never;
+        /** 触发一次评测（platform_admin；异步，同一 suite 同时只允许一个运行） */
+        post: operations["startEvalRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/eval/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        /** 单次评测的指标与逐例结果（期望 vs 实际） */
+        get: operations["getEvalRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/eval/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** SC-1～SC-4 的最新结果与历史趋势（评测面板首屏） */
+        get: operations["getEvalSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -563,7 +1074,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ErrorCode: "UNAUTHORIZED" | "TOKEN_EXPIRED" | "FORBIDDEN" | "VALIDATION_ERROR" | "RATE_LIMITED" | "PROJECT_NOT_FOUND" | "PROJECT_EXISTS" | "INVALID_PROJECT_STATE" | "PIPELINE_RUNNING" | "OPEN_FLAGS_REMAIN" | "MEMBER_EXISTS" | "USER_NOT_FOUND" | "GROUP_NOT_FOUND" | "DOCUMENT_NOT_FOUND" | "PAGE_NOT_FOUND" | "TASK_NOT_FOUND" | "INVALID_TASK_STATE" | "FLAG_NOT_FOUND" | "CANDIDATE_NOT_FOUND" | "EDGE_NOT_FOUND" | "ENTITY_NOT_FOUND" | "ISSUER_NOT_FOUND" | "UPSTREAM_UNAVAILABLE" | "LOCAL_MODEL_UNAVAILABLE" | "LLM_OUTPUT_INVALID" | "NOT_IMPLEMENTED" | "INTERNAL_ERROR" | "SELF_REVIEW_FORBIDDEN" | "PENDING_CANDIDATES_REMAIN" | "RULES_RERUNNING" | "PROJECT_HAS_REVIEWS" | "MEMBER_NOT_FOUND" | "NO_ACTIVE_RUN" | "RULE_RUN_NOT_FOUND";
+        ErrorCode: "UNAUTHORIZED" | "TOKEN_EXPIRED" | "FORBIDDEN" | "VALIDATION_ERROR" | "RATE_LIMITED" | "PROJECT_NOT_FOUND" | "PROJECT_EXISTS" | "INVALID_PROJECT_STATE" | "PIPELINE_RUNNING" | "OPEN_FLAGS_REMAIN" | "MEMBER_EXISTS" | "USER_NOT_FOUND" | "GROUP_NOT_FOUND" | "DOCUMENT_NOT_FOUND" | "PAGE_NOT_FOUND" | "TASK_NOT_FOUND" | "INVALID_TASK_STATE" | "FLAG_NOT_FOUND" | "CANDIDATE_NOT_FOUND" | "EDGE_NOT_FOUND" | "ENTITY_NOT_FOUND" | "ISSUER_NOT_FOUND" | "UPSTREAM_UNAVAILABLE" | "LOCAL_MODEL_UNAVAILABLE" | "LLM_OUTPUT_INVALID" | "NOT_IMPLEMENTED" | "INTERNAL_ERROR" | "SELF_REVIEW_FORBIDDEN" | "PENDING_CANDIDATES_REMAIN" | "RULES_RERUNNING" | "PROJECT_HAS_REVIEWS" | "MEMBER_NOT_FOUND" | "NO_ACTIVE_RUN" | "RULE_RUN_NOT_FOUND" | "EXPORT_NOT_FOUND" | "EXPORT_NOT_READY" | "TEMPLATE_NOT_FOUND" | "TEMPLATE_INVALID" | "UPLOAD_NOT_FOUND" | "UNSUPPORTED_FILE_TYPE" | "FILE_TOO_LARGE" | "BANK_IMPORT_NOT_FOUND" | "BANK_MAPPING_NOT_FOUND" | "INVALID_BANK_MAPPING" | "INVALID_BANK_IMPORT_STATE" | "QA_SESSION_NOT_FOUND" | "MODEL_VERSION_NOT_FOUND" | "MODEL_UNAVAILABLE" | "EVAL_RUN_NOT_FOUND" | "EVAL_RUNNING" | "REVIEW_INCOMPLETE" | "CONFIG_KEY_UNKNOWN";
         Problem: {
             /** @description 固定为 https://nexus.local/errors/<code 小写> */
             type: string;
@@ -889,7 +1400,7 @@ export interface components {
             expires_at: string;
         };
         /** @enum {string} */
-        FactKind: "shareholder" | "officer" | "subsidiary" | "disclosed_related_party" | "top_customer" | "top_supplier" | "related_transaction" | "concert_party" | "voting_proxy" | "trust_or_platform" | "cornerstone_investor" | "inquiry_verification" | "alias" | "contract_term" | "visit_record";
+        FactKind: "shareholder" | "officer" | "subsidiary" | "disclosed_related_party" | "top_customer" | "top_supplier" | "related_transaction" | "concert_party" | "voting_proxy" | "trust_or_platform" | "cornerstone_investor" | "inquiry_verification" | "alias" | "contract_term" | "visit_record" | "confirmation" | "connected_transaction" | "control_arrangement" | "underwriter";
         /** @enum {string} */
         VerifyStatus: "verified" | "verified_fuzzy" | "unverified";
         /** @enum {string} */
@@ -1137,6 +1648,626 @@ export interface components {
             size: number;
             total: number;
         };
+        EntityPage: {
+            items: components["schemas"]["EntityRef"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        /** @enum {string} */
+        ExportStatus: "pending" | "building" | "awaiting_approval" | "approved" | "failed";
+        ExportCreate: {
+            /** Format: uuid */
+            template_id: string;
+            note?: string;
+        };
+        Export: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            template_id: string;
+            /** @description 内置模板代码或机构模板 code */
+            template_code: string;
+            template_version?: number | null;
+            status: components["schemas"]["ExportStatus"];
+            degraded_level: number;
+            /** @description 目录项统计；每个键都来自 export_items（US-10 AC1） */
+            item_counts?: {
+                generated?: number;
+                manual_required?: number;
+                not_applicable?: number;
+                failed?: number;
+            } & {
+                [key: string]: number;
+            };
+            manifest_sha256?: string | null;
+            error?: string | null;
+            /** Format: uuid */
+            approved_by?: string | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ExportPage: {
+            items: components["schemas"]["Export"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        /** @enum {string} */
+        ExportItemStatus: "generated" | "manual_required" | "not_applicable" | "failed";
+        ExportItem: {
+            /** @description 中证协目录编号，如 5-12-14-2 */
+            code: string;
+            title: string;
+            status: components["schemas"]["ExportItemStatus"];
+            /** @description 不适用/需人工补充的原因（status 不为 generated 时必填） */
+            reason?: string | null;
+            /** @description 包内相对路径 */
+            object_key?: string | null;
+            sha256?: string | null;
+            sort_order: number;
+        };
+        ExportManifestEntry: {
+            path: string;
+            sha256: string;
+            bytes: number;
+        };
+        ExportManifest: {
+            manifest_sha256: string;
+            /** Format: date-time */
+            generated_at: string;
+            template_code: string;
+            template_version: number;
+            /** @description rule_set code → version */
+            rule_set_versions: {
+                [key: string]: string;
+            };
+            degraded_level: number;
+            items: components["schemas"]["ExportItem"][];
+            files: components["schemas"]["ExportManifestEntry"][];
+            /** @description 预签名 URL（60 秒） */
+            download_url: string;
+        };
+        /** @enum {string} */
+        TemplateKind: "sac_ipo" | "cicpa_1323" | "kyb_ubo" | "generic_dd" | "custom";
+        TemplateDefinitionError: {
+            placeholder: string;
+            message: string;
+        };
+        Template: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            kind: components["schemas"]["TemplateKind"];
+            name: string;
+            version: number;
+            is_builtin: boolean;
+            /** @enum {string} */
+            status: "draft" | "validated" | "disabled";
+            placeholders: string[];
+            errors?: components["schemas"]["TemplateDefinitionError"][];
+            /** Format: date-time */
+            created_at: string;
+        };
+        TemplatePage: {
+            items: components["schemas"]["Template"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        TemplateUpload: {
+            /**
+             * Format: binary
+             * @description docx（docxtpl 占位符），≤ 20 MiB
+             */
+            file: string;
+            /** @description 映射 YAML 文本：目录编号 → 数据查询/规则 → 输出格式 */
+            mapping: string;
+            code: string;
+            name: string;
+            kind?: components["schemas"]["TemplateKind"];
+        };
+        /** @enum {string} */
+        UploadBatchStatus: "open" | "processing" | "imported" | "failed";
+        UploadedFile: {
+            /** Format: uuid */
+            document_id: string;
+            title: string;
+            doc_type: components["schemas"]["DocType"];
+            sha256: string;
+            mime_type?: string;
+            page_count?: number | null;
+            /** Format: date */
+            retention_until?: string | null;
+            is_synthetic: boolean;
+            parse_status?: components["schemas"]["ParseStatus"];
+        };
+        UploadBatch: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            status: components["schemas"]["UploadBatchStatus"];
+            note?: string | null;
+            file_count: number;
+            files: components["schemas"]["UploadedFile"][];
+            /** Format: date-time */
+            created_at: string;
+        };
+        UploadBatchPage: {
+            items: components["schemas"]["UploadBatch"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        UploadBatchCreate: {
+            files: string[];
+            /** @enum {string} */
+            doc_type: "bank_statement" | "contract" | "visit_record" | "confirmation" | "other";
+            /** @description 来源说明（US-23 AC1） */
+            note?: string;
+            /** @default false */
+            is_synthetic: boolean;
+        };
+        /** @enum {string} */
+        BankImportStatus: "proposed" | "confirmed" | "imported" | "failed";
+        BankColumnMapping: {
+            /** @default 1 */
+            header_row: number;
+            /**
+             * @description 统一字段 → 源列名。必填 txn_at、amount、direction_expr（或 debit/credit 两列）、counterparty_name；
+             *     可选 balance、summary、counterparty_account、currency。
+             */
+            columns: {
+                [key: string]: string;
+            };
+            /** @description 借贷分列时的两列名 */
+            debit_credit?: {
+                debit?: string;
+                credit?: string;
+            };
+            /** @description 如 %Y/%m/%d、%Y%m%d、%Y年%m月%d日 */
+            date_formats?: string[];
+            /**
+             * @default as_is
+             * @enum {string}
+             */
+            amount_sign: "as_is" | "invert";
+        };
+        BankImport: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            document_id: string;
+            document_title?: string;
+            status: components["schemas"]["BankImportStatus"];
+            /** Format: uuid */
+            mapping_id?: string | null;
+            mapping_bank_code?: string | null;
+            proposed_mapping?: components["schemas"]["BankColumnMapping"] | null;
+            /** Format: uuid */
+            account_id?: string | null;
+            account_last4?: string | null;
+            row_count: number;
+            balance_breaks: number;
+            error?: string | null;
+            /** Format: date-time */
+            confirmed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        BankImportPage: {
+            items: components["schemas"]["BankImport"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        BankImportConfirm: {
+            /**
+             * Format: uuid
+             * @description 已知银行格式的映射模板；与 proposed_mapping 二选一
+             */
+            mapping_id?: string;
+            proposed_mapping?: components["schemas"]["BankColumnMapping"];
+            account: {
+                holder_name: string;
+                bank_name: string;
+                /** @description 完整账号（服务端 AES-256-GCM 加密后只保留后四位可读） */
+                account_no: string;
+                /**
+                 * @default corporate
+                 * @enum {string}
+                 */
+                account_type: "corporate" | "personal";
+                /** Format: uuid */
+                holder_entity_id?: string | null;
+                /** @default CNY */
+                currency: string;
+            };
+        };
+        BankTransaction: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            import_id?: string;
+            /** Format: uuid */
+            account_id: string;
+            account_last4: string;
+            /** Format: date-time */
+            txn_at: string;
+            /** @description 十进制字符串，恒为正 */
+            amount: string;
+            /** @enum {string} */
+            direction: "in" | "out";
+            /** @description 十进制字符串 */
+            balance?: string | null;
+            currency: string;
+            counterparty_name?: string | null;
+            counterparty_last4?: string | null;
+            counterparty_entity?: components["schemas"]["EntityRef"] | null;
+            summary?: string | null;
+            source_row: number;
+            balance_ok: boolean;
+            /** Format: uuid */
+            paired_txn_id?: string | null;
+        };
+        BankTransactionPage: {
+            items: components["schemas"]["BankTransaction"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        QaSession: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            flag_id?: string | null;
+            title: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        QaSessionPage: {
+            items: components["schemas"]["QaSession"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        QaSessionCreate: {
+            /** Format: uuid */
+            flag_id?: string;
+            title?: string;
+        };
+        QaCitation: {
+            /** Format: uuid */
+            document_id: string;
+            document_title?: string | null;
+            page_start: number;
+            page_end?: number;
+            quote: string;
+            /** Format: uuid */
+            chunk_id?: string | null;
+        };
+        QaMessage: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            session_id: string;
+            /** @enum {string} */
+            role: "user" | "assistant";
+            content: string;
+            rewritten_query?: string | null;
+            linked_entities?: components["schemas"]["EntityRef"][];
+            citations: components["schemas"]["QaCitation"][];
+            dropped_sentences: number;
+            degraded_level: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        QaAsk: {
+            question: string;
+        };
+        KybProjectCreate: {
+            uscc: string;
+            /** Format: uuid */
+            group_id: string;
+            /** @description 缺省为企业名称 */
+            title?: string;
+            /** @description 工商名称（补全前显示用） */
+            company_name?: string;
+        };
+        /** @enum {string} */
+        UboControlType: "equity_25" | "voting_proxy" | "concert_action" | "agreement_control" | "senior_management_fallback";
+        UboResult: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entity_id: string;
+            /** Format: uuid */
+            person_entity_id?: string | null;
+            person_name: string;
+            /** @description 十进制字符串 0–1（同一自然人求和后的值） */
+            ratio: string;
+            control_type: components["schemas"]["UboControlType"];
+            path: components["schemas"]["PathStep"][];
+            /** @description true = 股权链中断，结论不完整 */
+            incomplete: boolean;
+            missing_note?: string | null;
+        };
+        UboResultPage: {
+            items: components["schemas"]["UboResult"][];
+            incomplete: boolean;
+            /** Format: date-time */
+            computed_at: string | null;
+        };
+        UboComputation: {
+            /** Format: uuid */
+            entity_id: string;
+            owners: components["schemas"]["UboResult"][];
+            incomplete: boolean;
+            /** @description 存在环形持股，比例为近似值 */
+            cycles_truncated: boolean;
+            /** @description provider → 使用的数据层次数 */
+            layers: {
+                [key: string]: number;
+            };
+        };
+        OrgSettings: {
+            allow_cloud_llm_for_private: boolean;
+            private_retention_days: number;
+            rule_threshold_overrides: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /** Format: date-time */
+            updated_at: string;
+        };
+        OrgSettingsUpdate: {
+            allow_cloud_llm_for_private?: boolean;
+            private_retention_days?: number;
+            rule_threshold_overrides?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /** @description 变更理由（写 audit_logs） */
+            reason?: string;
+        };
+        AuditLog: {
+            /** Format: uuid */
+            id: string;
+            actor: string;
+            action: string;
+            target_type: string;
+            target_id?: string | null;
+            /** @enum {string} */
+            result: "ok" | "denied" | "error";
+            detail?: {
+                [key: string]: unknown;
+            };
+            trace_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        AuditLogPage: {
+            items: components["schemas"]["AuditLog"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        DegradeEvent: {
+            level: number;
+            component: string;
+            reason: string;
+            /** @enum {string} */
+            trigger: "auto" | "manual" | "fault_injection";
+            /** Format: uuid */
+            project_id?: string | null;
+            /** Format: date-time */
+            at: string;
+        };
+        DegradeState: {
+            /** @description 实际生效的等级（全局与本机构取较大值） */
+            level: number;
+            global_level: number;
+            org_level: number;
+            /** @description 各熔断器状态（来自 Redis） */
+            breakers: {
+                [key: string]: "closed" | "open" | "half_open";
+            };
+            events: components["schemas"]["DegradeEvent"][];
+        };
+        DegradeStateUpdate: {
+            level: number;
+            reason?: string;
+            /**
+             * @description global 仅 platform_admin
+             * @default org
+             * @enum {string}
+             */
+            scope: "org" | "global";
+        };
+        /** @enum {string} */
+        ModelVersionKind: "base_chat" | "lora_adapter" | "embedding" | "reranker";
+        ModelVersion: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            kind: components["schemas"]["ModelVersionKind"];
+            /** @enum {string} */
+            provider: "vllm" | "deepseek" | "model_server";
+            model_name: string;
+            base_model_code?: string | null;
+            adapter_object_key?: string | null;
+            quantization?: string | null;
+            context_budget_tokens: number;
+            /** @enum {string} */
+            status: "available" | "unavailable" | "disabled";
+            metrics?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        ModelVersionPage: {
+            items: components["schemas"]["ModelVersion"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        ModelVersionCreate: {
+            code: string;
+            kind: components["schemas"]["ModelVersionKind"];
+            /** @enum {string} */
+            provider: "vllm" | "deepseek" | "model_server";
+            model_name: string;
+            base_model_code?: string;
+            adapter_object_key?: string;
+            quantization?: string;
+            context_budget_tokens?: number;
+            metrics?: {
+                [key: string]: unknown;
+            };
+        };
+        ModelRoute: {
+            /** @enum {string} */
+            purpose: "extract" | "qa" | "draft" | "map_columns";
+            /** @enum {string} */
+            data_class: "public" | "private";
+            primary: components["schemas"]["ModelVersion"];
+            fallback: components["schemas"]["ModelVersion"] | null;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        ModelRoutePage: {
+            items: components["schemas"]["ModelRoute"][];
+        };
+        ModelRouteUpdate: {
+            /** @enum {string} */
+            purpose: "extract" | "qa" | "draft" | "map_columns";
+            /** @enum {string} */
+            data_class: "public" | "private";
+            /** Format: uuid */
+            primary_model_id: string;
+            /** Format: uuid */
+            fallback_model_id?: string | null;
+        };
+        FaultInjection: {
+            /** Format: uuid */
+            id: string;
+            component: string;
+            /** @enum {string} */
+            mode: "off" | "timeout" | "error" | "circuit_open" | "slow";
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            active_until: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        FaultInjectionCreate: {
+            /** @enum {string} */
+            component: "deepseek" | "vllm" | "neo4j" | "model_server" | "mineru" | "qcc_mcp" | "akshare" | "gleif" | "sse" | "szse" | "bse" | "hkex";
+            /** @enum {string} */
+            mode: "off" | "timeout" | "error" | "circuit_open" | "slow";
+            duration_s: number;
+            params?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: uuid
+             * @description 只影响该机构；空 = 全局"
+             */
+            org_id?: string | null;
+        };
+        /** @enum {string} */
+        EvalSuite: "E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "E7" | "E8" | "E9" | "E10";
+        EvalRunCreate: {
+            suite: components["schemas"]["EvalSuite"];
+            dataset_version: string;
+            /** Format: uuid */
+            model_version_id?: string;
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        EvalRun: {
+            /** Format: uuid */
+            id: string;
+            suite: components["schemas"]["EvalSuite"];
+            dataset_version: string;
+            /** Format: uuid */
+            model_version_id?: string | null;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            /** @description E1 是 recall/precision；E2 是字段级 P/R/F1 与引用通过率…… */
+            metrics?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+        };
+        EvalRunPage: {
+            items: components["schemas"]["EvalRun"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        EvalCase: {
+            case_key: string;
+            expected: {
+                [key: string]: unknown;
+            };
+            actual: {
+                [key: string]: unknown;
+            } | null;
+            passed: boolean;
+            note?: string | null;
+        };
+        EvalRunDetail: components["schemas"]["EvalRun"] & {
+            cases: components["schemas"]["EvalCase"][];
+        };
+        EvalMetric: {
+            /** @description SC-1～SC-4 或 E* 指标键，如 recall、precision、quote_pass_rate、f1 */
+            key: string;
+            label: string;
+            /** @description 十进制字符串或比率；无数据时为 null */
+            value: string | null;
+            /** @description 规格里的目标值（spec §4） */
+            target: string | null;
+            passed?: boolean;
+        };
+        EvalSummary: {
+            /** Format: date-time */
+            generated_at: string;
+            /** @description SC-1～SC-4 的最新值 */
+            sc: components["schemas"]["EvalMetric"][];
+            suites: {
+                suite: components["schemas"]["EvalSuite"];
+                latest_run: components["schemas"]["EvalRun"] | null;
+                /** @description 历史趋势（最多 20 个点，按时间正序） */
+                trend: {
+                    /** Format: date-time */
+                    started_at: string;
+                    metrics: {
+                        [key: string]: unknown;
+                    };
+                }[];
+            }[];
+        };
     };
     responses: {
         /** @description UNAUTHORIZED（缺少 token、签名错误）或 TOKEN_EXPIRED */
@@ -1182,6 +2313,15 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409（PROJECT_EXISTS / PIPELINE_RUNNING / INVALID_PROJECT_STATE） */
+        ConflictProblem: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProjectExistsProblem"];
             };
         };
     };
@@ -1997,10 +3137,38 @@ export interface operations {
             };
         };
     };
+    searchEntities: {
+        parameters: {
+            query: {
+                q: string;
+                kind?: components["schemas"]["EntityKind"];
+                page?: components["parameters"]["Page"];
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按匹配度排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
     crossIssuerLookup: {
         parameters: {
             query?: {
                 max_hops?: number;
+                include_weak?: boolean;
             };
             header?: never;
             path: {
@@ -2010,7 +3178,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description OK；实体名称有多个匹配时由 /entities/search 先让用户选择（不在本接口自动选择） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2022,15 +3190,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description ENTITY_NOT_FOUND */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description NOT_IMPLEMENTED */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2225,6 +3384,1205 @@ export interface operations {
                 };
             };
             422: components["responses"]["ValidationError"];
+        };
+    };
+    listExports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    createExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportCreate"];
+            };
+        };
+        responses: {
+            /** @description Accepted（status=pending） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description PROJECT_NOT_FOUND / TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description OPEN_FLAGS_REMAIN / REVIEW_INCOMPLETE / PIPELINE_RUNNING */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    getExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / EXPORT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approveExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description OK（status=approved） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description PROJECT_NOT_FOUND / EXPORT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description EXPORT_NOT_READY / SELF_REVIEW_FORBIDDEN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    getExportManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportManifest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / EXPORT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description EXPORT_NOT_READY（还没生成完） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["TemplateKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplatePage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    uploadTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["TemplateUpload"];
+            };
+        };
+        responses: {
+            /** @description Created（status=validated，version 自增） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description FILE_TOO_LARGE */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description UNSUPPORTED_FILE_TYPE */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description TEMPLATE_INVALID（errors 为逐项占位符错误） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUploadBatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 created_at 倒序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadBatchPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    uploadPrivateDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["UploadBatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Accepted（status=open） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadBatch"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ProjectNotFound"];
+            /** @description FILE_TOO_LARGE */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description UNSUPPORTED_FILE_TYPE */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    getUploadBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadBatch"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / UPLOAD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBankImports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 created_at 倒序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImportPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    getBankImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / BANK_IMPORT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmBankImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankImportConfirm"];
+            };
+        };
+        responses: {
+            /** @description OK（status=imported，row_count / balance_breaks 已填） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description PROJECT_NOT_FOUND / BANK_IMPORT_NOT_FOUND / BANK_MAPPING_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description INVALID_BANK_IMPORT_STATE（已 imported / failed） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description INVALID_BANK_MAPPING */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBankTransactions: {
+        parameters: {
+            query?: {
+                import_id?: string;
+                account_id?: string;
+                from_date?: string;
+                to_date?: string;
+                balance_ok?: boolean;
+                page?: components["parameters"]["Page"];
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 txn_at 正序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankTransactionPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    listQaSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaSessionPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    createQaSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaSessionCreate"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaSession"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / FLAG_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listQaMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 created_at 正序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaMessage"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / QA_SESSION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaAsk"];
+            };
+        };
+        responses: {
+            /** @description OK（返回这一轮的 user + assistant 两条消息） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaMessage"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description PROJECT_NOT_FOUND / QA_SESSION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description INVALID_PROJECT_STATE（项目还没解析完成） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description LOCAL_MODEL_UNAVAILABLE（私有资料 + 本地模型不可用，L4） */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createKybProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KybProjectCreate"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ConflictProblem"];
+            422: components["responses"]["ValidationError"];
+            502: components["responses"]["UpstreamError"];
+        };
+    };
+    getUboResults: {
+        parameters: {
+            query?: {
+                entity_id?: string;
+            };
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UboResultPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+        };
+    };
+    computeUbo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UboComputation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ProjectNotFound"];
+            /** @description PIPELINE_RUNNING */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    updateOrgSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listAuditLogs: {
+        parameters: {
+            query?: {
+                action?: string;
+                result?: "ok" | "denied" | "error";
+                target_type?: string;
+                from_time?: string;
+                to_time?: string;
+                page?: components["parameters"]["Page"];
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 created_at 倒序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getDegradeState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DegradeState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setDegradeLevel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DegradeStateUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DegradeState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listModelVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelVersionPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    registerModelVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelVersionCreate"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelVersion"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listModelRoutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRoutePage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    setModelRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelRouteUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRoute"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description MODEL_VERSION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    createFaultInjection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FaultInjectionCreate"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaultInjection"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listEvalRuns: {
+        parameters: {
+            query?: {
+                suite?: components["schemas"]["EvalSuite"];
+                status?: "running" | "succeeded" | "failed";
+                page?: components["parameters"]["Page"];
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 started_at 倒序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    startEvalRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalRunCreate"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description EVAL_RUNNING */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    getEvalRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description EVAL_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getEvalSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     healthz: {

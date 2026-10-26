@@ -1,0 +1,75 @@
+[
+ {
+  "countsInfo": [
+   {
+    "cnt": 1,
+    "status": "P07-1"
+   }
+  ],
+  "listInfo": {
+   "content": [
+    {
+     "accountant": "张宇旭,张琦",
+     "accountingOrg": "立信会计师事务所（特殊普通合伙）",
+     "appraisalOrg": "天津中联资产评估有限责任公司",
+     "appraiser": "周高丰,周汝寅",
+     "companyName": "江苏万达特种轴承股份有限公司",
+     "companyType": "1",
+     "id": 477,
+     "isFlag": "",
+     "itemNo": "GF2023110003",
+     "lawyer": "黄雨桑,秦桂森",
+     "lawyerOrg": "国浩律师（上海）事务所",
+     "operatingTime": {
+      "date": 8,
+      "day": 3,
+      "hours": 0,
+      "minutes": 0,
+      "month": 4,
+      "seconds": 0,
+      "time": 1715097600000,
+      "timezoneOffset": -480,
+      "year": 124
+     },
+     "publishDate": null,
+     "receiveDate": {
+      "date": 6,
+      "day": 1,
+      "hours": 14,
+      "minutes": 30,
+      "month": 10,
+      "seconds": 19,
+      "time": 1699252219960,
+      "timezoneOffset": -480,
+      "year": 123
+     },
+     "registerAddress": "江苏省 南通市",
+     "sponsorOrg": "中信建投证券股份有限公司",
+     "sponsorRepresent": "黄建飞,周伟",
+     "status": "P07",
+     "stockCode": "873843",
+     "stockName": "万达轴承",
+     "updateDate": {
+      "date": 14,
+      "day": 2,
+      "hours": 0,
+      "minutes": 0,
+      "month": 4,
+      "seconds": 0,
+      "time": 1715616000000,
+      "timezoneOffset": -480,
+      "year": 124
+     }
+    }
+   ],
+   "firstPage": true,
+   "lastPage": true,
+   "number": 0,
+   "numberOfElements": 1,
+   "size": 5,
+   "sort": null,
+   "totalElements": 1,
+   "totalPages": 1
+  }
+ }
+]

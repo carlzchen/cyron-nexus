@@ -1,0 +1,865 @@
+{
+ "meta": {
+  "goldenCopy": {
+   "publishDate": "2026-10-26T08:00:00Z"
+  },
+  "pagination": {
+   "currentPage": 1,
+   "perPage": 6,
+   "from": 1,
+   "to": 6,
+   "total": 164,
+   "lastPage": 28
+  }
+ },
+ "links": {
+  "first": "https://api.gleif.org/api/v1/lei-records?filter%5Bfulltext%5D=Nestle&page%5Bnumber%5D=1&page%5Bsize%5D=6",
+  "next": "https://api.gleif.org/api/v1/lei-records?filter%5Bfulltext%5D=Nestle&page%5Bnumber%5D=2&page%5Bsize%5D=6",
+  "last": "https://api.gleif.org/api/v1/lei-records?filter%5Bfulltext%5D=Nestle&page%5Bnumber%5D=28&page%5Bsize%5D=6"
+ },
+ "data": [
+  {
+   "type": "lei-records",
+   "id": "549300ZHRXVJK0XLDL63",
+   "attributes": {
+    "lei": "549300ZHRXVJK0XLDL63",
+    "entity": {
+     "legalName": {
+      "name": "NESTLÉ OPERATIONAL SERVICES WORLDWIDE SA",
+      "language": "fr"
+     },
+     "otherNames": [],
+     "transliteratedOtherNames": [
+      {
+       "name": "NESTLE OPERATIONAL SERVICES WORLDWIDE SA",
+       "language": "fr",
+       "type": "PREFERRED_ASCII_TRANSLITERATED_LEGAL_NAME"
+      }
+     ],
+     "legalAddress": {
+      "language": "de",
+      "addressLines": [
+       "AVENUE NESTLÉ 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "headquartersAddress": {
+      "language": "de",
+      "addressLines": [
+       "AVENUE NESTLÉ 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "registeredAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "registeredAs": "CHE-112.428.090",
+     "jurisdiction": "CH",
+     "category": "GENERAL",
+     "legalForm": {
+      "id": "MVII",
+      "other": null
+     },
+     "associatedEntity": {
+      "lei": null,
+      "name": null
+     },
+     "status": "ACTIVE",
+     "expiration": {
+      "date": null,
+      "reason": null
+     },
+     "successorEntity": {
+      "lei": null,
+      "name": null
+     },
+     "successorEntities": [],
+     "creationDate": "2005-06-30T00:00:00Z",
+     "subCategory": null,
+     "otherAddresses": [],
+     "eventGroups": []
+    },
+    "registration": {
+     "initialRegistrationDate": "2023-02-06T21:30:00Z",
+     "lastUpdateDate": "2026-08-18T16:12:24Z",
+     "status": "ISSUED",
+     "nextRenewalDate": "2027-09-12T00:00:00Z",
+     "managingLou": "213800WAVVOPS85N2205",
+     "corroborationLevel": "FULLY_CORROBORATED",
+     "validatedAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "validatedAs": "CHE-112.428.090",
+     "otherValidationAuthorities": []
+    },
+    "bic": null,
+    "mic": null,
+    "ocid": null,
+    "qcc": "QCHDW5RW8M",
+    "gem": null,
+    "spglobal": [
+     "214996007"
+    ],
+    "conformityFlag": "CONFORMING"
+   },
+   "relationships": {
+    "managing-lou": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/managing-lou"
+     }
+    },
+    "lei-issuer": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/lei-issuer"
+     }
+    },
+    "field-modifications": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/field-modifications"
+     }
+    },
+    "direct-parent": {
+     "links": {
+      "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/direct-parent-relationship",
+      "lei-record": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/direct-parent"
+     }
+    },
+    "ultimate-parent": {
+     "links": {
+      "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/ultimate-parent-relationship",
+      "lei-record": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63/ultimate-parent"
+     }
+    }
+   },
+   "links": {
+    "self": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63"
+   }
+  },
+  {
+   "type": "lei-records",
+   "id": "KY37LUS27QQX7BB93L28",
+   "attributes": {
+    "lei": "KY37LUS27QQX7BB93L28",
+    "entity": {
+     "legalName": {
+      "name": "NESTLÉ S.A.",
+      "language": "fr"
+     },
+     "otherNames": [],
+     "transliteratedOtherNames": [
+      {
+       "name": "NESTLE S.A.",
+       "language": "fr",
+       "type": "PREFERRED_ASCII_TRANSLITERATED_LEGAL_NAME"
+      }
+     ],
+     "legalAddress": {
+      "language": "fr",
+      "addressLines": [
+       "AVENUE NESTLE 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "headquartersAddress": {
+      "language": "fr",
+      "addressLines": [
+       "AVENUE NESTLE 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "registeredAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "registeredAs": "CHE-105.909.036",
+     "jurisdiction": "CH",
+     "category": "GENERAL",
+     "legalForm": {
+      "id": "MVII",
+      "other": null
+     },
+     "associatedEntity": {
+      "lei": null,
+      "name": null
+     },
+     "status": "ACTIVE",
+     "expiration": {
+      "date": null,
+      "reason": null
+     },
+     "successorEntity": {
+      "lei": null,
+      "name": null
+     },
+     "successorEntities": [],
+     "creationDate": "2000-06-25T05:00:00Z",
+     "subCategory": null,
+     "otherAddresses": [],
+     "eventGroups": []
+    },
+    "registration": {
+     "initialRegistrationDate": "2012-06-06T15:52:00Z",
+     "lastUpdateDate": "2026-08-18T16:12:24Z",
+     "status": "ISSUED",
+     "nextRenewalDate": "2027-09-12T00:00:00Z",
+     "managingLou": "213800WAVVOPS85N2205",
+     "corroborationLevel": "FULLY_CORROBORATED",
+     "validatedAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "validatedAs": "CHE-105.909.036",
+     "otherValidationAuthorities": []
+    },
+    "bic": [
+     "NESNCH22XXX"
+    ],
+    "mic": null,
+    "ocid": null,
+    "qcc": "QCH9QJ9AJ5",
+    "gem": null,
+    "spglobal": [
+     "31973"
+    ],
+    "conformityFlag": "CONFORMING"
+   },
+   "relationships": {
+    "managing-lou": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/managing-lou"
+     }
+    },
+    "lei-issuer": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/lei-issuer"
+     }
+    },
+    "field-modifications": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/field-modifications"
+     }
+    },
+    "direct-parent": {
+     "links": {
+      "reporting-exception": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/direct-parent-reporting-exception"
+     }
+    },
+    "ultimate-parent": {
+     "links": {
+      "reporting-exception": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/ultimate-parent-reporting-exception"
+     }
+    },
+    "direct-children": {
+     "links": {
+      "relationship-records": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/direct-child-relationships",
+      "related": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/direct-children"
+     }
+    },
+    "ultimate-children": {
+     "links": {
+      "relationship-records": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/ultimate-child-relationships",
+      "related": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/ultimate-children"
+     }
+    },
+    "isins": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28/isins"
+     }
+    }
+   },
+   "links": {
+    "self": "https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28"
+   }
+  },
+  {
+   "type": "lei-records",
+   "id": "549300ZPVOOWIB9TLT56",
+   "attributes": {
+    "lei": "549300ZPVOOWIB9TLT56",
+    "entity": {
+     "legalName": {
+      "name": "SOCIÉTÉ POUR L'EXPORTATION DES PRODUITS NESTLÉ S.A.",
+      "language": "fr"
+     },
+     "otherNames": [
+      {
+       "name": "NESTLÉ PRODUCTS EXPORT CORPORATION",
+       "language": "fr",
+       "type": "TRADING_OR_OPERATING_NAME"
+      }
+     ],
+     "transliteratedOtherNames": [],
+     "legalAddress": {
+      "language": "fr",
+      "addressLines": [
+       "BÂTIMENT NESTLÉ"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "LA TOUR-DE-PEILZ",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1814"
+     },
+     "headquartersAddress": {
+      "language": "fr",
+      "addressLines": [
+       "BÂTIMENT NESTLÉ"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "LA TOUR-DE-PEILZ",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1814"
+     },
+     "registeredAt": {
+      "id": "RA000548",
+      "other": null
+     },
+     "registeredAs": "CHE104060065",
+     "jurisdiction": "CH",
+     "category": "GENERAL",
+     "legalForm": {
+      "id": "MVII",
+      "other": null
+     },
+     "associatedEntity": {
+      "lei": null,
+      "name": null
+     },
+     "status": "ACTIVE",
+     "expiration": {
+      "date": null,
+      "reason": null
+     },
+     "successorEntity": {
+      "lei": null,
+      "name": null
+     },
+     "successorEntities": [],
+     "creationDate": "1941-08-07T00:00:00Z",
+     "subCategory": null,
+     "otherAddresses": [],
+     "eventGroups": []
+    },
+    "registration": {
+     "initialRegistrationDate": "2014-05-07T00:00:00Z",
+     "lastUpdateDate": "2026-08-18T16:12:24Z",
+     "status": "ISSUED",
+     "nextRenewalDate": "2027-09-12T00:00:00Z",
+     "managingLou": "213800WAVVOPS85N2205",
+     "corroborationLevel": "FULLY_CORROBORATED",
+     "validatedAt": {
+      "id": "RA000548",
+      "other": null
+     },
+     "validatedAs": "CHE104060065",
+     "otherValidationAuthorities": []
+    },
+    "bic": null,
+    "mic": null,
+    "ocid": null,
+    "qcc": "QCHE044EH9",
+    "gem": null,
+    "spglobal": [
+     "308778225"
+    ],
+    "conformityFlag": "CONFORMING"
+   },
+   "relationships": {
+    "managing-lou": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300ZPVOOWIB9TLT56/managing-lou"
+     }
+    },
+    "lei-issuer": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300ZPVOOWIB9TLT56/lei-issuer"
+     }
+    },
+    "field-modifications": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300ZPVOOWIB9TLT56/field-modifications"
+     }
+    },
+    "direct-parent": {
+     "links": {
+      "reporting-exception": "https://api.gleif.org/api/v1/lei-records/549300ZPVOOWIB9TLT56/direct-parent-reporting-exception"
+     }
+    },
+    "ultimate-parent": {
+     "links": {
+      "reporting-exception": "https://api.gleif.org/api/v1/lei-records/549300ZPVOOWIB9TLT56/ultimate-parent-reporting-exception"
+     }
+    }
+   },
+   "links": {
+    "self": "https://api.gleif.org/api/v1/lei-records/549300ZPVOOWIB9TLT56"
+   }
+  },
+  {
+   "type": "lei-records",
+   "id": "549300X5ZUV24RBZZ591",
+   "attributes": {
+    "lei": "549300X5ZUV24RBZZ591",
+    "entity": {
+     "legalName": {
+      "name": "FONDS DE PENSIONS COMPLÉMENTAIRE NESTLÉ (FONDATION LOUIS DAPPLES)",
+      "language": "fr"
+     },
+     "otherNames": [
+      {
+       "name": "FONDS DE PRÉVOYANCE NESTLÉ (FONDATION LOUIS DAPPLES)",
+       "language": "fr",
+       "type": "PREVIOUS_LEGAL_NAME"
+      }
+     ],
+     "transliteratedOtherNames": [],
+     "legalAddress": {
+      "language": "fr",
+      "addressLines": [
+       "AVENUE NESTLÉ 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "headquartersAddress": {
+      "language": "fr",
+      "addressLines": [
+       "AVENUE NESTLÉ 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "registeredAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "registeredAs": "CHE-109.376.392",
+     "jurisdiction": "CH",
+     "category": "GENERAL",
+     "legalForm": {
+      "id": "2JZ4",
+      "other": null
+     },
+     "associatedEntity": {
+      "lei": null,
+      "name": null
+     },
+     "status": "ACTIVE",
+     "expiration": {
+      "date": null,
+      "reason": null
+     },
+     "successorEntity": {
+      "lei": null,
+      "name": null
+     },
+     "successorEntities": [],
+     "creationDate": "2013-12-14T00:00:00Z",
+     "subCategory": null,
+     "otherAddresses": [],
+     "eventGroups": []
+    },
+    "registration": {
+     "initialRegistrationDate": "2013-12-14T03:17:00Z",
+     "lastUpdateDate": "2026-08-10T11:09:07Z",
+     "status": "ISSUED",
+     "nextRenewalDate": "2027-10-04T00:00:00Z",
+     "managingLou": "213800WAVVOPS85N2205",
+     "corroborationLevel": "FULLY_CORROBORATED",
+     "validatedAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "validatedAs": "CHE-109.376.392",
+     "otherValidationAuthorities": []
+    },
+    "bic": null,
+    "mic": null,
+    "ocid": null,
+    "qcc": "QCHES6FTJS",
+    "gem": null,
+    "spglobal": [
+     "253025729"
+    ],
+    "conformityFlag": "CONFORMING"
+   },
+   "relationships": {
+    "managing-lou": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300X5ZUV24RBZZ591/managing-lou"
+     }
+    },
+    "lei-issuer": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300X5ZUV24RBZZ591/lei-issuer"
+     }
+    },
+    "field-modifications": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300X5ZUV24RBZZ591/field-modifications"
+     }
+    },
+    "direct-parent": {
+     "links": {
+      "reporting-exception": "https://api.gleif.org/api/v1/lei-records/549300X5ZUV24RBZZ591/direct-parent-reporting-exception"
+     }
+    },
+    "ultimate-parent": {
+     "links": {
+      "reporting-exception": "https://api.gleif.org/api/v1/lei-records/549300X5ZUV24RBZZ591/ultimate-parent-reporting-exception"
+     }
+    }
+   },
+   "links": {
+    "self": "https://api.gleif.org/api/v1/lei-records/549300X5ZUV24RBZZ591"
+   }
+  },
+  {
+   "type": "lei-records",
+   "id": "549300PZN3NFSOUXLC42",
+   "attributes": {
+    "lei": "549300PZN3NFSOUXLC42",
+    "entity": {
+     "legalName": {
+      "name": "NESTLÉ CAPITAL MARKETS SA",
+      "language": "fr"
+     },
+     "otherNames": [
+      {
+       "name": "NESTLÉ FINANZ AG",
+       "language": "fr",
+       "type": "PREVIOUS_LEGAL_NAME"
+      }
+     ],
+     "transliteratedOtherNames": [],
+     "legalAddress": {
+      "language": "fr",
+      "addressLines": [
+       "AVENUE NESTLÉ 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "headquartersAddress": {
+      "language": "fr",
+      "addressLines": [
+       "AVENUE NESTLÉ 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "registeredAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "registeredAs": "CHE-102.322.136",
+     "jurisdiction": "CH",
+     "category": "GENERAL",
+     "legalForm": {
+      "id": "MVII",
+      "other": null
+     },
+     "associatedEntity": {
+      "lei": null,
+      "name": null
+     },
+     "status": "ACTIVE",
+     "expiration": {
+      "date": null,
+      "reason": null
+     },
+     "successorEntity": {
+      "lei": null,
+      "name": null
+     },
+     "successorEntities": [],
+     "creationDate": "1991-01-04T00:00:00Z",
+     "subCategory": null,
+     "otherAddresses": [],
+     "eventGroups": [
+      {
+       "groupType": "STANDALONE",
+       "events": [
+        {
+         "validationDocuments": "ACCOUNTS_FILING",
+         "effectiveDate": "2025-06-11T00:00:00Z",
+         "recordedDate": "2025-07-01T14:37:09Z",
+         "type": "CHANGE_LEGAL_ADDRESS",
+         "status": "COMPLETED"
+        }
+       ]
+      },
+      {
+       "groupType": "STANDALONE",
+       "events": [
+        {
+         "validationDocuments": "ACCOUNTS_FILING",
+         "effectiveDate": "2025-06-11T00:00:00Z",
+         "recordedDate": "2025-07-01T14:36:40Z",
+         "type": "CHANGE_HQ_ADDRESS",
+         "status": "COMPLETED"
+        }
+       ]
+      },
+      {
+       "groupType": "STANDALONE",
+       "events": [
+        {
+         "validationDocuments": "ACCOUNTS_FILING",
+         "effectiveDate": "2025-06-11T00:00:00Z",
+         "recordedDate": "2025-07-01T14:36:02Z",
+         "type": "CHANGE_LEGAL_NAME",
+         "status": "COMPLETED"
+        }
+       ]
+      }
+     ]
+    },
+    "registration": {
+     "initialRegistrationDate": "2013-04-08T12:17:00Z",
+     "lastUpdateDate": "2026-08-18T16:12:24Z",
+     "status": "ISSUED",
+     "nextRenewalDate": "2027-09-12T00:00:00Z",
+     "managingLou": "213800WAVVOPS85N2205",
+     "corroborationLevel": "FULLY_CORROBORATED",
+     "validatedAt": {
+      "id": "RA000549",
+      "other": null
+     },
+     "validatedAs": "CHE-102.322.136",
+     "otherValidationAuthorities": []
+    },
+    "bic": null,
+    "mic": null,
+    "ocid": null,
+    "qcc": "QCH2PXXF8V",
+    "gem": null,
+    "spglobal": [
+     "48757492"
+    ],
+    "conformityFlag": "CONFORMING"
+   },
+   "relationships": {
+    "managing-lou": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/managing-lou"
+     }
+    },
+    "lei-issuer": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/lei-issuer"
+     }
+    },
+    "field-modifications": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/field-modifications"
+     }
+    },
+    "direct-parent": {
+     "links": {
+      "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/direct-parent-relationship",
+      "lei-record": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/direct-parent"
+     }
+    },
+    "ultimate-parent": {
+     "links": {
+      "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/ultimate-parent-relationship",
+      "lei-record": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/ultimate-parent"
+     }
+    },
+    "isins": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42/isins"
+     }
+    }
+   },
+   "links": {
+    "self": "https://api.gleif.org/api/v1/lei-records/549300PZN3NFSOUXLC42"
+   }
+  },
+  {
+   "type": "lei-records",
+   "id": "549300I5PVOCV4TRIS82",
+   "attributes": {
+    "lei": "549300I5PVOCV4TRIS82",
+    "entity": {
+     "legalName": {
+      "name": "NESTLE (SOUTH AFRICA)",
+      "language": "en"
+     },
+     "otherNames": [
+      {
+       "name": "NESTLE (SOUTH AFRICA) PTY LTD",
+       "language": "en",
+       "type": "PREVIOUS_LEGAL_NAME"
+      }
+     ],
+     "transliteratedOtherNames": [],
+     "legalAddress": {
+      "language": "en",
+      "addressLines": [
+       "8 ANSLOW CRESCENT",
+       "BRYANSTON"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "JOHANNESBURG",
+      "region": "ZA-GP",
+      "country": "ZA",
+      "postalCode": "2021"
+     },
+     "headquartersAddress": {
+      "language": "en",
+      "addressLines": [
+       "C/O NESTLE SA",
+       "AVENUE NESTLE 55"
+      ],
+      "addressNumber": null,
+      "addressNumberWithinBuilding": null,
+      "mailRouting": null,
+      "city": "VEVEY",
+      "region": "CH-VD",
+      "country": "CH",
+      "postalCode": "1800"
+     },
+     "registeredAt": {
+      "id": "RA000531",
+      "other": null
+     },
+     "registeredAs": "1916/001498/07",
+     "jurisdiction": "ZA",
+     "category": "GENERAL",
+     "legalForm": {
+      "id": "GQVQ",
+      "other": null
+     },
+     "associatedEntity": {
+      "lei": null,
+      "name": null
+     },
+     "status": "ACTIVE",
+     "expiration": {
+      "date": null,
+      "reason": null
+     },
+     "successorEntity": {
+      "lei": null,
+      "name": null
+     },
+     "successorEntities": [],
+     "creationDate": "1916-07-17T00:00:00Z",
+     "subCategory": null,
+     "otherAddresses": [],
+     "eventGroups": []
+    },
+    "registration": {
+     "initialRegistrationDate": "2015-10-30T02:13:00Z",
+     "lastUpdateDate": "2025-09-02T08:03:34Z",
+     "status": "LAPSED",
+     "nextRenewalDate": "2023-06-30T00:00:00Z",
+     "managingLou": "213800WAVVOPS85N2205",
+     "corroborationLevel": "FULLY_CORROBORATED",
+     "validatedAt": {
+      "id": "RA000531",
+      "other": null
+     },
+     "validatedAs": "1916/001498/07",
+     "otherValidationAuthorities": []
+    },
+    "bic": null,
+    "mic": null,
+    "ocid": null,
+    "qcc": null,
+    "gem": null,
+    "spglobal": [
+     "48761391"
+    ],
+    "conformityFlag": "NON_CONFORMING"
+   },
+   "relationships": {
+    "managing-lou": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/managing-lou"
+     }
+    },
+    "lei-issuer": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/lei-issuer"
+     }
+    },
+    "field-modifications": {
+     "links": {
+      "related": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/field-modifications"
+     }
+    },
+    "direct-parent": {
+     "links": {
+      "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/direct-parent-relationship",
+      "lei-record": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/direct-parent"
+     }
+    },
+    "ultimate-parent": {
+     "links": {
+      "relationship-record": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/ultimate-parent-relationship",
+      "lei-record": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82/ultimate-parent"
+     }
+    }
+   },
+   "links": {
+    "self": "https://api.gleif.org/api/v1/lei-records/549300I5PVOCV4TRIS82"
+   }
+  }
+ ]
+}

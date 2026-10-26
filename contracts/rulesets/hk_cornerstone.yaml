@@ -1,0 +1,24 @@
+# 港股基石投资者独立性核查（spec 14.3）。对每个基石投资者输出"是否发现路径、路径及证据"；
+# 未发现时由 coverage.layers 列出已查询的数据层（US-17 AC1）。
+code: hk_cornerstone
+version: 1.0.0
+jurisdiction: hk
+description: 港股 IPO：基石投资者与发行人、控股股东、董事、承销团成员之间是否存在关系
+thresholds:
+  shareholder_min_ratio: "0.05"
+  max_hops: "3"
+rules:
+  - id: HKC-01
+    title: 基石投资者与发行人一方或承销团存在路径
+    explanation: "基石投资者 {subject} 与 {object} 之间存在 {hops} 跳路径（{detail}），需在招股书中核查独立性声明的依据。"
+    severity: high
+    sac_refs: ["5-12-14"]
+    requires_all: [cornerstone_investor]
+    executor: path
+    params:
+      sources: cornerstone_investors
+      targets: cornerstone_counterparties
+      max_hops: 3
+      include_weak: true
+      exclude_sets: [issuer]
+      per_target_data_check: true

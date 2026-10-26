@@ -1,0 +1,102 @@
+# 私有资料规则集（spec 14.5）。需要上传对应资料后才运行；没上传时输出 data_insufficient（"数据不足"），
+# 底稿对应条目标注"需上传银行流水/合同后核查"，不写"未发现"。
+# 结构见 contracts/types/ruleset.schema.json；executor 语义见 planning/plan-m2m4.md#executor-语义。
+code: cn_private
+version: 1.0.0
+jurisdiction: cn
+description: 私有资料核查：银行流水、合同、走访记录（PV-01～PV-07）
+thresholds:
+  offset_window_workdays: "5"       # PV-01：同一实体既付款又收款的窗口期（工作日）
+  offset_amount_tolerance: "0.05"   # PV-01：两端金额差异 ≤ 5%
+  large_amount: "1000000"           # PV-03：单笔或日累计大额阈值（元）
+  period_end_days: "15"             # PV-05：期末前后 15 天
+  period_end_min_counterparties: "1"  # PV-05：低频（同一对手方出现次数）
+  terms_deviation_ratio: "0.30"     # PV-06：偏离中位数 ±30%
+  personal_account_min_amount: "50000"  # PV-04：个人账户与客户/供应商往来的最小金额
+rules:
+  - id: PV-01
+    title: 客户回款与供应商付款对冲
+    explanation: "同一实体 {object} 在 {detail} 内既向发行人付款又收到发行人付款，金额相近且未被披露，疑似资金体外循环。"
+    severity: high
+    sac_refs: ["2-2-11-3", "2-3-7-3", "5-12-14-5"]
+    requires_all: [bank_transactions]
+    executor: bank_pattern
+    params:
+      pattern: offsetting_flows
+      window_days: 5
+      ratio_threshold: "0.05"
+      exclude_paired_transfers: true
+
+  - id: PV-02
+    title: 发行人一方与关联方/客户/供应商的资金往来
+    explanation: "{subject} 与 {object} 之间存在资金往来（{detail}），对手方与发行人一方存在已知关联。"
+    severity: high
+    sac_refs: ["3-8-3", "5-12-6-4"]
+    requires_all: [bank_transactions]
+    requires_any: [disclosed_related_party]
+    executor: bank_pattern
+    params:
+      pattern: related_party_funds
+      target_sets: [issuer_side, disclosed_related_parties]
+
+  - id: PV-03
+    title: 异常大额资金流转
+    explanation: "{object} 与发行人之间存在异常大额资金流转（{detail}），且对手方不在已知客户供应商清单内。"
+    severity: medium
+    sac_refs: ["3-8-4"]
+    requires_all: [bank_transactions]
+    executor: bank_pattern
+    params:
+      pattern: large_unusual
+      amount_threshold: "1000000"
+      min_occurrences: 1
+
+  - id: PV-04
+    title: 通过个人账户收付货款
+    explanation: "个人账户（{object}）与发行人的客户/供应商之间存在货款收付（{detail}），需核查是否为代收代付。"
+    severity: high
+    sac_refs: ["3-8-8"]
+    requires_all: [bank_transactions]
+    requires_any: [top_customer, top_supplier]
+    executor: bank_pattern
+    params:
+      pattern: personal_account_settlement
+      amount_threshold: "50000"
+
+  - id: PV-05
+    title: 临近资产负债表日的大额低频交易
+    explanation: "{object} 在期末前后发生大额低频交易（{detail}），需核查是否跨期或虚构。"
+    severity: medium
+    sac_refs: ["5-12-14-2"]
+    requires_all: [bank_transactions]
+    executor: bank_pattern
+    params:
+      pattern: period_end_spike
+      period_end_days: 15
+      amount_threshold: "1000000"
+      min_occurrences: 1
+
+  - id: PV-06
+    title: 合同商业条款明显偏离同类合同
+    explanation: "与 {object} 的合同在 {detail} 上明显偏离同类合同（中位数 ±30%），需核查定价是否公允。"
+    severity: medium
+    sac_refs: ["5-12-14-3"]
+    requires_all: [contract_term]
+    executor: terms_deviation
+    params:
+      field: unit_price
+      group_by: subject
+      max_deviation: "0.30"
+      min_samples: 3
+
+  - id: PV-07
+    title: 走访地址或受访人与其他实体重合
+    explanation: "走访记录中的 {object} 与图谱中的 {subject} 重合（{detail}），需核查走访对象是否为关联方。"
+    severity: medium
+    sac_refs: ["5-12-1-3", "2-2-12-6"]
+    requires_all: [visit_record]
+    executor: address_overlap
+    params:
+      visit_field: address
+      entity_field: registered_address
+      min_name_length: 2

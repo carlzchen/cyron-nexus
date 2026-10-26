@@ -1,0 +1,54 @@
+# 受益所有人识别（KYB，spec 14.4 / US-18）。口径来自《受益所有人信息管理办法》（2024-11-01 施行）：
+# 直接或间接持股 ≥ 25%，或存在实际控制（表决权委托、一致行动、协议控制）；无法识别时按兜底规则列出高级管理人员。
+code: kyb_ubo
+version: 1.0.0
+jurisdiction: cn
+description: 对公客户尽职调查：穿透持股与实际控制，输出受益所有人清单
+thresholds:
+  ubo_threshold: "0.25"
+  max_hops: "10"
+rules:
+  - id: KYB-01
+    title: 间接或直接持股达到 25% 的自然人
+    explanation: "{object} 通过持股路径合计持有 {detail}，达到 25% 阈值，列为受益所有人。"
+    severity: info
+    sac_refs: []
+    requires_all: ["registry:shareholder"]
+    executor: ubo
+    params:
+      root_sets: [issuer]
+      threshold: "0.25"
+      max_hops: 10
+      control_kinds: []
+      fallback: none
+      treat_cycle_as: approximate
+
+  - id: KYB-02
+    title: 存在实际控制（表决权委托、一致行动、协议控制）
+    explanation: "{object} 对发行人存在实际控制（{detail}），虽未达 25% 持股仍列为受益所有人。"
+    severity: info
+    sac_refs: []
+    requires_all: ["registry:shareholder"]
+    executor: ubo
+    params:
+      root_sets: [issuer]
+      threshold: "0.25"
+      max_hops: 10
+      control_kinds: [control_arrangement, voting_proxy, concert_party]
+      fallback: none
+      treat_cycle_as: approximate
+
+  - id: KYB-03
+    title: 无法识别受益所有人时列高级管理人员
+    explanation: "无法识别达到阈值的受益所有人（{detail}），按办法兜底规则列出高级管理人员，需客户补充证件信息。"
+    severity: info
+    sac_refs: []
+    requires_all: ["registry:shareholder"]
+    executor: ubo
+    params:
+      root_sets: [issuer]
+      threshold: "0.25"
+      max_hops: 10
+      control_kinds: []
+      fallback: senior_management
+      treat_cycle_as: approximate

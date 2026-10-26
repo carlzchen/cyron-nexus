@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Literal
+from typing import Any, Dict, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
@@ -166,6 +166,24 @@ class ErrorCode(
             "MEMBER_NOT_FOUND",
             "NO_ACTIVE_RUN",
             "RULE_RUN_NOT_FOUND",
+            "EXPORT_NOT_FOUND",
+            "EXPORT_NOT_READY",
+            "TEMPLATE_NOT_FOUND",
+            "TEMPLATE_INVALID",
+            "UPLOAD_NOT_FOUND",
+            "UNSUPPORTED_FILE_TYPE",
+            "FILE_TOO_LARGE",
+            "BANK_IMPORT_NOT_FOUND",
+            "BANK_MAPPING_NOT_FOUND",
+            "INVALID_BANK_MAPPING",
+            "INVALID_BANK_IMPORT_STATE",
+            "QA_SESSION_NOT_FOUND",
+            "MODEL_VERSION_NOT_FOUND",
+            "MODEL_UNAVAILABLE",
+            "EVAL_RUN_NOT_FOUND",
+            "EVAL_RUNNING",
+            "REVIEW_INCOMPLETE",
+            "CONFIG_KEY_UNKNOWN",
         ]
     ]
 ):
@@ -204,6 +222,24 @@ class ErrorCode(
         "MEMBER_NOT_FOUND",
         "NO_ACTIVE_RUN",
         "RULE_RUN_NOT_FOUND",
+        "EXPORT_NOT_FOUND",
+        "EXPORT_NOT_READY",
+        "TEMPLATE_NOT_FOUND",
+        "TEMPLATE_INVALID",
+        "UPLOAD_NOT_FOUND",
+        "UNSUPPORTED_FILE_TYPE",
+        "FILE_TOO_LARGE",
+        "BANK_IMPORT_NOT_FOUND",
+        "BANK_MAPPING_NOT_FOUND",
+        "INVALID_BANK_MAPPING",
+        "INVALID_BANK_IMPORT_STATE",
+        "QA_SESSION_NOT_FOUND",
+        "MODEL_VERSION_NOT_FOUND",
+        "MODEL_UNAVAILABLE",
+        "EVAL_RUN_NOT_FOUND",
+        "EVAL_RUNNING",
+        "REVIEW_INCOMPLETE",
+        "CONFIG_KEY_UNKNOWN",
     ]
 
 
@@ -643,6 +679,10 @@ class FactKind(
             "alias",
             "contract_term",
             "visit_record",
+            "confirmation",
+            "connected_transaction",
+            "control_arrangement",
+            "underwriter",
         ]
     ]
 ):
@@ -662,6 +702,10 @@ class FactKind(
         "alias",
         "contract_term",
         "visit_record",
+        "confirmation",
+        "connected_transaction",
+        "control_arrangement",
+        "underwriter",
     ]
 
 
@@ -956,6 +1000,655 @@ class CandidatePage(BaseModel):
     total: int
 
 
+class EntityPage(BaseModel):
+    items: list[EntityRef]
+    page: int
+    size: int
+    total: int
+
+
+class ExportStatus(
+    RootModel[Literal["pending", "building", "awaiting_approval", "approved", "failed"]]
+):
+    root: Literal["pending", "building", "awaiting_approval", "approved", "failed"]
+
+
+class ExportCreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    template_id: UUID
+    note: str | None = Field(None, max_length=1000)
+
+
+class ItemCounts(BaseModel):
+    """
+    目录项统计；每个键都来自 export_items（US-10 AC1）
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    __annotations__ = {
+        "__pydantic_extra__": Dict[str, int],
+    }
+    generated: int | None = None
+    manual_required: int | None = None
+    not_applicable: int | None = None
+    failed: int | None = None
+
+
+class Export(BaseModel):
+    id: UUID
+    project_id: UUID
+    template_id: UUID
+    template_code: str = Field(..., description="内置模板代码或机构模板 code")
+    template_version: int | None = None
+    status: ExportStatus
+    degraded_level: int = Field(..., ge=0, le=4)
+    item_counts: ItemCounts | None = Field(
+        None, description="目录项统计；每个键都来自 export_items（US-10 AC1）"
+    )
+    manifest_sha256: str | None = None
+    error: str | None = None
+    approved_by: UUID | None = None
+    approved_at: AwareDatetime | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class ExportPage(BaseModel):
+    items: list[Export]
+    page: int
+    size: int
+    total: int
+
+
+class ExportItemStatus(
+    RootModel[Literal["generated", "manual_required", "not_applicable", "failed"]]
+):
+    root: Literal["generated", "manual_required", "not_applicable", "failed"]
+
+
+class ExportItem(BaseModel):
+    code: str = Field(..., description="中证协目录编号，如 5-12-14-2")
+    title: str
+    status: ExportItemStatus
+    reason: str | None = Field(
+        None, description="不适用/需人工补充的原因（status 不为 generated 时必填）"
+    )
+    object_key: str | None = Field(None, description="包内相对路径")
+    sha256: str | None = None
+    sort_order: int
+
+
+class ExportManifestEntry(BaseModel):
+    path: str
+    sha256: str
+    bytes: int
+
+
+class ExportManifest(BaseModel):
+    manifest_sha256: str
+    generated_at: AwareDatetime
+    template_code: str
+    template_version: int
+    rule_set_versions: dict[str, str] = Field(
+        ..., description="rule_set code → version"
+    )
+    degraded_level: int = Field(..., ge=0, le=4)
+    items: list[ExportItem]
+    files: list[ExportManifestEntry]
+    download_url: str = Field(..., description="预签名 URL（60 秒）")
+
+
+class TemplateKind(
+    RootModel[Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]]
+):
+    root: Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]
+
+
+class TemplateDefinitionError(BaseModel):
+    placeholder: str
+    message: str
+
+
+class Template(BaseModel):
+    id: UUID
+    code: str
+    kind: TemplateKind
+    name: str
+    version: int
+    is_builtin: bool
+    status: Literal["draft", "validated", "disabled"]
+    placeholders: list[str]
+    errors: list[TemplateDefinitionError] | None = None
+    created_at: AwareDatetime
+
+
+class TemplatePage(BaseModel):
+    items: list[Template]
+    page: int
+    size: int
+    total: int
+
+
+class TemplateUpload(BaseModel):
+    file: bytes = Field(..., description="docx（docxtpl 占位符），≤ 20 MiB")
+    mapping: str = Field(
+        ..., description="映射 YAML 文本：目录编号 → 数据查询/规则 → 输出格式"
+    )
+    code: str = Field(..., pattern="^[a-z0-9_]{2,40}$")
+    name: str = Field(..., max_length=200, min_length=1)
+    kind: TemplateKind | None = None
+
+
+class UploadBatchStatus(RootModel[Literal["open", "processing", "imported", "failed"]]):
+    root: Literal["open", "processing", "imported", "failed"]
+
+
+class UploadedFile(BaseModel):
+    document_id: UUID
+    title: str
+    doc_type: DocType
+    sha256: str
+    mime_type: str | None = None
+    page_count: int | None = None
+    retention_until: date | None = None
+    is_synthetic: bool
+    parse_status: ParseStatus | None = None
+
+
+class UploadBatch(BaseModel):
+    id: UUID
+    project_id: UUID
+    status: UploadBatchStatus
+    note: str | None = None
+    file_count: int
+    files: list[UploadedFile]
+    created_at: AwareDatetime
+
+
+class UploadBatchPage(BaseModel):
+    items: list[UploadBatch]
+    page: int
+    size: int
+    total: int
+
+
+class UploadBatchCreate(BaseModel):
+    files: list[bytes] = Field(..., max_length=20, min_length=1)
+    doc_type: Literal[
+        "bank_statement", "contract", "visit_record", "confirmation", "other"
+    ]
+    note: str | None = Field(None, description="来源说明（US-23 AC1）", max_length=1000)
+    is_synthetic: bool | None = False
+
+
+class BankImportStatus(
+    RootModel[Literal["proposed", "confirmed", "imported", "failed"]]
+):
+    root: Literal["proposed", "confirmed", "imported", "failed"]
+
+
+class DebitCredit(BaseModel):
+    """
+    借贷分列时的两列名
+    """
+
+    debit: str | None = None
+    credit: str | None = None
+
+
+class BankColumnMapping(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    header_row: int | None = Field(1, ge=1)
+    columns: dict[str, str] = Field(
+        ...,
+        description="统一字段 → 源列名。必填 txn_at、amount、direction_expr（或 debit/credit 两列）、counterparty_name；\n可选 balance、summary、counterparty_account、currency。\n",
+    )
+    debit_credit: DebitCredit | None = Field(None, description="借贷分列时的两列名")
+    date_formats: list[str] | None = Field(
+        None, description="如 %Y/%m/%d、%Y%m%d、%Y年%m月%d日"
+    )
+    amount_sign: Literal["as_is", "invert"] | None = "as_is"
+
+
+class BankImport(BaseModel):
+    id: UUID
+    project_id: UUID
+    document_id: UUID
+    document_title: str | None = None
+    status: BankImportStatus
+    mapping_id: UUID | None = None
+    mapping_bank_code: str | None = None
+    proposed_mapping: BankColumnMapping | None = None
+    account_id: UUID | None = None
+    account_last4: str | None = None
+    row_count: int
+    balance_breaks: int
+    error: str | None = None
+    confirmed_at: AwareDatetime | None = None
+    created_at: AwareDatetime
+
+
+class BankImportPage(BaseModel):
+    items: list[BankImport]
+    page: int
+    size: int
+    total: int
+
+
+class Account(BaseModel):
+    holder_name: str
+    bank_name: str
+    account_no: str = Field(
+        ..., description="完整账号（服务端 AES-256-GCM 加密后只保留后四位可读）"
+    )
+    account_type: Literal["corporate", "personal"] | None = "corporate"
+    holder_entity_id: UUID | None = None
+    currency: str | None = Field("CNY", pattern="^[A-Z]{3}$")
+
+
+class BankImportConfirm(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    mapping_id: UUID | None = Field(
+        None, description="已知银行格式的映射模板；与 proposed_mapping 二选一"
+    )
+    proposed_mapping: BankColumnMapping | None = None
+    account: Account
+
+
+class BankTransaction(BaseModel):
+    id: UUID
+    import_id: UUID | None = None
+    account_id: UUID
+    account_last4: str
+    txn_at: AwareDatetime
+    amount: str = Field(..., description="十进制字符串，恒为正")
+    direction: Literal["in", "out"]
+    balance: str | None = Field(None, description="十进制字符串")
+    currency: str
+    counterparty_name: str | None = None
+    counterparty_last4: str | None = None
+    counterparty_entity: EntityRef | None = None
+    summary: str | None = None
+    source_row: int
+    balance_ok: bool
+    paired_txn_id: UUID | None = None
+
+
+class BankTransactionPage(BaseModel):
+    items: list[BankTransaction]
+    page: int
+    size: int
+    total: int
+
+
+class QaSession(BaseModel):
+    id: UUID
+    project_id: UUID
+    flag_id: UUID | None = None
+    title: str
+    created_at: AwareDatetime
+
+
+class QaSessionPage(BaseModel):
+    items: list[QaSession]
+    page: int
+    size: int
+    total: int
+
+
+class QaSessionCreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    flag_id: UUID | None = None
+    title: str | None = Field(None, max_length=200)
+
+
+class QaCitation(BaseModel):
+    document_id: UUID
+    document_title: str | None = None
+    page_start: int
+    page_end: int | None = None
+    quote: str
+    chunk_id: UUID | None = None
+
+
+class QaMessage(BaseModel):
+    id: UUID
+    session_id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    rewritten_query: str | None = None
+    linked_entities: list[EntityRef] | None = None
+    citations: list[QaCitation]
+    dropped_sentences: int
+    degraded_level: int = Field(..., ge=0, le=4)
+    created_at: AwareDatetime
+
+
+class QaAsk(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    question: str = Field(..., max_length=2000, min_length=1)
+
+
+class KybProjectCreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    uscc: str = Field(
+        ..., pattern="^[0-9A-HJ-NPQRTUWXY]{2}[0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}$"
+    )
+    group_id: UUID
+    title: str | None = Field(
+        None, description="缺省为企业名称", max_length=200, min_length=1
+    )
+    company_name: str | None = Field(
+        None, description="工商名称（补全前显示用）", max_length=300
+    )
+
+
+class UboControlType(
+    RootModel[
+        Literal[
+            "equity_25",
+            "voting_proxy",
+            "concert_action",
+            "agreement_control",
+            "senior_management_fallback",
+        ]
+    ]
+):
+    root: Literal[
+        "equity_25",
+        "voting_proxy",
+        "concert_action",
+        "agreement_control",
+        "senior_management_fallback",
+    ]
+
+
+class UboResult(BaseModel):
+    id: UUID
+    entity_id: UUID
+    person_entity_id: UUID | None = None
+    person_name: str
+    ratio: str = Field(..., description="十进制字符串 0–1（同一自然人求和后的值）")
+    control_type: UboControlType
+    path: list[PathStep]
+    incomplete: bool = Field(..., description="true = 股权链中断，结论不完整")
+    missing_note: str | None = None
+
+
+class UboResultPage(BaseModel):
+    items: list[UboResult]
+    incomplete: bool
+    computed_at: AwareDatetime | None
+
+
+class UboComputation(BaseModel):
+    entity_id: UUID
+    owners: list[UboResult]
+    incomplete: bool
+    cycles_truncated: bool = Field(..., description="存在环形持股，比例为近似值")
+    layers: dict[str, int] = Field(..., description="provider → 使用的数据层次数")
+
+
+class OrgSettings(BaseModel):
+    allow_cloud_llm_for_private: bool
+    private_retention_days: int = Field(..., ge=1, le=3650)
+    rule_threshold_overrides: dict[str, dict[str, str]]
+    updated_at: AwareDatetime
+
+
+class OrgSettingsUpdate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    allow_cloud_llm_for_private: bool | None = None
+    private_retention_days: int | None = Field(None, ge=1, le=3650)
+    rule_threshold_overrides: dict[str, dict[str, str]] | None = None
+    reason: str | None = Field(
+        None, description="变更理由（写 audit_logs）", max_length=1000, min_length=1
+    )
+
+
+class AuditLog(BaseModel):
+    id: UUID
+    actor: str
+    action: str
+    target_type: str
+    target_id: str | None = None
+    result: Literal["ok", "denied", "error"]
+    detail: dict[str, Any] | None = None
+    trace_id: str | None = None
+    created_at: AwareDatetime
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditLog]
+    page: int
+    size: int
+    total: int
+
+
+class DegradeEvent(BaseModel):
+    level: int = Field(..., ge=1, le=4)
+    component: str
+    reason: str
+    trigger: Literal["auto", "manual", "fault_injection"]
+    project_id: UUID | None = None
+    at: AwareDatetime
+
+
+class DegradeState(BaseModel):
+    level: int = Field(
+        ..., description="实际生效的等级（全局与本机构取较大值）", ge=0, le=4
+    )
+    global_level: int = Field(..., ge=0, le=4)
+    org_level: int = Field(..., ge=0, le=4)
+    breakers: dict[str, Literal["closed", "open", "half_open"]] = Field(
+        ..., description="各熔断器状态（来自 Redis）"
+    )
+    events: list[DegradeEvent]
+
+
+class DegradeStateUpdate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    level: int = Field(..., ge=0, le=4)
+    reason: str | None = Field(None, max_length=1000, min_length=1)
+    scope: Literal["org", "global"] | None = Field(
+        "org", description="global 仅 platform_admin"
+    )
+
+
+class ModelVersionKind(
+    RootModel[Literal["base_chat", "lora_adapter", "embedding", "reranker"]]
+):
+    root: Literal["base_chat", "lora_adapter", "embedding", "reranker"]
+
+
+class ModelVersion(BaseModel):
+    id: UUID
+    code: str
+    kind: ModelVersionKind
+    provider: Literal["vllm", "deepseek", "model_server"]
+    model_name: str
+    base_model_code: str | None = None
+    adapter_object_key: str | None = None
+    quantization: str | None = None
+    context_budget_tokens: int
+    status: Literal["available", "unavailable", "disabled"]
+    metrics: dict[str, Any] | None = None
+    created_at: AwareDatetime
+
+
+class ModelVersionPage(BaseModel):
+    items: list[ModelVersion]
+    page: int
+    size: int
+    total: int
+
+
+class ModelVersionCreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    code: str = Field(..., pattern="^[a-z0-9][a-z0-9._-]{1,60}$")
+    kind: ModelVersionKind
+    provider: Literal["vllm", "deepseek", "model_server"]
+    model_name: str
+    base_model_code: str | None = None
+    adapter_object_key: str | None = None
+    quantization: str | None = None
+    context_budget_tokens: int | None = Field(None, ge=512, le=200000)
+    metrics: dict[str, Any] | None = None
+
+
+class ModelRoute(BaseModel):
+    purpose: Literal["extract", "qa", "draft", "map_columns"]
+    data_class: Literal["public", "private"]
+    primary: ModelVersion
+    fallback: ModelVersion | None
+    updated_at: AwareDatetime | None = None
+
+
+class ModelRoutePage(BaseModel):
+    items: list[ModelRoute]
+
+
+class ModelRouteUpdate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    purpose: Literal["extract", "qa", "draft", "map_columns"]
+    data_class: Literal["public", "private"]
+    primary_model_id: UUID
+    fallback_model_id: UUID | None = None
+
+
+class FaultInjection(BaseModel):
+    id: UUID
+    component: str
+    mode: Literal["off", "timeout", "error", "circuit_open", "slow"]
+    params: dict[str, Any] | None = None
+    active_until: AwareDatetime
+    created_at: AwareDatetime
+
+
+class FaultInjectionCreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    component: Literal[
+        "deepseek",
+        "vllm",
+        "neo4j",
+        "model_server",
+        "mineru",
+        "qcc_mcp",
+        "akshare",
+        "gleif",
+        "sse",
+        "szse",
+        "bse",
+        "hkex",
+    ]
+    mode: Literal["off", "timeout", "error", "circuit_open", "slow"]
+    duration_s: int = Field(..., ge=1, le=3600)
+    params: dict[str, Any] | None = None
+    org_id: UUID | None = Field(None, description='只影响该机构；空 = 全局"')
+
+
+class EvalSuite(
+    RootModel[Literal["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]]
+):
+    root: Literal["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
+
+
+class EvalRunCreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    suite: EvalSuite
+    dataset_version: str = Field(..., max_length=40)
+    model_version_id: UUID | None = None
+    config: dict[str, Any] | None = None
+
+
+class EvalRun(BaseModel):
+    id: UUID
+    suite: EvalSuite
+    dataset_version: str
+    model_version_id: UUID | None = None
+    status: Literal["running", "succeeded", "failed"]
+    metrics: dict[str, Any] | None = Field(
+        None, description="E1 是 recall/precision；E2 是字段级 P/R/F1 与引用通过率……"
+    )
+    started_at: AwareDatetime
+    finished_at: AwareDatetime | None = None
+
+
+class EvalRunPage(BaseModel):
+    items: list[EvalRun]
+    page: int
+    size: int
+    total: int
+
+
+class EvalCase(BaseModel):
+    case_key: str
+    expected: dict[str, Any]
+    actual: dict[str, Any] | None
+    passed: bool
+    note: str | None = None
+
+
+class EvalRunDetail(EvalRun):
+    cases: list[EvalCase]
+
+
+class EvalMetric(BaseModel):
+    key: str = Field(
+        ...,
+        description="SC-1～SC-4 或 E* 指标键，如 recall、precision、quote_pass_rate、f1",
+    )
+    label: str
+    value: str | None = Field(..., description="十进制字符串或比率；无数据时为 null")
+    target: str | None = Field(..., description="规格里的目标值（spec §4）")
+    passed: bool | None = None
+
+
+class TrendItem(BaseModel):
+    started_at: AwareDatetime
+    metrics: dict[str, Any]
+
+
+class Suite(BaseModel):
+    suite: EvalSuite
+    latest_run: EvalRun | None
+    trend: list[TrendItem] = Field(
+        ..., description="历史趋势（最多 20 个点，按时间正序）"
+    )
+
+
+class EvalSummary(BaseModel):
+    generated_at: AwareDatetime
+    sc: list[EvalMetric] = Field(..., description="SC-1～SC-4 的最新值")
+    suites: list[Suite]
+
+
 class FoundPath(BaseModel):
     source: UUID
     target: UUID
@@ -1078,6 +1771,318 @@ class RerankRequest(BaseModel):
 class RerankResult(BaseModel):
     model: Literal["bge-reranker-v2-m3"]
     scores: list[float] = Field(..., description="与 passages 一一对应")
+
+
+class RemoteFile(BaseModel):
+    title: str
+    url: str
+    doc_type: DocType
+    published_at: date | None = None
+    inquiry_round: int | None = Field(None, ge=1, le=9)
+    size_bytes: int | None = None
+    extra: dict[str, Any] | None = Field(
+        None, description="交易所原始字段（供排查，不参与业务判断）"
+    )
+
+
+class RegistrySearchRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    query: str = Field(..., max_length=200, min_length=1)
+    query_type: Literal["name", "uscc", "lei", "hk_cr_no"] | None = "name"
+    limit: int | None = Field(10, ge=1, le=50)
+    project_id: UUID | None = Field(None, description="用于计量归属")
+
+
+class RegistrySearchHit(BaseModel):
+    entity_id: UUID | None = Field(None, description="已在本库中匹配到的实体")
+    name: str
+    uscc: str | None = None
+    lei: str | None = None
+    hk_cr_no: str | None = None
+    provider: RegistryProvider
+    confidence: str = Field(..., description="十进制字符串 0–1（名称匹配度，仅供排序）")
+    registered_address: str | None = None
+    status_text: str | None = None
+
+
+class RegistrySearchResult(BaseModel):
+    hits: list[RegistrySearchHit]
+    skipped: list[SkippedProvider]
+
+
+class ProviderQuota(BaseModel):
+    provider: RegistryProvider
+    remaining: int
+    quota: int
+    used_today: int | None = None
+    reset_at: AwareDatetime = Field(
+        ..., description="额度重置时间（本地时区次日 00:00）"
+    )
+    degraded: bool | None = Field(
+        None, description="额度 < 20% 时为 true（US-20 告警阈值）"
+    )
+
+
+class QuotaReport(BaseModel):
+    providers: list[ProviderQuota]
+
+
+class CrossIssuerQuery(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    entity_id: UUID
+    max_hops: int = Field(..., ge=1, le=5)
+    include_weak: bool | None = False
+    limit: int | None = Field(20, ge=1, le=100)
+
+
+class CrossIssuerResult(BaseModel):
+    issuers: list[IssuerPath]
+    backend: GraphBackend
+    truncated: bool
+
+
+class UboQuery(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    root_entity_id: UUID
+    threshold: str | None = Field(
+        None, description="十进制字符串；仅用于结果标注，过滤在 rules 侧做"
+    )
+    max_hops: int | None = Field(10, ge=1, le=10)
+    treat_cycle_as: Literal["approximate", "truncate"] | None = "approximate"
+
+
+class UboOwner(BaseModel):
+    person_entity_id: UUID | None
+    person_name: str
+    ratio: str
+    path: list[dict[str, Any]]
+    incomplete: bool
+
+
+class UboGraphResult(BaseModel):
+    root_entity_id: UUID
+    owners: list[UboOwner]
+    incomplete: bool
+    cycles_truncated: bool
+    layers: dict[str, int]
+
+
+class UboRunRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    project_id: UUID
+    entity_id: UUID | None = Field(None, description="缺省为 projects.issuer_entity_id")
+    rule_ids: list[str] | None = None
+    persist: bool | None = Field(True, description="写 ubo_results")
+
+
+class UboRunResult(BaseModel):
+    project_id: UUID
+    entity_id: UUID
+    rule_run_id: UUID
+    owners: list[dict[str, Any]]
+    incomplete: bool
+    cycles_truncated: bool
+    degraded_level: int = Field(..., ge=0, le=4)
+
+
+class UploadFileRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    title: str
+    object_key: str = Field(..., description="private-<org_id>/uploads/...")
+    sha256: str = Field(..., pattern="^[0-9a-f]{64}$")
+    mime_type: str
+    doc_type: Literal[
+        "bank_statement", "contract", "visit_record", "confirmation", "other"
+    ]
+    size_bytes: int | None = None
+    is_synthetic: bool | None = False
+
+
+class UploadBatchRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    project_id: UUID
+    note: str | None = Field(None, max_length=1000)
+    files: list[UploadFileRequest] = Field(..., max_length=20, min_length=1)
+
+
+class UploadedDocument(BaseModel):
+    document_id: UUID
+    title: str
+    doc_type: str
+    sha256: str
+    parse_status: str
+    retention_until: date | None = None
+
+
+class UploadBatchResult(BaseModel):
+    batch_id: UUID
+    project_id: UUID
+    files: list[UploadedDocument]
+    task_ids: list[str] | None = Field(
+        None, description="已投递的 vault.import_document 任务 id"
+    )
+
+
+class DebitCredit1(BaseModel):
+    debit: str | None = None
+    credit: str | None = None
+
+
+class BankColumnMappingIn(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    header_row: int | None = Field(1, ge=1)
+    columns: dict[str, str]
+    debit_credit: DebitCredit1 | None = None
+    date_formats: list[str] | None = None
+    amount_sign: Literal["as_is", "invert"] | None = "as_is"
+
+
+class BankImportRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    project_id: UUID
+    document_id: UUID
+    mapping_id: UUID | None = Field(None, description="已知银行格式的映射模板")
+    propose_with_llm: bool | None = Field(
+        True, description="未知格式时用 LLM 建议列映射（purpose=map_columns）"
+    )
+
+
+class BankAccountIn(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    holder_name: str
+    bank_name: str
+    account_no: str
+    account_type: Literal["corporate", "personal"] | None = "corporate"
+    holder_entity_id: UUID | None = None
+    currency: str | None = Field("CNY", pattern="^[A-Z]{3}$")
+
+
+class BankImportConfirmRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    mapping_id: UUID | None = None
+    proposed_mapping: BankColumnMappingIn | None = None
+    account: BankAccountIn
+
+
+class BankImportResult(BaseModel):
+    import_id: UUID
+    project_id: UUID
+    document_id: UUID
+    status: Literal["proposed", "confirmed", "imported", "failed"]
+    mapping_id: UUID | None = None
+    proposed_mapping: BankColumnMappingIn | None = None
+    account_id: UUID | None = None
+    row_count: int
+    balance_breaks: int
+    error: str | None = None
+
+
+class ExportBuildRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    export_id: UUID
+    template_id: UUID
+
+
+class ExportBuildResult(BaseModel):
+    export_id: UUID
+    status: Literal["building", "awaiting_approval", "failed"]
+    item_counts: dict[str, int]
+    manifest_sha256: str | None
+    error: str | None = None
+
+
+class TemplateValidateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    code: str = Field(..., pattern="^[a-z0-9_]{2,40}$")
+    name: str
+    kind: Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"] | None = (
+        "custom"
+    )
+    mapping_yaml: str
+    docx_object_key: str
+    source_filename: str | None = None
+
+
+class TemplateDefinitionErrorOut(BaseModel):
+    placeholder: str
+    message: str
+
+
+class TemplateValidateResult(BaseModel):
+    template_id: UUID
+    code: str
+    version: int
+    ok: bool
+    errors: list[TemplateDefinitionErrorOut]
+    placeholders: list[str]
+
+
+class QaRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    session_id: UUID
+    question: str = Field(..., max_length=2000, min_length=1)
+    history_limit: int | None = Field(6, ge=0, le=20)
+
+
+class QaCitationOut(BaseModel):
+    document_id: UUID
+    page_start: int
+    page_end: int | None = None
+    quote: str
+    chunk_id: UUID | None = None
+
+
+class QaResult(BaseModel):
+    answer: str = Field(..., description='无依据时固定为"在本项目资料中未找到依据"')
+    citations: list[QaCitationOut]
+    rewritten_query: str
+    linked_entity_ids: list[UUID]
+    dropped_sentences: int
+    degraded_level: int = Field(..., ge=0, le=4)
+    model: str | None = None
+
+
+class EvalRunRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    suite: Literal["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
+    dataset_version: str
+    model_version_id: UUID | None = None
+    config: dict[str, Any] | None = None
+    requested_by: str | None = None
+
+
+class EvalRunAccepted(BaseModel):
+    run_id: UUID
+    suite: str
+    status: Literal["running"]
 
 
 class PathQuery(BaseModel):

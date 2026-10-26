@@ -615,6 +615,172 @@
         }
       }
     },
+    "confirmation": {
+      "type": "object",
+      "description": "函证抽取（私有资料，spec 10.3）：函证对象、金额、回函结论。",
+      "additionalProperties": false,
+      "required": [
+        "confirmee_name",
+        "confirmation_type",
+        "reply_status"
+      ],
+      "properties": {
+        "confirmee_name": {
+          "$ref": "#/$defs/name"
+        },
+        "confirmation_type": {
+          "enum": [
+            "balance",
+            "transaction",
+            "loan",
+            "guarantee",
+            "other"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "as_of": {
+          "$ref": "#/$defs/date"
+        },
+        "reply_status": {
+          "enum": [
+            "positive",
+            "negative",
+            "no_reply",
+            "exception"
+          ]
+        },
+        "exception_text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "sender_name": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "connected_transaction": {
+      "type": "object",
+      "description": "港股招股书「关连交易」章节的披露（HK-05 判定披露完整性用）。",
+      "additionalProperties": false,
+      "required": [
+        "counterparty_name",
+        "transaction_type",
+        "period_text"
+      ],
+      "properties": {
+        "counterparty_name": {
+          "$ref": "#/$defs/name"
+        },
+        "transaction_type": {
+          "enum": [
+            "sale_of_goods",
+            "purchase_of_goods",
+            "services",
+            "lease",
+            "loan",
+            "guarantee",
+            "other"
+          ]
+        },
+        "period_text": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "原文期间，如 2023、2024 及截至最后实际可行日期"
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "annual_cap": {
+          "$ref": "#/$defs/money"
+        },
+        "listed_rules_ref": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "如 14A.31、14A.34（豁免条款）"
+        },
+        "continuing": {
+          "type": "boolean"
+        }
+      }
+    },
+    "control_arrangement": {
+      "type": "object",
+      "description": "实际控制安排（KYB-02）：表决权委托、一致行动、协议控制、代持。",
+      "additionalProperties": false,
+      "required": [
+        "controller_name",
+        "company_name",
+        "control_type",
+        "basis_text"
+      ],
+      "properties": {
+        "controller_name": {
+          "$ref": "#/$defs/name"
+        },
+        "company_name": {
+          "$ref": "#/$defs/name"
+        },
+        "control_type": {
+          "enum": [
+            "voting_proxy",
+            "concert_action",
+            "agreement_control",
+            "nominee_holding",
+            "other"
+          ]
+        },
+        "ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "basis_text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "effective_from": {
+          "$ref": "#/$defs/date"
+        },
+        "effective_to": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "underwriter": {
+      "type": "object",
+      "description": "承销团/保荐人/整体协调人（港股基石独立性 HKC-01 用）。",
+      "additionalProperties": false,
+      "required": [
+        "institution_name",
+        "role",
+        "offering_name"
+      ],
+      "properties": {
+        "institution_name": {
+          "$ref": "#/$defs/name"
+        },
+        "role": {
+          "enum": [
+            "sponsor",
+            "overall_coordinator",
+            "bookrunner",
+            "lead_manager",
+            "underwriter",
+            "other"
+          ]
+        },
+        "offering_name": {
+          "$ref": "#/$defs/name",
+          "description": "发行/上市项目名称（通常为发行人全称 + 上市地）"
+        },
+        "institution_hk_cr_no": {
+          "type": "string"
+        },
+        "institution_lei": {
+          "type": "string"
+        }
+      }
+    },
     "top_supplier": {
       "type": "object",
       "additionalProperties": false,

@@ -39,6 +39,10 @@
               "alias",
               "contract_term",
               "visit_record",
+              "confirmation",
+              "connected_transaction",
+              "control_arrangement",
+              "underwriter",
               "top_supplier"
             ]
           },

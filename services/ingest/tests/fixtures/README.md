@@ -11,6 +11,13 @@
 | `sse/real_files_2098.json` | `sqlId=GP_COMMON_FILE_SEARCH&auditId=2098`；下载地址 = `https://static.sse.com.cn/stock` + `filePath`（不带 `/stock` 会 302） |
 | `szse/real_search_page1.json` | `api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=5`（搜索参数是 `keywords`，`keyword` 会被忽略） |
 | `szse/real_details_1004348.json` | `api/ras/projectrends/details?id=1004348`；下载地址 = `https://reportdocs.static.szse.cn` + `dfpth` |
+| `bse/real_search_wanda.json` | `POST projectNewsController/infoResult.do`，`page=0&pageSize=5&keyword=万达`（搜索参数是 `keyword`；必须带 `X-Requested-With`，否则 403） |
+| `bse/real_files_477.json` | `POST projectNewsController/infoDetailResult.do`，`id=477`；下载地址 = `https://www.bse.cn` + `destFilePath` |
+| `hkex/real_appactive_sehk_c.json` | `GET ncms/json/eds/appactive_app_sehk_c.json`；每个申请人的文件列表在 `app[].ls[]`，下载地址 = `https://www1.hkexnews.hk/app/` + `ls[].u1` |
+| `hkex/real_prefix_02513.json` | `GET search/prefix.do?...&name=02513&market=SEHK`（代码 → `stockId`；JSONP 外衣已剥掉） |
+
+各目录的 `README.md` 写清了逐个请求的参数、实测踩到的坑（参数名、JSONP 外衣、`java.util.Date` 序列化、
+GLEIF 的 404 语义）以及**没录到的部分及原因**（见 `hkex/README.md`）。
 
 旧的手写合成样本已在 T29 删除：它们按第三方仓库描述拼字段名，与真实接口不一致（SSE 没有
 `companyFullName`/`board`，SZSE 没有 `auditst`/`jbzl`，搜索参数名也不对），导致 CI 全绿但连真实
