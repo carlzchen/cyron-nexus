@@ -1,0 +1,2186 @@
+# Core-profile app workloads. `nexus/*:dev` images are built locally; Docker Desktop Kubernetes uses them with
+# imagePullPolicy: Never. Every service waits for the one-shot `migrate` Job via a database marker before starting.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/gateway:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: gateway
+          image: nexus/gateway:dev
+          imagePullPolicy: Never
+          command:
+            - "uvicorn"
+            - "nexus_gateway.app:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8000"
+            - "--no-access-log"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "gateway"
+            - name: PORT
+              value: "8000"
+          ports:
+            - name: http
+              containerPort: 8000
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 160Mi
+            limits:
+              memory: 320Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+  labels:
+    app.kubernetes.io/name: ingest
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ingest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ingest
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/ingest:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: ingest
+          image: nexus/ingest:dev
+          imagePullPolicy: Never
+          command:
+            - "uvicorn"
+            - "nexus_ingest.app:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8001"
+            - "--no-access-log"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "ingest"
+            - name: PORT
+              value: "8001"
+          ports:
+            - name: http
+              containerPort: 8001
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest-worker
+  labels:
+    app.kubernetes.io/name: ingest-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ingest-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ingest-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/ingest:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: ingest-worker
+          image: nexus/ingest:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_ingest.tasks"
+            - "worker"
+            - "-Q"
+            - "ingest"
+            - "-c"
+            - "2"
+            - "--max-tasks-per-child"
+            - "50"
+            - "-n"
+            - "ingest@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "ingest-worker"
+          resources:
+            requests:
+              memory: 192Mi
+            limits:
+              memory: 384Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parse-worker
+  labels:
+    app.kubernetes.io/name: parse-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: parse-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: parse-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/parse_worker:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: parse-worker
+          image: nexus/parse_worker:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_parse_worker.tasks"
+            - "worker"
+            - "-Q"
+            - "parse"
+            - "-c"
+            - "1"
+            - "--max-tasks-per-child"
+            - "10"
+            - "--max-memory-per-child"
+            - "1800000"
+            - "-n"
+            - "parse@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: HF_HOME
+              value: "/cache/hf"
+            - name: NEXUS_SERVICE_NAME
+              value: "parse-worker"
+          resources:
+            requests:
+              memory: 1152Mi
+            limits:
+              memory: 2304Mi
+          volumeMounts:
+            - name: hf-cache
+              mountPath: /cache/hf
+      volumes:
+        - name: hf-cache
+          persistentVolumeClaim:
+            claimName: hf-cache
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: extract-worker
+  labels:
+    app.kubernetes.io/name: extract-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: extract-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: extract-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/extract_worker:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: extract-worker
+          image: nexus/extract_worker:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_extract_worker.tasks"
+            - "worker"
+            - "-Q"
+            - "extract,resolve"
+            - "-P"
+            - "threads"
+            - "-c"
+            - "4"
+            - "-n"
+            - "extract@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "extract-worker"
+          resources:
+            requests:
+              memory: 224Mi
+            limits:
+              memory: 448Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  labels:
+    app.kubernetes.io/name: registry
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: registry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: registry
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/registry:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: registry
+          image: nexus/registry:dev
+          imagePullPolicy: Never
+          command:
+            - "uvicorn"
+            - "nexus_registry.app:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8002"
+            - "--no-access-log"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "registry"
+            - name: PORT
+              value: "8002"
+          ports:
+            - name: http
+              containerPort: 8002
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry-worker
+  labels:
+    app.kubernetes.io/name: registry-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: registry-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: registry-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/registry:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: registry-worker
+          image: nexus/registry:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_registry.tasks"
+            - "worker"
+            - "-Q"
+            - "registry"
+            - "-P"
+            - "threads"
+            - "-c"
+            - "4"
+            - "-n"
+            - "registry@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "registry-worker"
+          resources:
+            requests:
+              memory: 160Mi
+            limits:
+              memory: 320Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: graph
+  labels:
+    app.kubernetes.io/name: graph
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: graph
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: graph
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/graph:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: graph
+          image: nexus/graph:dev
+          imagePullPolicy: Never
+          command:
+            - "uvicorn"
+            - "nexus_graph.app:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8003"
+            - "--no-access-log"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "graph"
+            - name: PORT
+              value: "8003"
+          ports:
+            - name: http
+              containerPort: 8003
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: graph-worker
+  labels:
+    app.kubernetes.io/name: graph-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: graph-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: graph-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/graph:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: graph-worker
+          image: nexus/graph:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_graph.tasks"
+            - "worker"
+            - "-Q"
+            - "graph"
+            - "-c"
+            - "1"
+            - "--max-tasks-per-child"
+            - "50"
+            - "-n"
+            - "graph@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "graph-worker"
+          resources:
+            requests:
+              memory: 160Mi
+            limits:
+              memory: 320Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rules
+  labels:
+    app.kubernetes.io/name: rules
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rules
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rules
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/rules:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: rules
+          image: nexus/rules:dev
+          imagePullPolicy: Never
+          command:
+            - "uvicorn"
+            - "nexus_rules.app:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8004"
+            - "--no-access-log"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "rules"
+            - name: PORT
+              value: "8004"
+          ports:
+            - name: http
+              containerPort: 8004
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: agent
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - "uvicorn"
+            - "nexus_agent.app:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8005"
+            - "--no-access-log"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "agent"
+            - name: PORT
+              value: "8005"
+          ports:
+            - name: http
+              containerPort: 8005
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 160Mi
+            limits:
+              memory: 320Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-run-worker
+  labels:
+    app.kubernetes.io/name: agent-run-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-run-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-run-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: agent-run-worker
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_agent.tasks"
+            - "worker"
+            - "-Q"
+            - "agent_run"
+            - "-P"
+            - "threads"
+            - "-c"
+            - "4"
+            - "-n"
+            - "agent-run@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "agent-run-worker"
+          resources:
+            requests:
+              memory: 224Mi
+            limits:
+              memory: 448Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-control-worker
+  labels:
+    app.kubernetes.io/name: agent-control-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-control-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-control-worker
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: worker
+    spec:
+      initContainers:
+        - name: wait-for-migrate
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+
+              import psycopg
+
+              url = os.environ["NEXUS_DATABASE_URL"]
+              deadline = time.time() + 600
+              while time.time() < deadline:
+                  try:
+                      with psycopg.connect(url, connect_timeout=3) as conn:
+                          if conn.execute("SELECT to_regclass('public.orgs')").fetchone()[0]:
+                              sys.exit(0)
+                  except Exception:
+                      pass
+                  time.sleep(2)
+              sys.exit("migrate job has not finished: public.orgs is missing")
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: agent-control-worker
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - "celery"
+            - "-A"
+            - "nexus_agent.tasks"
+            - "worker"
+            - "-Q"
+            - "agent_control"
+            - "-P"
+            - "threads"
+            - "-c"
+            - "2"
+            - "-n"
+            - "agent-control@%h"
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: REDIS_PASSWORD
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_DATA_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DATA_KEY
+            - name: NEXUS_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEEPSEEK_API_KEY
+            - name: NEXUS_QCC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_QCC_API_KEY
+            - name: NEXUS_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_PUBLIC_KEY
+            - name: NEXUS_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_LANGFUSE_SECRET_KEY
+            - name: NEXUS_DATABASE_URL
+              value: "postgresql+psycopg://nexus_app:$(NEXUS_APP_DB_PASSWORD)@postgres:5432/nexus"
+            - name: NEXUS_REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
+            - name: NEXUS_BROKER_URL
+              value: "amqp://nexus:$(RABBITMQ_PASSWORD)@rabbitmq:5672//"
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_SERVICE_NAME
+              value: "agent-control-worker"
+          resources:
+            requests:
+              memory: 160Mi
+            limits:
+              memory: 320Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: service
+    spec:
+      containers:
+        - name: web
+          image: nexus/web:dev
+          imagePullPolicy: Never
+          command:
+            - npx
+            - vite
+            - --host
+            - 0.0.0.0
+            - --port
+            - "5173"
+          env:
+            - name: NEXUS_GATEWAY_URL
+              value: "http://gateway:8000"
+          ports:
+            - name: http
+              containerPort: 5173
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 512Mi

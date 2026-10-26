@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nexus
+
+resources:
+  - ../../base
+
+# Secrets are generated at apply time from the repo-root `.env`, copied here by the user:
+#   cp .env deploy/k8s/overlays/docker-desktop/.env
+# `.env` is git-ignored; never commit it and never put literal passwords in these manifests.
+secretGenerator:
+  - name: nexus-secrets
+    envs:
+      - .env
+    options:
+      disableNameSuffixHash: true

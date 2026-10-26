@@ -1,0 +1,128 @@
+# ClusterIP Services for every core service that listens on a port. Compose only publishes the
+# host ports 8000/5173; in Kubernetes use `kubectl -n nexus port-forward` (see docs/k8s.md).
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ingest
+  labels:
+    app.kubernetes.io/name: ingest
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: ingest
+  ports:
+    - name: http
+      port: 8001
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  labels:
+    app.kubernetes.io/name: registry
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: registry
+  ports:
+    - name: http
+      port: 8002
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: graph
+  labels:
+    app.kubernetes.io/name: graph
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: graph
+  ports:
+    - name: http
+      port: 8003
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rules
+  labels:
+    app.kubernetes.io/name: rules
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: rules
+  ports:
+    - name: http
+      port: 8004
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: agent
+  ports:
+    - name: http
+      port: 8005
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: service
+spec:
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - name: http
+      port: 5173
+      targetPort: http
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hf-cache
+  labels:
+    app.kubernetes.io/name: parse-worker
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: worker
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 20Gi

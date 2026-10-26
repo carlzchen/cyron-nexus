@@ -1,0 +1,109 @@
+# One-shot bootstrap (compose service `migrate`): roles, migrations, LangGraph schema, rule sets,
+# Neo4j constraints and MinIO buckets. It is the only workload that receives the superuser and owner
+# credentials; application containers only get the nexus_app password.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels:
+    app.kubernetes.io/name: migrate
+    app.kubernetes.io/part-of: nexus
+    app.kubernetes.io/component: migration
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate
+        app.kubernetes.io/part-of: nexus
+        app.kubernetes.io/component: migration
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-for-infra
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import socket, sys, time
+
+              targets = [("postgres", 5432), ("neo4j", 7687), ("minio", 9000)]
+              deadline = time.time() + 300
+              for host, port in targets:
+                  while time.time() < deadline:
+                      try:
+                          socket.create_connection((host, port), 3).close()
+                          break
+                      except OSError:
+                          time.sleep(2)
+                  else:
+                      sys.exit(f"{host}:{port} not ready")
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: migrate
+          image: nexus/agent:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "nexus_common.bootstrap"]
+          envFrom:
+            - configMapRef:
+                name: nexus-common-env
+          env:
+            - name: PG_SUPERUSER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: PG_SUPERUSER_PASSWORD
+            - name: NEXUS_OWNER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_OWNER_DB_PASSWORD
+            - name: NEXUS_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_APP_DB_PASSWORD
+            - name: NEXUS_LANGFUSE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: LANGFUSE_DB_PASSWORD
+            - name: NEXUS_DEV_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_DEV_JWT_SECRET
+            - name: NEXUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEXUS_SERVICE_TOKEN
+            - name: NEXUS_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: NEO4J_PASSWORD
+            - name: NEXUS_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: MINIO_ROOT_PASSWORD
+            - name: NEXUS_MINIO_ACCESS_KEY
+              value: nexus
+            - name: NEXUS_DATABASE_SUPERUSER_URL
+              value: "postgresql+psycopg://postgres:$(PG_SUPERUSER_PASSWORD)@postgres:5432/postgres"
+            - name: NEXUS_DATABASE_OWNER_URL
+              value: "postgresql+psycopg://nexus_owner:$(NEXUS_OWNER_DB_PASSWORD)@postgres:5432/nexus"
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 512Mi
