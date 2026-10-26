@@ -260,13 +260,12 @@ def test_get_collector_returns_sse_adapter() -> None:
     assert isinstance(get_collector("sse"), SseCollector)
 
 
-@pytest.mark.parametrize("exchange", ["hkex", "bse"])
-def test_get_collector_not_implemented_for_bse_and_hkex(exchange: str) -> None:
-    """M1 未实现的交易所 → NexusError NOT_IMPLEMENTED。"""
-    with pytest.raises(NexusError) as excinfo:
-        get_collector(exchange)
+def test_get_collector_returns_bse_and_hkex_adapters() -> None:
+    """Both M2/M3 collectors are enabled now that contracts/internal.yaml supports them."""
+    from nexus_ingest.adapters import BseCollector, HkexCollector
 
-    assert excinfo.value.code == "NOT_IMPLEMENTED"
+    assert isinstance(get_collector("bse"), BseCollector)
+    assert isinstance(get_collector("hkex"), HkexCollector)
 
 
 def test_get_collector_rejects_unknown_exchange() -> None:

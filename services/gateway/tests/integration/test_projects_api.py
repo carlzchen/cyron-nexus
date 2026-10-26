@@ -298,12 +298,20 @@ def test_issuer_search_forwards_the_selected_exchange(owner_engine: Engine, clie
 
 
 @respx.mock
-def test_issuer_search_without_exchange_merges_sse_and_szse(owner_engine: Engine, client: TestClient) -> None:
+def test_issuer_search_without_exchange_merges_every_supported_exchange(
+    owner_engine: Engine, client: TestClient
+) -> None:
     seed = _seed(owner_engine)
-    szse_issuer = {**ISSUER, "exchange": "szse", "external_ref": "SZSE001", "board": "chinext"}
+    boards = {"sse": "star", "szse": "chinext", "bse": "bse", "hkex": "hk_main"}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        candidate = ISSUER if request.url.params["exchange"] == "sse" else szse_issuer
+        exchange = request.url.params["exchange"]
+        candidate = {
+            **ISSUER,
+            "exchange": exchange,
+            "external_ref": f"{exchange.upper()}001",
+            "board": boards[exchange],
+        }
         return httpx.Response(200, json={"items": [candidate], "page": 1, "size": 20, "total": 1})
 
     route = respx.get(f"{INGEST_URL}/internal/ingest/issuers/search").mock(side_effect=handler)
@@ -316,16 +324,22 @@ def test_issuer_search_without_exchange_merges_sse_and_szse(owner_engine: Engine
 
     assert response.status_code == 200
     body = response.json()
-    assert [item["exchange"] for item in body["items"]] == ["sse", "szse"]
-    assert body["total"] == 2
-    assert route.call_count == 2
+    assert [item["exchange"] for item in body["items"]] == ["sse", "szse", "bse", "hkex"]
+    assert body["total"] == 4
+    assert route.call_count == 4
 
 
 @respx.mock
-def test_issuer_search_bse_is_not_implemented(owner_engine: Engine, client: TestClient) -> None:
+def test_issuer_search_bse_is_forwarded_to_ingest(owner_engine: Engine, client: TestClient) -> None:
     seed = _seed(owner_engine)
+    bse_issuer = {
+        **ISSUER,
+        "exchange": "bse",
+        "external_ref": "GF2023110003",
+        "board": "bse",
+    }
     route = respx.get(f"{INGEST_URL}/internal/ingest/issuers/search").mock(
-        return_value=httpx.Response(200, json={"items": [], "page": 1, "size": 20, "total": 0})
+        return_value=httpx.Response(200, json={"items": [bse_issuer], "page": 1, "size": 20, "total": 1})
     )
 
     response = client.get(
@@ -334,9 +348,10 @@ def test_issuer_search_bse_is_not_implemented(owner_engine: Engine, client: Test
         headers=_creator_headers(seed),
     )
 
-    assert response.status_code == 501
-    assert response.json()["code"] == "NOT_IMPLEMENTED"
-    assert route.call_count == 0
+    assert response.status_code == 200
+    assert response.json()["items"][0]["external_ref"] == "GF2023110003"
+    assert route.call_count == 1
+    assert route.calls.last.request.url.params["exchange"] == "bse"
 
 
 def test_issuer_search_out_of_range_page_is_empty(owner_engine: Engine, client: TestClient) -> None:

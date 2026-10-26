@@ -1,8 +1,7 @@
 """Exchange collectors (plan.md T09, plan-m2m4.md T36).
 
-``sse``、``szse`` are exposed through ``get_collector``; the ``bse`` adapter is implemented but
-``contracts/internal.yaml`` still declares bse/hkex as 501 NOT_IMPLEMENTED, so it is not enabled
-here until the contract and the ingest router move to bse in a later task.
+``sse``、``szse``、``bse``、``hkex`` are exposed through ``get_collector``; contracts/internal.yaml
+supports all four exchanges, so every implemented adapter is enabled.
 """
 
 from __future__ import annotations
@@ -14,12 +13,14 @@ from nexus_common.errors import NexusError
 
 from .base import Collector, RemoteFile
 from .bse import BseCollector
+from .hkex import HkexCollector
 from .sse import SseCollector
 from .szse import SzseCollector
 
 __all__ = [
     "BseCollector",
     "Collector",
+    "HkexCollector",
     "RemoteFile",
     "SseCollector",
     "SzseCollector",
@@ -27,23 +28,18 @@ __all__ = [
 ]
 
 _KNOWN_EXCHANGES = frozenset({"sse", "szse", "bse", "hkex"})
-#: contracts/internal.yaml#/paths/~1internal~1ingest~1issuers~1search: bse/hkex return 501.
-_NOT_ENABLED = frozenset({"bse", "hkex"})
 
 
 def get_collector(exchange: str) -> Collector:
     """Collector for an exchange, loaded from ``adapters.<exchange>``.
 
     A module exposes its implementation as ``COLLECTOR``; the older sse/szse modules predate that
-    constant and are still found by their ``<Exchange>Collector`` class name. An exchange that is
-    not enabled yet (``bse`` has an adapter but the internal contract still says 501, ``hkex`` has
-    no module) raises ``NOT_IMPLEMENTED``.
+    constant and are still found by their ``<Exchange>Collector`` class name. An unknown exchange
+    raises ``VALIDATION_ERROR``; an exchange without an adapter raises ``NOT_IMPLEMENTED``.
     """
     name = exchange.strip().lower()
     if name not in _KNOWN_EXCHANGES:
         raise NexusError("VALIDATION_ERROR", f"unknown exchange {exchange!r}")
-    if name in _NOT_ENABLED:
-        raise NexusError("NOT_IMPLEMENTED", f"{name} collector is not enabled yet")
 
     try:
         module = importlib.import_module(f"{__name__}.{name}")
