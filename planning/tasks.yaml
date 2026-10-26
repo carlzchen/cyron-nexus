@@ -3039,3 +3039,40 @@ tasks:
       - 一段文字里列了 5 家承销商 → 每家具名成条，不合并成一条
     tests:
       - services/extract_worker/tests/unit/test_hk_extract.py
+
+  # ---------------------------------------------------------------- wave 10: real-data acceptance of M2-M4 (2026-10-27)
+  - id: T94
+    title: M2–M4 真实数据验收脚本（对本机运行中的系统实跑）
+    wave: 10
+    complexity: 6
+    risk: medium
+    depends_on: [T63]
+    owned_paths: [scripts/realdata/, tests/realdata/, docs/realdata-report.md]
+    refs: [contracts/openapi.yaml, scripts/demo/seed.py, planning/uat-checklist.md, planning/plan-m2m4.md, docs/dev-setup.md]
+    description: |
+      本机已经用 `make up` 起好了完整系统（gateway http://127.0.0.1:8000/api/v1，前端 5173），demo 机构已 seed。
+      token 用 `make -s dev-token ORG=demo-broker ROLES=<roles> GROUPS=demo-ipo SUB=<sub>` 生成（analyst：demo-analyst；reviewer：demo-reviewer；需要管理员角色时按 contracts 里的角色名）。
+      写 scripts/realdata/run_m2m4.py（httpx，按 contracts/openapi.yaml 的路径和字段调用，**不许绕过 API 直接改数据库**），依次实跑 4 个流程，每一步记录：请求、HTTP 状态、关键响应字段、耗时、是否符合预期：
+        1. 北交所项目：搜索一家真实北交所在审发行人 → 建项目 → 发起运行 → 轮询直到 reviewing/partial/failed（最长 90 分钟）→ 文档数、事实数（verified 比例）、红旗按规则统计。
+        2. 港股项目：同上，选一家港交所披露易上的新上市申请人；检查 hk_14a / hk_cornerstone 规则是否运行。
+        3. 私有资料上传：在第 1 步的项目里上传一份合成银行流水（CSV 或 XLSX，用仓库里的合成数据生成器生成；没有就脚本自己生成 50 行）、一份合成合同 PDF、一份走访记录 → 等待处理 → 检查流水标准化结果、合同/走访抽取事实、cn_private 规则结果；确认私有资料没有走云端模型（看接口返回的 degraded_level / 错误码，本机没有 vLLM 时应为 LOCAL_MODEL_UNAVAILABLE 或对应降级，而不是成功调用 DeepSeek）。
+        4. 底稿导出：对第 1 步项目导出 sac_ipo 底稿包 → 下载 → 校验 zip 结构和 manifest（编号、文件哈希）。
+      运行脚本（真的跑，不是写完就交），把结果写成 docs/realdata-report.md：每个流程一节，表格列出每一步 状态/预期/实际；最后一节"失败清单"，每条写：现象、HTTP 状态与错误码、相关日志（`docker logs nexus-<服务>-1 --since 30m` 里的关键行）、你判断的根因所在文件（只判断，**不要改 services/ 下的代码**）。
+      tests/realdata/test_report.py：对脚本里的纯函数（结果汇总、报告渲染、manifest 校验）做单元测试，不依赖运行中的系统。
+    acceptance:
+      - id: AC1
+        given: "运行中的系统"
+        when: "python scripts/realdata/run_m2m4.py"
+        then: "4 个流程都有执行记录写进 docs/realdata-report.md（失败也要记录，不能跳过）"
+      - id: AC2
+        given: "失败清单"
+        when: "阅读"
+        then: "每条失败都有 HTTP 状态/错误码、日志证据和根因文件"
+      - id: AC3
+        given: "manifest 校验函数"
+        when: "喂入正确与被篡改的 zip"
+        then: "正确的通过，被篡改的报出具体文件"
+    edge_cases:
+      - 外部站点限流或超时：记录并重试 3 次后标记为外部原因
+      - 私有资料调用云端模型视为失败（数据安全）
+    tests: [tests/realdata/test_report.py]
