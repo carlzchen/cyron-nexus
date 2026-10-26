@@ -151,6 +151,21 @@ def _tasks() -> list[dict[str, Any]]:
     return data["tasks"]
 
 
+def _all_task_texts() -> list[str]:
+    """tasks-m2m4.yaml 的任务 + main 的 planning/tasks.yaml 的任务。
+
+    覆盖检查跨整个计划：M2–M4 的部分内容在 T30 之前就已经作为 wave 6 任务写进 planning/tasks.yaml
+    （T90 Prometheus/Grafana、T91 K8s/Kuboard、T92 chaos、T93 finetune），本文件不再重复派发。
+    """
+    texts = [_text_of(task) for task in _tasks()]
+    base = _load_yaml(PLANNING / "tasks.yaml")
+    for task in base.get("tasks", []):
+        if task.get("id") in {t["id"] for t in _tasks()}:
+            continue
+        texts.append(_text_of(task))
+    return texts
+
+
 def _text_of(task: dict[str, Any]) -> str:
     """任务里所有文本（标题、描述、验收、边界、测试）拼起来，用于覆盖检查。"""
 
@@ -458,9 +473,10 @@ def test_refs_exist() -> None:
 
 def test_every_spec_m2_m4_item_has_a_task() -> None:
     tasks = _tasks()
+    texts = _all_task_texts()
     missing: list[str] = []
     for label, keywords in COVERAGE:
-        if not any(all(k in _text_of(t) for k in keywords) for t in tasks):
+        if not any(all(k in text for k in keywords) for text in texts):
             missing.append(label)
     assert not missing, f"spec §24 M2–M4 这些项没有对应任务：{missing}"
 

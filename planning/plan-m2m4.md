@@ -2,7 +2,7 @@
 
 > 依据：`planning/spec.md` §24（M2/M3/M4）、`planning/architecture.md`、`planning/data-model.md`、
 > `planning/data-model-m2m4.md`、`contracts/`（本次新增/修改的契约）。
-> 任务清单：`planning/tasks-m2m4.yaml`（37 个任务，T31–T67）。本文件给每个任务的文件、接口和必须的测试。
+> 任务清单：`planning/tasks-m2m4.yaml`（35 个任务，T31–T67，其中 T34/T64 不派发——见 §1.1）。本文件给每个任务的文件、接口和必须的测试。
 
 ## 0. 本次提交改了什么（worker 开工前必读）
 
@@ -82,8 +82,8 @@
 
 | wave | 任务 | 为什么在这一波 |
 |---|---|---|
-| 7（21） | T31–T49、T65、T67 | 契约/迁移/fixture 已在本分支定稿；这些任务互不依赖，前端只用 MSW + 已生成的 TS 类型 |
-| 8（15） | T50–T62、T64、T66 | 都要用 T31 的 ORM 模型/配置/错误码（或 T32/T36/T37/T38/T39/T40 的产出）。同一服务的 `app.py`/`tasks.py` 只归一个任务，其余任务只新增文件、测试里自建 FastAPI app 挂 router |
+| 7（20） | T31–T33、T35–T49、T65、T67 | 契约/迁移/fixture 已在本分支定稿；这些任务互不依赖，前端只用 MSW + 已生成的 TS 类型 |
+| 8（14） | T50–T62、T66 | 都要用 T31 的 ORM 模型/配置/错误码（或 T32/T36/T37/T38/T39/T40 的产出）。同一服务的 `app.py`/`tasks.py` 只归一个任务，其余任务只新增文件、测试里自建 FastAPI app 挂 router |
 | 9（1） | T63 | agent 的 `app.py` + `tasks.py` 注册，必须等 T56/T61/T62 的模块存在 |
 
 依赖图（只列跨任务的真依赖）：
@@ -101,6 +101,21 @@ T39 ─> T56（内置模板资产）
 T40 ─> T61/T64（数据集）
 T56/T61/T62 ─> T63（接线）
 ```
+
+### 1.1 与 main 上 wave 6 任务的边界（不重复派发）
+
+合并 main（`2eddc68 plan: wave 6 infra tasks T90-T93 run in parallel with T30`）之后，有四个 M2–M4 内容
+已经在 `planning/tasks.yaml` 里作为 wave 6 任务存在，本文件**不再重复派发**，只保留接口边界：
+
+| 内容 | main 上已有的任务 | 与 M2–M4 计划的边界 |
+|---|---|---|
+| Prometheus + Grafana | **T90**（`deploy/compose/observability.compose.yml`、`deploy/observability/`、`tests/deploy/observability/`） | T33 只交付 auth profile 与 Nacos，并保证两个 compose 文件可 `-f` 叠加；指标名由 T58 补齐 |
+| K8s + Kuboard | **T91**（`deploy/k8s/`、`tests/deploy/k8s/`、`docs/k8s.md`） | 原计划的 T34 删除；T91 的清单里要加 vault 服务与 auth overlay，由规划者在合并 T30 后补一句需求 |
+| 故障注入（docker 级演练） | **T92**（`scripts/chaos/`、`tests/chaos/`、`docs/chaos.md`） | T58 负责**应用内**注入表 + 降级等级 + 指标；T92 的演练场景复用 `fault_injections`，不各写一套 |
+| 微调与 LoRA | **T93**（`scripts/finetune/`、`tests/finetune/`、`docs/finetune.md`） | 原计划的 T64 删除；T93 负责数据集与训练脚本，E3/E4 的正式指标仍由 T61 的 harness 产出，模型注册由 T59 的 `/system/models` 承接 |
+
+覆盖检查（`contracts/tests/test_m2m4_contracts.py::test_every_spec_m2_m4_item_has_a_task`）因此同时读
+`tasks-m2m4.yaml` 与 `planning/tasks.yaml`：spec §24 的每一项在两份计划合计里都必须有承接任务。
 
 ## 2. 新增配置项（T31 写进 `Settings`）
 
@@ -236,12 +251,6 @@ consumes：`nexus_common/resilience.breaker("vllm")`、`settings.vllm_url/vllm_m
 **Interfaces** produces：compose profiles `auth`（keycloak、opa）、`ops`（+nacos、prometheus、grafana）、core 增加 `vault` + `vault-worker`；Grafana 看板 `nexus-health.json`、告警 `alerts.yml`。consumes：各服务的 `/metrics`（`nexus_*` 指标名）。
 **Algorithm** profile 隔离 + 内存上限合计 ≤ 13GB；所有密码走 `.env` 插值，缺变量立即失败。
 **Tests** `deploy/compose/tests/test_compose_profiles.py::test_profiles_isolated`、`::test_mem_budget`、`::test_no_hardcoded_secrets`、`::test_vault_in_core`。
-
-### T34 K8s + Kuboard
-**Files** `deploy/k8s/`、`deploy/kuboard/`
-**Interfaces** produces：`kustomize build deploy/k8s/overlays/local` 可渲染的 base/overlays；Kuboard 安装与导入步骤。consumes：`deploy/compose/docker-compose.yml` 的服务与内存预算。
-**Algorithm** Kustomize base（基础设施 + 9 服务 + vault + migrate Job）+ overlay `auth`（keycloak/opa）；`pull_policy: Never`。
-**Tests** `deploy/k8s/tests/test_kustomize_build.py::test_render_ok`、`::test_auth_overlay_adds_keycloak_opa`、`::test_no_secrets_committed`。
 
 ### T35 合成数据生成器
 **Files** `scripts/synthetic/`、`services/vault/tests/fixtures/synthetic/`
@@ -462,13 +471,6 @@ consumes：`eval/datasets/`、`eval_runs/eval_cases`。
 **Algorithm** 只做注册与参数解包，不含业务。
 **Tests** `test_wiring_m2m4.py::test_routes_mounted`、`::test_tasks_registered`、`::test_m1_tasks_unchanged`。
 
-### T64 微调与模型对比
-**Files** `finetune/`（`export_dataset.py`、`train_lora.py`、`evaluate_adapter.py`、`register_model.py`、`configs/default.yaml`、`README.md`、`tests/`）
-**Interfaces** produces：`export_dataset(db_url, out_dir, company_split) -> DatasetStats`；`train(config: dict) -> AdapterInfo`；
-`evaluate(adapter: AdapterInfo, dataset_version: str) -> EvalRunResult`；`register(adapter, api_base) -> ModelVersion`。consumes：MLX（用户手动安装）、`eval/datasets/`、`POST /system/models`。
-**Algorithm** 按公司切分 → QLoRA → 评测 → 注册；没装 mlx 时明确报错并给降级路径。
-**Tests** `finetune/tests/test_export_dataset.py::test_only_verified_facts`、`::test_company_split_disjoint`、`::test_small_dataset_warns`、`::test_adapter_dir_no_overwrite`。
-
 ### T65 同步 nexus_contracts.constants（planner_delegate）
 **Files** `contracts/python/src/nexus_contracts/constants.py`；`packages/nexus-common/tests/unit/test_contracts_constants.py`
 **Interfaces** produces：`TASK_NAMES` +5 条（`vault.import_document`/`vault.purge_expired` → vault、
@@ -521,6 +523,6 @@ consumes：`contracts/types/facts.schema.json`（T30 已定的 payload）、`con
 |---|---|---|
 | 填企查查 key（`.env` 的 `NEXUS_QCC_API_KEY`） | 用户 | `qcc_mcp` 层 `skipped(disabled)`，其余层照常；测试用 fake，不依赖 key |
 | 安装 `vllm-metal` 并 `make vllm` | 用户 | 公开资料走 DeepSeek；私有资料抛 `LOCAL_MODEL_UNAVAILABLE`（L4），不回退云端 |
-| 跑 LoRA 训练 | 用户 | 不训练；`model_versions` 只有底座，E3/E4 报告写"未训练" |
-| 启用 Docker Desktop Kubernetes + Kuboard | 用户 | 只用 compose；`kustomize build` 静态测试仍通过 |
+| 跑 LoRA 训练（T93 的 `scripts/finetune/`） | 用户 | 不训练；`model_versions` 只有底座，E3/E4 报告写"未训练" |
+| 启用 Docker Desktop Kubernetes + Kuboard（T91） | 用户 | 只用 compose；`kustomize build` 静态测试仍通过 |
 | Keycloak / OPA / Nacos / Prometheus / Grafana | compose profile | `auth`/`ops` profile 不起时，`NEXUS_AUTH_MODE=dev`、`NEXUS_OPA_MODE=off`、降级等级取 Redis/默认值 |

@@ -144,7 +144,7 @@ tasks:
       - packages/nexus-common/tests/unit/test_llm_local_route.py
 
   - id: T33
-    title: compose auth / ops profile（Keycloak、OPA、Nacos、Prometheus、Grafana）
+    title: compose auth / ops profile（Keycloak、OPA、Nacos）
     wave: 7
     complexity: 7
     risk: medium
@@ -153,8 +153,6 @@ tasks:
       - deploy/compose/docker-compose.yml
       - deploy/compose/keycloak/
       - deploy/compose/nacos/
-      - deploy/compose/prometheus/
-      - deploy/compose/grafana/
       - deploy/compose/env/auth.env
       - deploy/compose/env/ops.env
       - deploy/compose/tests/test_compose_profiles.py
@@ -169,85 +167,36 @@ tasks:
          角色 platform_admin/org_admin/analyst/reviewer、两个机构 broker-a / bank-b 的用户与 groups claim mapper、
          audience mapper 让 token 的 aud=nexus）与 opa（`openpolicyagent/opa`，`run --server --bundle /bundle`，
          只在内网，127.0.0.1:8181 暴露给调试）。
-      2. `ops` profile 补 Nacos（2.4 standalone，derby 或内嵌存储）、Prometheus（scrape 所有服务 `/metrics`
-         + 自身）、Grafana（provisioning 数据源 + 看板目录，看板 JSON 见第 4 点）。内存上限写死并合计 ≤ 13GB。
+      2. `ops` profile 补 Nacos（2.4 standalone，derby 或内嵌存储）。**Prometheus / Grafana 不在本任务**：
+         main 上已有 T90（`deploy/compose/observability.compose.yml` + `deploy/observability/`，独立的 ops 叠加文件），
+         本任务只保证 Nacos 与 T90 的叠加文件能一起用 `-f` 起。内存上限写死并合计 ≤ 13GB。
       3. 新增 `vault` 服务与 `vault-worker`（队列 vault，concurrency 1）到 core profile；`migrate` 之后启动。
-      4. `deploy/compose/prometheus/prometheus.yml` 与 `deploy/compose/grafana/provisioning/`：
-         看板 `nexus-health.json` 覆盖 US-20 AC1 的 6 类指标（接口延迟/错误率、Celery 队列积压、熔断器状态、
-         降级触发次数、企查查剩余额度、连接池），告警规则 `alerts.yml` 覆盖 US-20 AC2
-         （额度 < 20%、熔断器打开 > 5 分钟、死信队列非空）。
-      5. `deploy/compose/env/auth.env`、`env/ops.env`：非敏感默认值（issuer、realm、client id、OPA bundle 路径、
-         Nacos namespace、Grafana 管理员用户名）。
+      4. `deploy/compose/env/auth.env`、`env/ops.env`：非敏感默认值（issuer、realm、client id、OPA bundle 路径、
+         Nacos namespace）。
     acceptance:
       - id: AC1
         given: 'make up PROFILES="core auth"'
         when: '打开 http://127.0.0.1:8080（Keycloak）'
         then: 'nexus realm 存在，4 个角色存在，broker-a 测试用户能拿到带 org_code/groups/aud=nexus 的 token（文档化的手工核对步骤）'
       - id: AC2
-        given: 'make up PROFILES="core ops"'
-        when: '打开 Grafana'
-        then: 'nexus-health 看板加载，6 类指标都有查询；Prometheus 里 3 条告警规则为 firing/inactive 状态可见'
+        given: 'make up PROFILES="core ops"，再叠加 T90 的 deploy/compose/observability.compose.yml'
+        when: '同时打开 Nacos 控制台与 Grafana'
+        then: '两个叠加文件可以一起用 -f 起（服务名不冲突、网络相同）；看板与告警规则由 T90 负责，本任务只交付 Nacos'
       - id: AC3
         given: '只起 core profile'
         when: '查看容器列表'
-        then: '没有 keycloak/opa/nacos/prometheus/grafana 容器（profile 隔离有效），内存预算合计 ≤ 13GB'
+        then: '没有 keycloak/opa/nacos 容器（profile 隔离有效），内存预算合计 ≤ 13GB'
       - id: AC4
         given: 'compose 文件'
         when: '`docker compose config` 与 `scripts/gen_env.py` 的变量清单'
         then: '所有 `${...:?}` 变量都在 gen_env 里生成，缺变量时 compose 立刻报错而不是静默用空值'
     edge_cases:
       - Keycloak 启动慢：其他服务不能 depends_on keycloak（gateway 用懒加载 JWKS，验证失败只影响登录）
-      - Grafana/Prometheus 端口只发布到 127.0.0.1
+      - Nacos 端口只发布到 127.0.0.1（与 T90 的 Prometheus/Grafana 一致）
       - Nacos 首次启动没有配置也能工作：降级开关缺省 L0
       - '`full` profile 内存上限与 ClickHouse 的 memory.xml 冲突时，压缩 JVM 堆而不是改 ClickHouse'
     tests:
       - deploy/compose/tests/test_compose_profiles.py
-
-  - id: T34
-    title: K8s（Docker Desktop）+ Kuboard 部署清单（core + auth）
-    wave: 7
-    complexity: 6
-    risk: medium
-    depends_on: []
-    owned_paths:
-      - deploy/k8s/
-      - deploy/kuboard/
-    refs:
-      - planning/spec.md
-      - planning/architecture.md
-      - docs/release-checklist.md
-      - deploy/compose/docker-compose.yml
-    description: |
-      `deploy/k8s/` 下用 Kustomize（base + overlays/local）：namespace nexus、ConfigMap（非敏感环境）、
-      Secret 模板（从 .env 生成，不入库）、Postgres/Redis/RabbitMQ/MinIO/Neo4j 用 StatefulSet + PVC、
-      9 个服务 Deployment + Service（内部 ClusterIP，只 gateway 走 NodePort 30080）、vault、
-      migrate 用 Job（bootstrap 一次）、Keycloak/OPA 放 `auth` overlay、resource requests/limits 按
-      compose 的内存预算换算。`deploy/kuboard/README.md` 写清：启用 Docker Desktop Kubernetes、
-      导入 kubeconfig、Kuboard 安装命令、导入清单的步骤、常见失败（PVC pending、镜像 pull_policy）。
-      用户没启用 Docker Desktop K8s 时不影响其他任何任务（纯清单 + `kustomize build` 测试）。
-    acceptance:
-      - id: AC1
-        given: '仓库内清单'
-        when: 'kubectl kustomize deploy/k8s/overlays/local'
-        then: '渲染成功，包含 core 的 9 个服务 + vault + 基础设施 + Job，镜像 tag 均为 nexus/*:dev'
-      - id: AC2
-        given: 'auth overlay'
-        when: '渲染'
-        then: '额外包含 keycloak 与 opa，且 gateway 的环境变量 NEXUS_AUTH_MODE=oidc、NEXUS_OIDC_ISSUER 指向集群内 keycloak'
-      - id: AC3
-        given: '任意 Secret 模板'
-        when: '检查提交内容'
-        then: '没有任何真实密钥（只有 stringData 占位与 `CHANGE_ME`），README 说明用 `make env` 生成后 apply'
-      - id: AC4
-        given: 'README 的步骤'
-        when: '在启用 Docker Desktop Kubernetes 的机器上照做'
-        then: 'gateway NodePort 30080 的 /healthz 返回 ok；Kuboard 能看到 nexus namespace 全部工作负载'
-    edge_cases:
-      - 镜像 pull_policy=Never（本地构建的 nexus/*:dev 不能从 Docker Hub 拉，X15 的教训）
-      - PVC 使用 hostPath（Docker Desktop 单节点），不写 storageClassName: standard
-      - 资源 limit 超出 Docker VM 时 Pod 一直 Pending：README 给出排查命令
-    tests:
-      - deploy/k8s/tests/test_kustomize_build.py
 
   - id: T35
     title: 合成数据生成器（银行流水、合同、走访、函证，植入已知模式）
@@ -1486,6 +1435,9 @@ tasks:
          （由 worker 定时采集）、`nexus_breaker_state`（已有则复用）；不得与已有指标重名。
          熔断器仍在 resilience，只把 fail_max/reset_timeout 改成从 Nacos 读（带缓存）。
       4. `scripts/fault_injection.py`：CLI（`--component --mode --duration`）+ 读 `fault_injections` 表生效；
+         **边界**：main 上已有 T92（`scripts/chaos/`，docker 级演练：停容器/慢网络/杀 worker + 报告），
+         本任务负责**应用内**的注入开关（表 + `assert_component()` + 降级等级），两者互补不重复；
+         T92 的场景直接复用本任务的 `fault_injections` 记录，不再各写一套；
          `nexus_common.http.client()` 与各 provider 在发请求前查注入状态（off → 立即 TransientError；
          timeout → 强制超时；error → 500；slow → 延迟）。
     acceptance:
@@ -1784,50 +1736,6 @@ tasks:
       - 重复注册同名任务 → 启动即报错（测试断言不会发生）
     tests:
       - services/agent/tests/unit/test_wiring_m2m4.py
-
-  - id: T64
-    title: 微调（MLX LoRA）脚本、adapter 导出与 E4 模型对比（用户手动跑训练）
-    wave: 8
-    complexity: 7
-    risk: medium
-    depends_on: [T31, T40]
-    owned_paths:
-      - finetune/
-    refs:
-      - planning/spec.md
-      - planning/plan-m2m4.md
-      - planning/plan-m2m4.md
-      - contracts/openapi.yaml
-    description: |
-      `finetune/`（不进 compose，用户手动执行）：
-        - `export_dataset.py`：把 DeepSeek 抽取结果中"引用校验通过 + 人工抽检"的事实导出为 MLX 训练格式 （train/valid/test **按公司划分**，不交叉）；可附带 FinRE 中与持股/交易相关的关系类型。
-        - `train_lora.py`：MLX QLoRA，底座 `mlx-community/Qwen3-1.7B-4bit`，参数（rank、lr、iters、 batch size）写 `configs/default.yaml`；输出 adapter 到 `adapters/<code>/`，训练日志写 JSON。
-        - `evaluate_adapter.py`：调 E2 数据集的 E4 runner，对比微调模型 vs DeepSeek vs SimpleKGPipeline 的 F1、单篇成本、延迟；结果写入 eval_runs（model_version_id 指向 T31 的 model_versions）。
-        - `register_model.py`：把 adapter 上传 MinIO 并调 `POST /system/models` 注册（kind=lora_adapter， metrics 带 F1/成本）。
-        - `README.md`：完整命令、显存/内存要求、没装 mlx 时的降级（不训练，直接用 DeepSeek）， 以及"E3/E4 的划分必须按公司"的说明。
-    acceptance:
-      - id: AC1
-        given: '一份 E2 抽取结果（含 verified 与 unverified）'
-        when: 'export_dataset.py'
-        then: '只导出 verified/verified_fuzzy 的事实；train/valid/test 的公司集合两两不交（断言）'
-      - id: AC2
-        given: '没有安装 mlx'
-        when: 'train_lora.py'
-        then: '明确报错并给出 README 的降级路径，不产生半个 adapter'
-      - id: AC3
-        given: '一个已训练 adapter'
-        when: 'evaluate_adapter.py'
-        then: '输出 F1/成本/延迟对比表并写 eval_runs（metrics 键与 E4 一致）'
-      - id: AC4
-        given: '训练数据里混入未通过引用校验的事实'
-        when: '导出'
-        then: '被过滤掉并在统计里报告数量'
-    edge_cases:
-      - 数据集太小（< 50 条）→ 警告并按 k-fold 而不是固定切分
-      - adapter 目录已存在 → 拒绝覆盖（除非 --force）
-      - 训练中断 → 保留 checkpoint，可从 --resume 继续
-    tests:
-      - finetune/tests/test_export_dataset.py
 
   # ================================================================== wave 7：契约常量同步（planner_delegate）
   - id: T65
