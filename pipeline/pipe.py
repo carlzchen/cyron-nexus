@@ -574,7 +574,7 @@ def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None)
         f.flush()
         start = f.tell()
         try:
-            proc = subprocess.Popen(cmd, cwd=wt, stdout=f, stderr=subprocess.STDOUT, text=True)
+            proc = subprocess.Popen(cmd, cwd=wt, stdout=f, stderr=subprocess.STDOUT, text=True, env=worker_env(wt))
             code = proc.wait(timeout=ctx.timeout_s)
         except subprocess.TimeoutExpired:
             proc.kill()
@@ -594,6 +594,38 @@ class Gate:
     status: str  # ok | fail | blocked
     problems: list = field(default_factory=list)
     blocked_text: str = ""
+
+
+def _deepseek_key(root: Path) -> str:
+    key = os.environ.get("DEEPSEEK_API_KEY", "")
+    if key:
+        return key
+    env_file = root / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("NEXUS_DEEPSEEK_API_KEY="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+def worker_env(wt: Path) -> dict:
+    """Per-worker opencode data dir: all workers sharing ~/.local/share/opencode/opencode.db (SQLite) hang at
+    "cli starting" once several start together (2026-10-26). The key then comes from DEEPSEEK_API_KEY / .env,
+    because the stored login lives in that shared database. uv keeps its own Python/tools location."""
+    env = dict(os.environ)
+    key = _deepseek_key(main_root())
+    if not key:
+        return env  # no key available: fall back to the shared store (works for one worker at a time)
+    data = wt / STATE_DIR / "opencode-data"
+    data.mkdir(parents=True, exist_ok=True)
+    home_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    env.update(
+        XDG_DATA_HOME=str(data),
+        DEEPSEEK_API_KEY=key,
+        UV_PYTHON_INSTALL_DIR=str(home_data / "uv" / "python"),
+        UV_TOOL_DIR=str(home_data / "uv" / "tools"),
+    )
+    return env
 
 
 def local_gate(ctx: Ctx, task: dict, wt: Path) -> Gate:
