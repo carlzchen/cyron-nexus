@@ -1915,18 +1915,22 @@ name = "nexus-agent"
 version = "0.1.0"
 source = { editable = "services/agent" }
 dependencies = [
+    { name = "jieba" },
     { name = "langchain-core" },
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
     { name = "nexus-common" },
+    { name = "python-docx" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "jieba", specifier = ">=0.42" },
     { name = "langchain-core", specifier = ">=0.3" },
     { name = "langgraph", specifier = ">=0.2.50" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=2.0" },
     { name = "nexus-common", editable = "packages/nexus-common" },
+    { name = "python-docx", specifier = ">=1.1" },
 ]
 
 [[package]]

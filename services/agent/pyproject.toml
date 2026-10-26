@@ -8,6 +8,8 @@ dependencies = [
   "langgraph>=0.2.50",
   "langgraph-checkpoint-postgres>=2.0",
   "langchain-core>=0.3",
+  "jieba>=0.42",  # Q&A tokenisation (was only declared by parse-worker)
+  "python-docx>=1.1",  # docx working papers and templates (was only present transitively via docling)
 ]
 
 [build-system]

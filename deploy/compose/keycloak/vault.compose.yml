@@ -59,7 +59,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    mem_limit: 192m
+    mem_limit: 320m  # 192m OOM-killed uvicorn on import (final review)
 
   vault-worker:
     <<: *vault-svc
@@ -67,4 +67,4 @@ services:
     environment:
       <<: *vault-env
       NEXUS_SERVICE_NAME: vault-worker
-    mem_limit: 128m
+    mem_limit: 320m  # 128m OOM-killed celery on import (final review)
