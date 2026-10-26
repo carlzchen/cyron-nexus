@@ -31,6 +31,8 @@ PURGE_TASK_KEY_TEMPLATE = "{project_id}:vault_import:purge:{inputs_digest}:v" + 
 #: Platform-scoped tasks carry the all-zero UUID placeholder (contracts/tests/test_contracts_constants.py).
 PLATFORM_PROJECT_ID = uuid.UUID(int=0)
 PRIVATE_EXTRACTION_DOC_TYPES = frozenset({"contract", "visit_record", "confirmation"})
+#: Private doc types whose successful import changes the facts seen by the private rule set.
+RERUN_DOC_TYPES = frozenset({"bank_statement", *PRIVATE_EXTRACTION_DOC_TYPES})
 _FAIL_CODES = {
     "LOCAL_MODEL_UNAVAILABLE": "local_model_unavailable",
     "LLM_OUTPUT_INVALID": "llm_output_invalid",
@@ -169,6 +171,9 @@ def import_document(
             document_id=document_uuid,
         )
         if cached is not None:
+            # A deduplicated upload re-dispatches the same task_key (F4): the import itself is cached,
+            # but the new batch still needs its status refreshed from the existing succeeded row.
+            uploads.refresh_batch_status(org_uuid, document_uuid)
             return cached
         try:
             result = run_import(
@@ -180,17 +185,22 @@ def import_document(
                 trace_id=trace_id,
             )
         except Exception as exc:
-            uploads.mark_batch_failed(org_uuid, document_uuid, f"{type(exc).__name__}: {exc}")
             if not isinstance(exc, TransientError):
                 fail(task_key=task_key, error=_fail_code(exc), dead=False)
+            # Refresh only after fail(): the batch is terminal once every document's task is.
+            uploads.mark_batch_failed(org_uuid, document_uuid, f"{type(exc).__name__}: {exc}")
             logger.warning(
                 "vault: import failed for document {document_id}: {error}",
                 document_id=str(document_uuid),
                 error=str(exc)[:300],
             )
             raise
-        uploads.mark_batch_imported(org_uuid, document_uuid)
-        return finish(task_key=task_key, result=result)
+        # finish() must commit the succeeded row first: refresh_batch_status counts task statuses (F3).
+        result = finish(task_key=task_key, result=result)
+        uploads.refresh_batch_status(org_uuid, document_uuid)
+        if doc_type in RERUN_DOC_TYPES:
+            uploads.request_rules_rerun(org_id=org_uuid, project_id=project_uuid)
+        return result
 
 
 @app.task(name="vault.purge_expired", bind=True, acks_late=True)
