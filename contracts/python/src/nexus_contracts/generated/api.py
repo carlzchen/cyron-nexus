@@ -560,6 +560,10 @@ class FactKind(
             "alias",
             "contract_term",
             "visit_record",
+            "confirmation",
+            "connected_transaction",
+            "control_arrangement",
+            "underwriter",
         ]
     ]
 ):
@@ -579,9 +583,13 @@ class FactKind(
         "alias",
         "contract_term",
         "visit_record",
+        "confirmation",
+        "connected_transaction",
+        "control_arrangement",
+        "underwriter",
     ] = Field(
         ...,
-        description="事实类型。`confirmation`、`connected_transaction`、`control_arrangement`、`underwriter` 由 T67 与\nweb 的两张标签表（`web/src/pages/facts`、`web/src/pages/graph`）一起加入：T30 只先在\n`contracts/types/facts.schema.json`、`contracts/types/llm/extraction.schema.json` 和 0002 迁移里定义，\n因为 M1 的两个页面用 `Record<FactKind, string>`，枚举一扩就会让 `tsc` 缺 key 失败。\n",
+        description="事实类型。payload 结构见 `contracts/types/facts.schema.json#/$defs/<kind>`。",
     )
 
 

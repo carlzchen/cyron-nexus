@@ -1400,13 +1400,10 @@ export interface components {
             expires_at: string;
         };
         /**
-         * @description 事实类型。`confirmation`、`connected_transaction`、`control_arrangement`、`underwriter` 由 T67 与
-         *     web 的两张标签表（`web/src/pages/facts`、`web/src/pages/graph`）一起加入：T30 只先在
-         *     `contracts/types/facts.schema.json`、`contracts/types/llm/extraction.schema.json` 和 0002 迁移里定义，
-         *     因为 M1 的两个页面用 `Record<FactKind, string>`，枚举一扩就会让 `tsc` 缺 key 失败。
+         * @description 事实类型。payload 结构见 `contracts/types/facts.schema.json#/$defs/<kind>`。
          * @enum {string}
          */
-        FactKind: "shareholder" | "officer" | "subsidiary" | "disclosed_related_party" | "top_customer" | "top_supplier" | "related_transaction" | "concert_party" | "voting_proxy" | "trust_or_platform" | "cornerstone_investor" | "inquiry_verification" | "alias" | "contract_term" | "visit_record";
+        FactKind: "shareholder" | "officer" | "subsidiary" | "disclosed_related_party" | "top_customer" | "top_supplier" | "related_transaction" | "concert_party" | "voting_proxy" | "trust_or_platform" | "cornerstone_investor" | "inquiry_verification" | "alias" | "contract_term" | "visit_record" | "confirmation" | "connected_transaction" | "control_arrangement" | "underwriter";
         /** @enum {string} */
         VerifyStatus: "verified" | "verified_fuzzy" | "unverified";
         /** @enum {string} */
