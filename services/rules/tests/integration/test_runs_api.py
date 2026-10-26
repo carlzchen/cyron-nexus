@@ -20,7 +20,19 @@ from nexus_common.auth import PRINCIPAL_HEADER, SERVICE_TOKEN_HEADER, Principal,
 
 pytestmark = pytest.mark.integration
 
-CN_IPO_RULE_IDS = ["CN-01", "CN-02", "CN-03", "CN-04", "CN-08", "CN-09", "CN-10", "CN-11"]
+CN_IPO_RULE_IDS = [
+    "CN-01",
+    "CN-02",
+    "CN-03",
+    "CN-04",
+    "CN-05",
+    "CN-06",
+    "CN-07",
+    "CN-08",
+    "CN-09",
+    "CN-10",
+    "CN-11",
+]
 
 
 # --------------------------------------------------------------------------- graph payloads
@@ -295,7 +307,7 @@ def test_ac1_rule_hit_upserts_flag_and_writes_coverage(world: World) -> None:
     flag = flags[0]
     assert flag.is_deleted == 0
     assert flag.rule_id == "CN-01"
-    assert flag.rule_version == "1.0.0"
+    assert flag.rule_version == "1.1.0"
     assert flag.outcome == "hit"
     assert flag.review_status == "open"
     assert flag.severity == "high"
@@ -378,7 +390,7 @@ def test_ac3_reviewed_flag_that_stops_hitting_is_kept_with_still_hit_false(world
 # --------------------------------------------------------------------------- AC4
 
 
-def test_ac4_list_rulesets_returns_cn_ipo_1_0_0_with_eight_rules(world: World) -> None:
+def test_ac4_list_rulesets_returns_cn_ipo_1_1_0_with_eleven_rules(world: World) -> None:
     response = world.api.rulesets()
 
     assert response.status_code == 200
@@ -386,14 +398,30 @@ def test_ac4_list_rulesets_returns_cn_ipo_1_0_0_with_eight_rules(world: World) -
     cn_ipo = [item for item in rulesets if item["code"] == "cn_ipo"]
     assert len(cn_ipo) == 1
     summary = cn_ipo[0]
-    assert summary["version"] == "1.0.0"
+    assert summary["version"] == "1.1.0"
     assert re.fullmatch(r"[0-9a-f]{64}", summary["sha256"])
     assert [rule["id"] for rule in summary["rules"]] == CN_IPO_RULE_IDS
-    assert len(summary["rules"]) == 8
+    assert len(summary["rules"]) == 11
     for rule in summary["rules"]:
         assert rule["title"]
         assert rule["severity"] in {"high", "medium", "low", "info"}
         assert rule["sac_refs"]
+
+
+def test_cn_ipo_1_1_0_full_run_has_no_unknown_executor(world: World) -> None:
+    """AC8: the whole 1.1.0 rule set runs over HTTP; CN-05～07 do not abort the run."""
+    world.mock_hit()
+
+    response = world.api.run(world.project_id)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "succeeded"
+    assert body["errors"] is None
+    assert [item["rule_id"] for item in body["coverage"]] == CN_IPO_RULE_IDS
+    flags = world.seed.flags(world.org_id, world.project_id)
+    insufficient = {flag.rule_id for flag in flags if flag.outcome == "data_insufficient"}
+    assert {"CN-05", "CN-06"} <= insufficient
 
 
 # --------------------------------------------------------------------------- edge cases

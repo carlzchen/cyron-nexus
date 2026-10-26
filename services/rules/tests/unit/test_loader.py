@@ -17,14 +17,21 @@ def test_loads_the_cn_ipo_rule_set_in_yaml_order() -> None:
     rule_set = load_ruleset(CN_IPO.read_text(encoding="utf-8"))
 
     assert rule_set.code == "cn_ipo"
-    assert rule_set.version == "1.0.0"
+    assert rule_set.version == "1.1.0"
     assert rule_set.jurisdiction == "cn"
     assert rule_set.thresholds["shareholder_min_ratio"] == Decimal("0.05")
+    assert rule_set.thresholds["newly_established_months"] == Decimal("12")
+    assert rule_set.thresholds["new_customer_min_share"] == Decimal("0.05")
+    assert rule_set.thresholds["deregistered_lookback_years"] == Decimal("3")
+    assert rule_set.thresholds["former_employee_lookback_years"] == Decimal("5")
     assert [rule.id for rule in rule_set.rules] == [
         "CN-01",
         "CN-02",
         "CN-03",
         "CN-04",
+        "CN-05",
+        "CN-06",
+        "CN-07",
         "CN-08",
         "CN-09",
         "CN-10",
@@ -38,6 +45,13 @@ def test_loads_the_cn_ipo_rule_set_in_yaml_order() -> None:
     assert cn01.requires_all == ("shareholder", "officer")
     assert cn01.requires_any == ("top_customer", "top_supplier")
     assert rule_set.rule("CN-09").allow_empty == ("concert_party",)
+
+    cn05 = rule_set.rule("CN-05")
+    assert cn05.executor == "counterparty_condition"
+    assert cn05.requires_all == ("registry:basic", "registry:change_record")
+    assert cn05.params["check"] == "deregistered_after_transaction"
+    assert rule_set.rule("CN-06").params["check"] == "newly_established"
+    assert rule_set.rule("CN-07").params["check"] == "former_employee"
 
 
 def test_rejects_schema_violations() -> None:
