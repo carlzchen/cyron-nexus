@@ -1153,3 +1153,1889 @@ tasks:
     edge_cases:
       - 没有任何已校验事实时脚本给出明确提示并退出码非 0
     tests: [tests/finetune/test_finetune.py]
+
+  # ---------------------------------------------------------------- M2-M4 (from T30, waves 7-9)
+  # ================================================================== wave 7：共享基础
+  - id: T31
+    title: M2–M4 数据模型、配置与错误码（0002 表的 ORM、RLS 与错误码同步）
+    wave: 7
+    complexity: 8
+    risk: high
+    depends_on: []
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/config.py
+      - packages/nexus-common/src/nexus_common/errors.py
+      - packages/nexus-common/src/nexus_common/models.py
+      - packages/nexus-common/tests/unit/test_m2m4_models.py
+      - packages/nexus-common/tests/unit/test_m2m4_settings_errors.py
+      - packages/nexus-common/tests/integration/test_m2m4_rls.py
+    refs:
+      - planning/data-model-m2m4.md
+      - db/migrations/0002_m2m4.up.sql
+      - db/migrations/0002_m2m4.down.sql
+      - contracts/openapi.yaml
+      - planning/data-model.md
+    description: |
+      1. `nexus_common.models`：按 db/migrations/0002_m2m4.up.sql 逐表补 ORM 映射
+         （org_sso_configs、model_versions、model_routes、degrade_events、fault_injections、config_changes、
+         provider_quota_days、export_items、upload_batches、ocr_runs、ubo_results、eval_datasets、finetune_runs），
+         以及被 ALTER 的列：users.is_active/last_login_at、documents.upload_batch_id/source_note/physical_deleted_at、
+         pages.ocr_chain、exports.template_version/item_counts/approved_by/approved_at、dd_templates.source_filename/
+         placeholders/status、projects.template_id、bank_imports.confirmed_at、bank_transactions.raw、
+         eval_runs.model_version_id/dataset_id/notes、extraction_runs.model_version_id。
+         facts.kind 的 CHECK 新增 confirmation / connected_transaction / control_arrangement / underwriter。
+         约束名、默认值、部分唯一索引的谓词必须与迁移逐字一致（`test_m2m4_models.py` 对比
+         `Base.metadata` 与 `pg_tables`/`pg_indexes` 的期望清单，标 `@pytest.mark.integration` 的那条在容器里跑）。
+      2. `nexus_common.errors`：ErrorCode 加入 contracts/openapi.yaml#/components/schemas/ErrorCode 里
+         M2–M4 新增的 18 个码（EXPORT_NOT_FOUND、EXPORT_NOT_READY、TEMPLATE_NOT_FOUND、TEMPLATE_INVALID、
+         UPLOAD_NOT_FOUND、UNSUPPORTED_FILE_TYPE、FILE_TOO_LARGE、BANK_IMPORT_NOT_FOUND、BANK_MAPPING_NOT_FOUND、
+         INVALID_BANK_MAPPING、INVALID_BANK_IMPORT_STATE、QA_SESSION_NOT_FOUND、MODEL_VERSION_NOT_FOUND、
+         MODEL_UNAVAILABLE、EVAL_RUN_NOT_FOUND、EVAL_RUNNING、REVIEW_INCOMPLETE、CONFIG_KEY_UNKNOWN），
+         DEFAULT_STATUS 补 413/415/409/503，另加 `export_items` 等新表的 NexusError 映射不涉及。改完
+         `packages/nexus-common/tests/unit/test_planner_error_codes.py::test_error_codes_match_contract` 必须转绿
+         （它在本任务之前是红的：T30 只加契约、按任务条目由本任务同步代码）。
+      3. `nexus_common.config.Settings` 新增（全部有默认值，test 环境不需要 .env）：
+         opa_url、nacos_url、nacos_username、nacos_password、nacos_namespace、degrade_poll_interval_s、
+         vllm_model、local_model_required、akshare_enabled、export_max_bytes、private_max_upload_bytes、
+         upload_max_files、ocr_confidence_threshold、qcc_rate_per_min。
+    acceptance:
+      - id: AC1
+        given: '0002 迁移已应用到容器数据库'
+        when: 'SQLAlchemy Base.metadata 与迁移对比'
+        then: '0002 的每张表/每列/每个部分唯一索引都有 ORM 映射，且 `test_m2m4_models.py` 的表集合断言通过'
+      - id: AC2
+        given: 'contracts/openapi.yaml 的 ErrorCode 枚举'
+        when: '遍历 nexus_common.errors.ErrorCode'
+        then: '两个集合完全相等（含 M2–M4 的 18 个新码）'
+      - id: AC3
+        given: '未设置任何 NEXUS_* 环境变量'
+        when: 'Settings()'
+        then: '新字段都有默认值，构造成功；NEXUS_ENV=prod + auth_mode=oidc 时 opa_url 为空拒绝启动'
+      - id: AC4
+        given: '0002 的 RLS 策略'
+        when: '机构 A 的会话查询 export_items / ocr_runs / ubo_results'
+        then: '只看到本机构行；平台会话（org_id=None）看到 0 行（集成测试，标 integration）'
+    edge_cases:
+      - 部分唯一索引的谓词必须与迁移字面量一致（X16 的教训：ON CONFLICT 谓词不能是参数）
+      - facts.kind 的 CHECK 改动必须与 0002 up 完全一致，否则 migration 往返测试失败
+      - provider_quota_days 的唯一约束含 COALESCE(org_id, 零 uuid)，ORM 的 index_elements 必须写成同样的表达式
+      - degrade_events / config_changes 是只插入表，ORM 不得声明 updated_at
+    tests:
+      - packages/nexus-common/tests/unit/test_m2m4_models.py
+      - packages/nexus-common/tests/unit/test_m2m4_settings_errors.py
+      - packages/nexus-common/tests/unit/test_planner_error_codes.py
+      - packages/nexus-common/tests/integration/test_m2m4_rls.py
+
+  - id: T32
+    title: Keycloak OIDC 校验与本地 vLLM 底座路由（私有资料只走本地模型）
+    wave: 7
+    complexity: 7
+    risk: high
+    depends_on: []
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/auth.py
+      - packages/nexus-common/src/nexus_common/llm/
+      - native/vllm/
+      - packages/nexus-common/tests/unit/test_auth_oidc.py
+      - packages/nexus-common/tests/unit/test_llm_local_route.py
+    refs:
+      - planning/architecture.md
+      - planning/spec.md
+      - planning/plan-m2m4.md
+      - contracts/openapi.yaml
+      - packages/nexus-common/README.md
+    description: |
+      1. `nexus_common.auth`：`NEXUS_AUTH_MODE=oidc` 时用 Keycloak 的 JWKS 校验 RS256 token
+         （`iss` = settings.oidc_issuer、`aud` = settings.jwt_audience、`exp` 必须存在且未过期、`nbf` 可选），
+         JWKS 缓存 5 分钟、按 `kid` 选 key；claim 结构不变（sub / org_code / realm_access.roles / groups）。
+         token 过期抛 `TOKEN_EXPIRED`，签名/aud/iss 错误抛 `UNAUTHORIZED`。dev 模式行为不变。
+         服务间身份：`X-Nexus-Principal` 继续接受 JSON，但增加 `exp` 字段校验（≤ 60s），过期返回 UNAUTHORIZED。
+      2. `nexus_common.llm`：`complete_json(purpose, messages, schema, *, data_class, org_id)` 的
+         private 路径改为查 `llm/routes.yaml` 的 `data_class: private` 路由（provider=vllm），
+         用 `settings.vllm_url` + `settings.vllm_model` 调 LiteLLM；本地不可用（连接失败 / 熔断打开 /
+         settings.local_model_required 且 provider 不是 vllm）抛 `NexusError("LOCAL_MODEL_UNAVAILABLE")`，
+         **绝不回退 DeepSeek**。`org_settings.allow_cloud_llm_for_private=true` 时才允许 private 走 public 路由，
+         并在 Langfuse 元数据里标记 `data_class=private, allowed_by_org=true`。
+      3. `native/vllm/README.md` + `native/vllm/serve.sh`：vllm-metal（MLX 后端）启动 Qwen3-1.7B 4bit 底座、
+         OpenAI 兼容 8200 端口、LoRA adapter 目录加载方式、没装时的降级说明（不能处理私有资料）。
+    acceptance:
+      - id: AC1
+        given: '一份由测试 RSA key 签名、aud=nexus、org_code=broker-a 的 token'
+        when: 'oidc 模式下调用 principal()'
+        then: '得到 org_code=broker-a 的 Principal；aud 不符 → UNAUTHORIZED；exp 过期 → TOKEN_EXPIRED'
+      - id: AC2
+        given: 'data_class=private 且机构未开启云端模型'
+        when: '本地 vLLM 不可用'
+        then: '抛 LOCAL_MODEL_UNAVAILABLE，且 FakeLLM/DeepSeek 都没有被调用（断言调用记录为空）'
+      - id: AC3
+        given: '机构开启 allow_cloud_llm_for_private'
+        when: 'private 调用'
+        then: '允许走 public 路由，但 Langfuse 只上报元数据（不含 prompt 文本）'
+      - id: AC4
+        given: '本地模型配置为 LoRA adapter'
+        when: '调 complete_json(purpose="extract")'
+        then: '请求发到 vllm_url，model 名取 routes.yaml 的 private 路由'
+    edge_cases:
+      - JWKS 拉取失败时不能把所有请求打成 500：缓存命中则继续用旧 key，缓存空则 UNAUTHORIZED（不是 INTERNAL_ERROR）
+      - token 缺 org_code 或 sub → UNAUTHORIZED（不默认成任何机构）
+      - private 且 allow_cloud=true 但本地可用 → 仍然优先本地（省成本且合规）
+      - vLLM 返回非 JSON / 超时 → LLM_OUTPUT_INVALID / TransientError，不得回退云端
+    tests:
+      - packages/nexus-common/tests/unit/test_auth_oidc.py
+      - packages/nexus-common/tests/unit/test_llm_local_route.py
+
+  - id: T33
+    title: compose auth / ops profile（Keycloak、OPA、Nacos）
+    wave: 7
+    complexity: 7
+    risk: medium
+    depends_on: []
+    owned_paths:
+      - deploy/compose/docker-compose.yml
+      - deploy/compose/keycloak/
+      - deploy/compose/nacos/
+      - deploy/compose/env/auth.env
+      - deploy/compose/env/ops.env
+      - deploy/compose/tests/test_compose_profiles.py
+    refs:
+      - planning/architecture.md
+      - planning/spec.md
+      - contracts/openapi.yaml
+      - docs/dev-setup.md
+    description: |
+      1. 新增 `auth` profile：keycloak（26.x，`start-dev --import-realm`，导入
+         `deploy/compose/keycloak/nexus-realm.json`：realm=nexus、4 个客户端（web PKCE、gateway）、
+         角色 platform_admin/org_admin/analyst/reviewer、两个机构 broker-a / bank-b 的用户与 groups claim mapper、
+         audience mapper 让 token 的 aud=nexus）与 opa（`openpolicyagent/opa`，`run --server --bundle /bundle`，
+         只在内网，127.0.0.1:8181 暴露给调试）。
+      2. `ops` profile 补 Nacos（2.4 standalone，derby 或内嵌存储）。**Prometheus / Grafana 不在本任务**：
+         main 上已有 T90（`deploy/compose/observability.compose.yml` + `deploy/observability/`，独立的 ops 叠加文件），
+         本任务只保证 Nacos 与 T90 的叠加文件能一起用 `-f` 起。内存上限写死并合计 ≤ 13GB。
+      3. 新增 `vault` 服务与 `vault-worker`（队列 vault，concurrency 1）到 core profile；`migrate` 之后启动。
+      4. `deploy/compose/env/auth.env`、`env/ops.env`：非敏感默认值（issuer、realm、client id、OPA bundle 路径、
+         Nacos namespace）。
+    acceptance:
+      - id: AC1
+        given: 'make up PROFILES="core auth"'
+        when: '打开 http://127.0.0.1:8080（Keycloak）'
+        then: 'nexus realm 存在，4 个角色存在，broker-a 测试用户能拿到带 org_code/groups/aud=nexus 的 token（文档化的手工核对步骤）'
+      - id: AC2
+        given: 'make up PROFILES="core ops"，再叠加 T90 的 deploy/compose/observability.compose.yml'
+        when: '同时打开 Nacos 控制台与 Grafana'
+        then: '两个叠加文件可以一起用 -f 起（服务名不冲突、网络相同）；看板与告警规则由 T90 负责，本任务只交付 Nacos'
+      - id: AC3
+        given: '只起 core profile'
+        when: '查看容器列表'
+        then: '没有 keycloak/opa/nacos 容器（profile 隔离有效），内存预算合计 ≤ 13GB'
+      - id: AC4
+        given: 'compose 文件'
+        when: '`docker compose config` 与 `scripts/gen_env.py` 的变量清单'
+        then: '所有 `${...:?}` 变量都在 gen_env 里生成，缺变量时 compose 立刻报错而不是静默用空值'
+    edge_cases:
+      - Keycloak 启动慢：其他服务不能 depends_on keycloak（gateway 用懒加载 JWKS，验证失败只影响登录）
+      - Nacos 端口只发布到 127.0.0.1（与 T90 的 Prometheus/Grafana 一致）
+      - Nacos 首次启动没有配置也能工作：降级开关缺省 L0
+      - '`full` profile 内存上限与 ClickHouse 的 memory.xml 冲突时，压缩 JVM 堆而不是改 ClickHouse'
+    tests:
+      - deploy/compose/tests/test_compose_profiles.py
+
+  - id: T35
+    title: 合成数据生成器（银行流水、合同、走访、函证，植入已知模式）
+    wave: 7
+    complexity: 6
+    risk: medium
+    depends_on: []
+    owned_paths:
+      - scripts/synthetic/
+    refs:
+      - planning/spec.md
+      - planning/data-model.md
+      - contracts/types/facts.schema.json
+      - planning/plan-m2m4.md
+    description: |
+      `scripts/synthetic/generate.py`（`python -m scripts.synthetic.generate --out DIR --seed 42`）生成一套
+      **明确标注合成数据**的资料，用于 E9 与演示：
+        - 3 家银行格式的流水 xlsx/csv（列名、日期格式、借贷分列/单列带符号各不相同），每份含
+          已知植入模式：PV-01 对冲回款（同一实体 5 个工作日内付款与收款，金额差 3%）、PV-02 关联方资金往来、
+          PV-03 大额异常、PV-04 个人账户收付货款、PV-05 期末前后 15 天大额低频、余额不连续行（≥ 1 行/份）；
+        - 合同 PDF/docx（单价、信用期、结算方式，其中 1 份明显偏离同类中位数 > 30% → PV-06）；
+        - 走访记录 docx（1 份的地址 = 某关联方注册地址 → PV-07）；
+        - 函证 PDF；
+        - `manifest.json`：每个文件的植入模式、期望命中的规则 id、正负样本标记（每类模式正负各 ≥ 20 个由参数 `--patterns-per-type` 控制，默认 2，E9 数据集用 20）。
+      所有文件名带 `synthetic_` 前缀，文件内首页与 metadata 都有"合成数据"字样。不写入任何真实公司/个人信息。
+    acceptance:
+      - id: AC1
+        given: 'seed=42'
+        when: '运行生成器两次'
+        then: '输出文件逐字节相同（可复现），manifest.json 记录 sha256'
+      - id: AC2
+        given: 'manifest 的植入模式清单'
+        when: '解析生成的流水'
+        then: '每种模式的正负样本数符合参数，且正样本确实满足规则阈值（用纯函数断言，不跑规则引擎）'
+      - id: AC3
+        given: '生成的任何文件'
+        when: '检查内容'
+        then: '含"合成数据"标记；不含真实身份证号/手机号（日志脱敏正则自检）'
+      - id: AC4
+        given: '余额不连续行'
+        when: '生成'
+        then: '每份流水至少 1 行，且 manifest 标出该行号（供 US-24 AC3 的测试对照）'
+    edge_cases:
+      - 日期格式混杂（2024/1/5、20240105、2024年1月5日）都要出现
+      - 金额带千分位、正负号、全角字符各至少 1 例
+      - 超长对手方名称（> 200 字）与生僻字各 1 例
+      - 生成目录已存在时只清理自己的 synthetic_* 文件，不删其他文件
+    tests:
+      - scripts/synthetic/tests/test_generate.py
+
+  - id: T36
+    title: 北交所（BSE）采集器（审核项目列表 + 文件列表，用录制样本）
+    wave: 7
+    complexity: 6
+    risk: high
+    depends_on: []
+    owned_paths:
+      - services/ingest/src/nexus_ingest/adapters/__init__.py
+      - services/ingest/src/nexus_ingest/adapters/bse.py
+      - services/ingest/tests/unit/test_adapters_bse.py
+    refs:
+      - services/ingest/tests/fixtures/bse/README.md
+      - services/ingest/tests/fixtures/bse/real_search_wanda.json
+      - services/ingest/tests/fixtures/bse/real_files_477.json
+      - contracts/internal.yaml
+      - planning/spec.md
+    description: |
+      实现 `BseCollector(Collector)`，以 `services/ingest/tests/fixtures/bse/` 的真实录制响应为唯一依据：
+        - `search(q, page, size)`：`POST https://www.bse.cn/projectNewsController/infoResult.do`， body `page=<0 起>&pageSize=<size>&keyword=<q>`，必须带 `X-Requested-With: XMLHttpRequest` 与 Referer （缺了直接 403 返回 HTML）。响应是 JSONP `null(...)`，先剥外衣；结果在 `[0].listInfo.content[]`、总数 `[0].listInfo.totalElements`。`id` 是详情主键，`itemNo` 是 GF 编号。
+        - `get_issuer(external_ref)`：用 `itemNo`/`id` 在列表里定位；status 映射见 plan-m2m4.md。
+        - `list_files(external_ref)`：`POST .../infoDetailResult.do` body `id=<id>`（只认 `id`，传 itemNo 返回 `[{}]`）。 遍历 `[0].xxgkInfo.<材料类型>.<SYG|BHG|SBG>[]`、`wxhfhInfo[]`、`hyggjgInfo[]`、`hztzInfo[]`， 按 `disclosureTitle` 关键词归类 doc_type（招股说明书/申报稿/上会稿/注册稿、问询函、问询回复、 上市委会议结果公告、其他），`inquiry_round` 从标题里的"第 X 轮"解析，日期取 `publishDate` （`YYYY-MM-DD`；没有就用 `pubDate.time` 毫秒转 UTC）。
+        - `download(f)`：`https://www.bse.cn` + `destFilePath`，用 `nexus_common.http.client("bse")`（read 120s）。
+        - `adapters/__init__.py::get_collector` 改为按交易所名动态导入 `adapters.<exchange>` 并取 `COLLECTOR` 常量；未实现的交易所抛 `NexusError("NOT_IMPLEMENTED")`。bse 之外的行为不变。
+      错误：接口返回 HTML/非 JSON → `TransientError`（让任务重试并计入 missing）；单文件 404 → 跳过该文件。
+    acceptance:
+      - id: AC1
+        given: 'respx 返回 fixtures/bse/real_search_wanda.json（含 JSONP 外衣）'
+        when: 'search("万达", 1, 5)'
+        then: '返回 1 条 IssuerCandidate，name=江苏万达特种轴承股份有限公司、external_ref=GF2023110003、board=bse'
+      - id: AC2
+        given: '录制样本'
+        when: 'list_files("GF2023110003")'
+        then: '解析出 ≥ 5 个文件，含招股说明书（申报稿/上会稿/注册稿）、问询函与回复、上市委会议结果； url 以 https://www.bse.cn/disclosure/ 开头；doc_type 与 inquiry_round 正确'
+      - id: AC3
+        given: '服务端返回 403 + HTML'
+        when: 'search()'
+        then: '抛 TransientError（可重试），不是 JSON DecodeError，也不静默返回空'
+      - id: AC4
+        given: '请求'
+        when: '检查发出的 httpx 请求'
+        then: '必带 X-Requested-With 与 Referer；并发 ≤ settings.exchange_concurrency'
+    edge_cases:
+      - 响应带 `null(...)` 外衣（真实情况）和裸 JSON（负例）都要能处理
+      - 详情返回 `[{}]`（空对象，传错参数时）→ 视为 ISSUER_NOT_FOUND，不抛 KeyError
+      - '`destFilePath` 为空的条目跳过并记入 missing（reason=unsupported_type）'
+      - 标题里没有轮次 → inquiry_round=None（不是 1）
+    tests:
+      - services/ingest/tests/unit/test_adapters_bse.py
+
+  - id: T37
+    title: 规则执行器扩展 + cn_ipo 1.1.0（CN-05～07、hk_14a、hk_cornerstone、cn_private、kyb_ubo）
+    wave: 7
+    complexity: 9
+    risk: high
+    planner_delegate: true
+    depends_on: []
+    owned_paths:
+      - services/rules/src/nexus_rules/service/sets.py
+      - services/rules/src/nexus_rules/service/executors.py
+      - services/rules/tests/unit/test_sets_m2m4.py
+      - services/rules/tests/unit/test_executors_m2m4.py
+      - services/rules/tests/unit/test_loader.py
+      - services/rules/tests/integration/test_runs_api.py
+      - services/gateway/tests/integration/test_review_api.py
+      - contracts/rulesets/cn_ipo.yaml
+    refs:
+      - contracts/types/ruleset.schema.json
+      - contracts/rulesets/cn_ipo.yaml
+      - contracts/rulesets/cn_private.yaml
+      - contracts/rulesets/hk_14a.yaml
+      - contracts/rulesets/hk_cornerstone.yaml
+      - contracts/rulesets/kyb_ubo.yaml
+      - services/rules/README.md
+      - planning/plan-m2m4.md
+    description: |
+      只改集合与执行器，不动 HTTP 层与 repo。语义以 plan-m2m4.md#executor-语义 为准，逐条实现：
+        - 新实体集合：substantial_shareholders、connected_persons（含 12 个月内离任）、controlled_companies、
+          former_officers、cornerstone_investors、cornerstone_counterparties（issuer_side ∪ underwriters）、
+          underwriters、contract_counterparties、visit_subjects、ubo_targets。
+        - 新执行器 7 个：connected_party（HK-01～04 四类）、disclosure_gap（HK-05）、
+          counterparty_condition（CN-05/06/07 三种 check）、bank_pattern（PV-01～05 五种 pattern）、
+          terms_deviation（PV-06，中位数 ± 阈值）、address_overlap（PV-07）、ubo（KYB-01～03）。
+        - ubo 执行器通过 GraphPort 的 `compute_ubo`（T51 提供，测试用假实现）拿到穿透结果，自己只做阈值过滤、
+          实际控制合并、兜底与环形标注。
+      纯函数、无 IO；金额与比例一律 Decimal；同一 (subject, object) 去重；coverage 的 layers 按 provider 计数。
+
+      **cn_ipo 升 1.1.0 必须与本任务的执行器同批落地**（T30 刻意没有在这里改 cn_ipo：1.1.0 里的 CN-05～07
+      用的是新 executor，提前激活会让 `POST /internal/rules/runs` 直接抛 `unknown executor`，把 M1 的
+      e2e 与 2 个集成测试打红；另外 5 个 M1 测试断言 `cn_ipo` 是 1.0.0 / 8 条规则，也要在同一批里改成 1.1.0 / 11 条）。
+      具体改动：
+        a. `contracts/rulesets/cn_ipo.yaml`：version 1.0.0 → 1.1.0；thresholds 追加
+           `newly_established_months: "12"`、`new_customer_min_share: "0.05"`、
+           `deregistered_lookback_years: "3"`、`former_employee_lookback_years: "5"`；
+           在 CN-04 之后、CN-08 之前插入下面三条（逐字照抄，缩进 2 空格）：
+           `- id: CN-05` / title `报告期内关联方注销或转让后仍有交易` / severity high /
+           sac_refs ["5-12-13","5-12-14-6"] / requires_all ["registry:basic","registry:change_record"] /
+           requires_any [top_customer,top_supplier] / executor counterparty_condition /
+           params {targets: counterparties, check: deregistered_after_transaction, lookback_years: 3,
+           require_transaction_after_change: true}
+           `- id: CN-06` / title `新成立不久即成为大客户或供应商` / severity medium / sac_refs ["5-12-14-1"] /
+           requires_all ["registry:basic"] / requires_any [top_customer,top_supplier] /
+           executor counterparty_condition / params {targets: counterparties, check: newly_established,
+           established_within_months: 12, min_share: "0.05"}
+           `- id: CN-07` / title `前员工或其近亲属持股或任职于客户供应商` / severity high / sac_refs ["5-12-14"] /
+           requires_all [officer] / requires_any [top_customer,top_supplier] / executor counterparty_condition /
+           params {targets: counterparties, check: former_employee, lookback_years: 5}
+           （每条的 explanation 用 `{subject}`/`{object}`/`{detail}` 占位符，写法参照现有 CN-01～CN-11。）
+        b. 五个硬编码 1.0.0 的 M1 断言同步改成 1.1.0 / 11 条：
+           `services/rules/tests/unit/test_loader.py`（version 与规则 id 列表）、
+           `services/rules/tests/integration/test_runs_api.py`（`flag.rule_version`、rulesets 的 version 与条数）、
+           `services/gateway/tests/integration/test_review_api.py::test_latest_rule_run_returns_coverage`
+           （`rule_set_version`）。`services/agent/tests/integration/conftest.py` 与
+           `test_review_api.py` 里构造 fixture 用的 `rule_version="1.0.0"` 不用改（那只是假数据）。
+    acceptance:
+      - id: AC1
+        given: '一个 cn_ipo 图（含一个已注销关联方、一个成立 6 个月的大客户、一个前员工持股的供应商）'
+        when: '依次运行 CN-05、CN-06、CN-07'
+        then: '各命中 1 条，subject/object/severity 正确，dedupe_key 形如 `CN-05:<a>:<b>`'
+      - id: AC2
+        given: 'hk_14a 的最小图（董事、10% 股东、其 35% 控股公司、关连附属公司、已披露/未披露客户各一）'
+        when: '运行 HK-01～HK-05'
+        then: 'HK-01～04 各自只命中对应的那一类；HK-05 只对未披露的那条命中，已披露的不报'
+      - id: AC3
+        given: '一份流水（PV-01 对冲、PV-02 关联方、PV-03 大额、PV-04 个人账户、PV-05 期末）'
+        when: '运行 cn_private'
+        then: 'PV-01～05 各命中 1 条且 evidence 带 txn_id；内部转账配对的两条不重复计入'
+      - id: AC4
+        given: '一份合同数据（5 份同类，其中 1 份单价偏离中位数 +40%）'
+        when: '运行 PV-06'
+        then: '只命中那份偏离的；样本 < min_samples 时输出 data_insufficient 而不是未命中'
+      - id: AC5
+        given: '一个 KYB 股权图（含 26% 间接持股、12% 一致行动、环形持股 A↔B、一层缺失）'
+        when: '运行 kyb_ubo'
+        then: 'KYB-01 只列 ≥25% 的自然人；KYB-02 列出实际控制人；KYB-03 只在无结果时列高管； rings 标注 cycles_truncated；缺层输出 incomplete=true 且保留已算出的部分'
+      - id: AC6
+        given: '没有上传流水'
+        when: '运行 cn_private'
+        then: 'PV-01～PV-05 输出 data_insufficient（severity=info，dedupe_key=`PV-01:-:-`），不是"未发现"'
+      - id: AC7
+        given: 'cn_ipo.yaml 升到 1.1.0 并加入 CN-05～07'
+        when: '跑 test_loader.py、test_runs_api.py、test_review_api.py 与 tests/e2e/test_m1_flow.py'
+        then: 'M1 的断言同步改成 1.1.0 / 11 条规则（CN-01～CN-11），e2e 仍然只断言 CN-01/CN-04/CN-09 命中且全绿'
+      - id: AC8
+        given: '浏览器/CI 加载 cn_ipo 1.1.0'
+        when: 'POST /internal/rules/runs（M1 的测试图）'
+        then: '不再出现 unknown executor；CN-05～07 在当前图上输出 data_insufficient（图里没有 registry:basic），
+              CN-01～CN-11 的 coverage 全部有行'
+    edge_cases:
+      - 环形持股：A 持 B 60%、B 持 A 40% → 不递归到超时，路径被截断并标近似
+      - 同一自然人经两条路径持股（10% + 20%）→ 求和 30%，只输出一条
+      - HK-03 的"联系人"必须排除关连人士本人（subject != object）
+      - PV-06 单价单位不同（元/件 vs 元/吨）→ 不比较，记 coverage 的 data_insufficient
+      - PV-07 名称过短（< min_name_length）不匹配，避免"张伟"式误报
+    tests:
+      - services/rules/tests/unit/test_sets_m2m4.py
+      - services/rules/tests/unit/test_executors_m2m4.py
+      - services/rules/tests/unit/test_loader.py
+      - services/rules/tests/integration/test_runs_api.py
+
+  - id: T38
+    title: registry GLEIF 层（LEI 查询与直接/最终母公司）
+    wave: 7
+    complexity: 4
+    risk: low
+    depends_on: []
+    owned_paths:
+      - services/registry/src/nexus_registry/providers/gleif.py
+      - services/registry/tests/unit/test_provider_gleif.py
+    refs:
+      - services/registry/tests/fixtures/gleif/README.md
+      - contracts/types/registry.schema.json
+      - contracts/internal.yaml
+      - planning/spec.md
+    description: |
+      `GleifProvider.lookup(entity, fact_kinds) -> list[RegistryFactDraft]`：按 LEI 取
+      `/lei-records/{lei}`（basic：legalName、status、jurisdiction、registeredAddress）、
+      `/direct-parent`、`/ultimate-parent`（fact_kind=parent，payload.relation=direct/ultimate）。
+      没有 LEI 时用 `/lei-records?filter[fulltext]=<name>&page[size]=10` 找候选：**只在名称完全一致**
+      （NFKC + 去空白 + 去括号差异后相等）时采用，否则 skipped(not_applicable) 并附候选数。
+      404 + `errors[].detail == "Related resource not found"` = 没有母公司数据 → skipped(not_applicable)，不重试。
+      `/lei-records` 的 `filter[entity.legalName]` 是精确匹配、`filter[fulltext]` 是模糊匹配（fixture README 有记录）。
+    acceptance:
+      - id: AC1
+        given: 'fixtures/gleif 的 4 个真实响应'
+        when: 'lookup(Nestlé Operational Services Worldwide, [basic, parent])'
+        then: '写出 3 条 draft（basic、parent/direct、parent/ultimate），parent_lei 与 fixture 一致'
+      - id: AC2
+        given: '实体没有 LEI、名称与候选不完全一致'
+        when: 'lookup()'
+        then: '返回 skipped(not_applicable)，detail 带候选数量，不写任何 registry_fact'
+      - id: AC3
+        given: 'direct-parent 返回 404 + Related resource not found'
+        when: 'lookup()'
+        then: 'skipped(not_applicable)，provider_calls 记 outcome=ok（不是 error），不触发重试'
+      - id: AC4
+        given: '1099/500 响应'
+        when: 'lookup()'
+        then: 'skipped(error) 或抛 TransientError（由调用方决定重试），不吞掉异常导致事实为空'
+    edge_cases:
+      - LEI 校验位不合法（18 位 + 2 位校验）时直接 skipped(not_applicable)，不发请求
+      - 母公司 LEI 与自身相同 → 忽略该条（防自环）
+      - 名称含全角括号/繁简差异要比对得上（同一公司的中英文名不合并，只在 LEI 相同时合并）
+    tests:
+      - services/registry/tests/unit/test_provider_gleif.py
+
+  - id: T39
+    title: 内置底稿模板资产（sac_ipo、cicpa_1323、kyb_ubo、generic_dd）
+    wave: 7
+    complexity: 5
+    risk: medium
+    depends_on: []
+    owned_paths:
+      - services/agent/src/nexus_agent/templates/
+      - services/agent/tests/unit/test_template_assets.py
+    refs:
+      - planning/spec.md
+      - planning/plan-m2m4.md
+      - contracts/openapi.yaml
+    description: |
+      为 4 个内置模板各写一份 `docx`（docxtpl 占位符 `{{ ... }}`）与 `mapping.yaml`：
+        - `sac_ipo`：中证协目录，必须含 5-12 全节（5-12-1-1、5-12-1-2、5-12-13、5-12-14 及其 6 个子项、 5-12-14-2/3/4/5/6）、3-8 节（流水）、2-2-11-3、2-3-7-3、1-1-4、1-6-9；每个目录项在 mapping.yaml 里 声明 `source`（rule / fact_query / graph / manual）与 `when_missing`（manual_required / not_applicable）。
+        - `cicpa_1323`：审计准则 1323 第 29 条要求的三要素（关联方名称、关系性质、交易类型和要素）。
+        - `kyb_ubo`：受益所有人表（姓名/持股比例/控制方式/路径/证件信息"待客户提供"/结论完整性）。
+        - `generic_dd`：通用尽调报告。
+      docx 用 `python-docx`（已在锁文件里，通过 docxtpl 依赖）生成，脚本 `templates/build.py` 可重现；
+      mapping.yaml 的结构用 `contracts/types/template-mapping.schema.json`（本任务同时定义该 schema 的必要字段说明在 README）。
+      占位符命名规范：`{{ item.<code>.body }}`、`{{ item.<code>.status }}`、`{{ item.<code>.reason }}`、
+      `{{ project.title }}`、`{{ manifest.template_version }}`。
+    acceptance:
+      - id: AC1
+        given: '4 个 built-in 模板'
+        when: '用 docxtpl 解析每个 docx 并提取占位符'
+        then: '占位符集合与 mapping.yaml 的 `items[].body` 一一对应，没有未映射的占位符'
+      - id: AC2
+        given: 'sac_ipo 的 mapping.yaml'
+        when: '检查目录项 code 列表'
+        then: '包含 spec §1.2 点名的全部编号（5-12-14 及其子项、1-1-4、1-6-1/2/5/8/9、2-2-6-5、2-2-11-3、 2-3-4-5、2-3-7-3、3-8-2/3/4/8）'
+      - id: AC3
+        given: 'kyb_ubo 模板'
+        when: '渲染一个只有 3 个受益所有人的样本'
+        then: '证件号码列输出"待客户提供"，不出现空单元格'
+      - id: AC4
+        given: '任一 mapping.yaml'
+        when: '跑 schema 校验'
+        then: '通过；缺 `when_missing` 的项被测试拒绝'
+    edge_cases:
+      - 目录项"不适用"必须能带原因（模板里有 reason 占位）
+      - docx 里表格跨页时表头重复（word 的 tblHeader 设置在 build.py 里完成）
+      - 模板里不能出现"未发现"字样的默认值（空结果由渲染层填"经核查未发现"）
+    tests:
+      - services/agent/tests/unit/test_template_assets.py
+
+  - id: T40
+    title: 评测数据集 E1–E10 的版本化目录与样本 schema
+    wave: 7
+    complexity: 6
+    risk: medium
+    depends_on: []
+    owned_paths:
+      - eval/datasets/
+      - eval/tests/test_datasets.py
+    refs:
+      - planning/spec.md
+      - planning/plan-m2m4.md
+      - planning/data-model.md
+    description: |
+      `eval/datasets/<suite>/<version>/` 下每套数据集：
+        - `cases.jsonl`（每行一个 case：`case_key`、`input`、`expected`、`negative`、`tags`）与 `meta.json` （suite、version、case_count、来源、许可、整理人、诚实说明）。
+        - E1：20 家公司的问询函关联关系 ground truth（正样本 = 问询追问且回复确认；负样本 = 追问后排除）；
+          **仓库里只放 10 家的公开来源清单 + 结构完整的空壳样本**，真实标注由用户按 README 补齐（不伪造）。
+        - E2：10 份招股书约 200 条字段级金标准（结构与样例各 20 条真实抽取，其余用 `pending` 标记）。
+        - E3：100 对实体消解抽样（含同名不同人、简称全称、曾用名、环形持股）。
+        - E4：E2 同数据集的模型对比配置；E5：20 份港股招股书基石清单；E6：合成股权结构（已知答案）+ GLEIF 真实样本；
+          E7：故障注入场景表；E8：JMeter 计划（见 eval/jmeter/）；E9：合成数据植入模式（引用 T35 的生成器 seed 与 manifest）；
+          E10：10 页扫描样本的期望文本与表格。
+        - 数据集**按公司划分**：`meta.json` 里的 `company_scope` 列出公司键，E3/E4 的划分在测试里断言无交叉。
+    acceptance:
+      - id: AC1
+        given: '任意 suite 目录'
+        when: '跑 `eval/tests/test_datasets.py`'
+        then: 'cases.jsonl 每行都能按 schema 校验，case_key 在同一 suite 内唯一'
+      - id: AC2
+        given: 'E1、E2'
+        when: '统计 case 数与正负样本'
+        then: '正负样本都存在；`pending` 的 case 被显式标记且不计入指标（测试断言数量与 meta.json 一致）'
+      - id: AC3
+        given: 'E3/E4 的 company_scope'
+        when: '求交集'
+        then: '为空（训练集与评测集不交叉，spec 20 节要求）'
+      - id: AC4
+        given: '所有 meta.json'
+        when: '检查'
+        then: '都有来源与"是否合成/如何取得"的说明；没有任何真实个人证件号或私有资料'
+    edge_cases:
+      - 数据集为空（还没标注）时测试不失败，但 meta.json 必须标 `status: pending` 且 case_count=0
+      - E9 引用合成数据时必须记录生成器 seed，否则测试失败
+      - 公开来源 URL 失效不影响测试（只记录，不在 CI 联网校验）
+    tests:
+      - eval/tests/test_datasets.py
+
+  # ================================================================== wave 7：前端页面（各占一个目录）
+  - id: T41
+    title: 前端 底稿包页面（导出列表、目录项状态、manifest 复验、批准导出）
+    wave: 7
+    complexity: 5
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/exports/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/architecture.md
+      - web/src/pages/flags/
+    description: |
+      `web/src/pages/exports/`：项目内的底稿包页。列表（状态、模板、目录项统计、生成时间）、新建（选模板）、
+      详情（按 code 排序的目录项表：已生成/需人工补充/不适用 + 原因、manifest 文件表 + 复验按钮、
+      下载预签名 URL 倒计时）、批准导出（只对名单内 reviewer 显示，二次确认 + 必填理由）。
+      越权/错误用 `<ProblemAlert>`，降级等级用 `<DegradeBadge>`。测试用 MSW（`exports.msw.ts`）。
+    acceptance:
+      - id: AC1
+        given: '3 个底稿包（pending/awaiting_approval/approved）'
+        when: '打开页面'
+        then: '按时间倒序，状态标签正确，awaiting_approval 的行有"批准导出"按钮'
+      - id: AC2
+        given: '一个 awaiting_approval 的包'
+        when: '点击批准并填写理由'
+        then: '调 approveExport，成功后状态变为 approved，按钮消失'
+      - id: AC3
+        given: '目录项里有 manual_required'
+        when: '打开详情'
+        then: '显示"需人工补充"徽标与原因；not_applicable 显示"不适用"与原因；任何一条都不显示空白'
+      - id: AC4
+        given: 'manifest 接口返回 409 EXPORT_NOT_READY'
+        when: '打开 manifest'
+        then: '`<ProblemAlert>` 显示 code 与 detail，不白屏'
+    edge_cases:
+      - 空列表：显示"还没有底稿包"与新建入口，不显示"未发现"式误导文案
+      - 超长目录项标题换行不撑破表格
+      - 下载 URL 过期（点击时已过期）→ 重新请求
+      - analyst 角色看不到批准按钮（即使后端允许，前端也不显示）
+    tests:
+      - web/src/pages/exports/exports.test.tsx
+
+  - id: T42
+    title: 前端 机构自定义模板页面（上传 docx + 映射 YAML、逐项占位符错误）
+    wave: 7
+    complexity: 5
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/templates/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/templates/`：模板列表（内置 vs 本机构、版本、状态、占位符数）、上传表单（docx + YAML + code + name）、
+      422 TEMPLATE_INVALID 时逐项列出 `errors[]`（placeholder + message），支持"下载内置模板的 mapping 作为起点"。
+      删除只允许自定义模板（内置禁点）。
+    acceptance:
+      - id: AC1
+        given: '内置 4 个 + 自定义 1 个'
+        when: '打开列表'
+        then: '内置标"内置"且无删除按钮，自定义可删除'
+      - id: AC2
+        given: '上传的 YAML 缺一个占位符的映射'
+        when: '提交'
+        then: '表单下方逐项显示 placeholder 与 message，不关闭弹窗，不丢失已填内容'
+      - id: AC3
+        given: '上传成功'
+        when: '刷新'
+        then: '新模板出现，version 从 1 开始，状态 validated'
+      - id: AC4
+        given: '选择 30 MiB 的 docx'
+        when: '提交'
+        then: '前端先提示"文件过大"，不发请求'
+    edge_cases:
+      - 上传非 docx（.doc、.pdf）前端就拦，提示支持的类型
+      - YAML 语法错误时显示后端返回的第一条 message
+      - 空占位符列表的模板允许保存但标"无占位符"警告
+    tests:
+      - web/src/pages/templates/templates.test.tsx
+
+  - id: T43
+    title: 前端 私有资料上传页面（批次、类型、保留期、合成数据标记）
+    wave: 7
+    complexity: 5
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/uploads/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/uploads/`：上传私有资料（拖拽多文件 ≤ 20、类型限 xlsx/csv/pdf/docx/jpg/png、单文件 ≤ 100 MiB）、
+      资料类型（银行流水/合同/走访/函证/其他）、来源说明、批次列表（状态、文件数、保留期、合成数据徽标）、
+      批次详情（每文件的解析状态与页面数）。上传前明确提示"私有资料默认只由本地模型处理"。
+    acceptance:
+      - id: AC1
+        given: '选择 3 个文件（1 个 pdf、1 个 xlsx、1 个 png）+ 类型"银行流水"'
+        when: '提交'
+        then: '显示上传进度，成功后批次出现在列表顶部，状态 open → processing'
+      - id: AC2
+        given: '选择一个 .exe'
+        when: '选择文件'
+        then: '前端拒绝并提示支持的类型，不发请求'
+      - id: AC3
+        given: '批次里 is_synthetic=true'
+        when: '显示'
+        then: '有"合成数据"徽标（醒目且不能被 CSS 隐藏）'
+      - id: AC4
+        given: '413 FILE_TOO_LARGE'
+        when: '上传'
+        then: '`<ProblemAlert>` 显示错误，已选的其他文件保留'
+    edge_cases:
+      - 拖入 21 个文件 → 前端截断到 20 并提示
+      - 上传中断网 → 显示失败并允许重试该批次（不重复创建批次）
+      - 保留期已过（retention_until < 今天）→ 标"即将删除"
+    tests:
+      - web/src/pages/uploads/uploads.test.tsx
+
+  - id: T44
+    title: 前端 银行流水页面（导入状态、列映射确认、交易明细、余额不连续高亮）
+    wave: 7
+    complexity: 6
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/bank/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/bank/`：导入列表（proposed 需确认、imported、failed）、列映射确认表单（源列名 ↔ 统一字段，
+      预填 proposed_mapping，可逐列下拉改）、账号输入（只显示后四位回显）、交易明细表（日期、方向、金额、余额、
+      对手方、摘要、来源行号；`balance_ok=false` 的行高亮并提示"余额不连续"）、账号列永不显示完整卡号。
+    acceptance:
+      - id: AC1
+        given: '一个 proposed 导入（未知银行格式）'
+        when: '打开确认表单'
+        then: '每个统一字段都预填 LLM 建议的源列名，必填字段缺失时提交按钮禁用并说明缺哪列'
+      - id: AC2
+        given: '确认成功'
+        when: '刷新'
+        then: '状态 imported，row_count 与 balance_breaks 可见'
+      - id: AC3
+        given: '明细里有 balance_ok=false 的行'
+        when: '显示'
+        then: '高亮 + 行内提示；不隐藏该行（US-24 AC3 不静默丢弃）'
+      - id: AC4
+        given: '任意明细行'
+        when: '渲染'
+        then: '账号只显示后四位（断言 DOM 文本里没有完整账号）'
+    edge_cases:
+      - 金额字符串格式化（千分位）保留 2 位小数，不使用浮点
+      - 日期混杂格式由后端归一，前端只按返回的 RFC3339 显示
+      - 分页到最后一页时空列表不显示"无数据"以外的误导
+      - 422 INVALID_BANK_MAPPING 的 errors 逐项显示
+    tests:
+      - web/src/pages/bank/bank.test.tsx
+
+  - id: T45
+    title: 前端 案件内问答页面（会话、追问、引用跳页、无依据提示）
+    wave: 7
+    complexity: 6
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/qa/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/qa/`：会话列表 + 对话区。提问后显示改写后的问题（折叠）、链接到的实体（可点进图谱）、
+      答案正文、每句引用角标（点开跳到 `/projects/:id/documents/:doc/page/:page`）、`dropped_sentences > 0` 时
+      提示"有 N 句因引用校验未通过未显示"、`answer` 为"在本项目资料中未找到依据"时用中性样式（不是错误）。
+      支持从红旗详情带入 `flag_id`。
+    acceptance:
+      - id: AC1
+        given: '一个会话'
+        when: '提问"这家客户和发行人是什么关系"'
+        then: '显示回答、引用列表（文档 + 页码），点击引用跳转到对应页'
+      - id: AC2
+        given: '后端返回 dropped_sentences=2'
+        when: '显示'
+        then: '有"2 句未通过引用校验"的提示'
+      - id: AC3
+        given: '后端返回"在本项目资料中未找到依据"'
+        when: '显示'
+        then: '中性提示 + 建议换个问法，不显示成红字错误'
+      - id: AC4
+        given: 'L1 降级（reranker 熔断）'
+        when: '显示'
+        then: '`<DegradeBadge level=1>` 出现在答案上方'
+    edge_cases:
+      - 超长答案（> 5000 字）滚动容器内可读
+      - 流式/同步失败（503 LOCAL_MODEL_UNAVAILABLE）→ 提示私有资料需要本地模型
+      - 会话为空时显示推荐问题（来自规则覆盖率），不显示空白
+    tests:
+      - web/src/pages/qa/qa.test.tsx
+
+  - id: T46
+    title: 前端 KYB 页面（受益所有人清单、穿透路径、结论不完整标注）
+    wave: 7
+    complexity: 6
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/kyb/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/kyb/`：新建 KYB 项目（输入统一社会信用代码 + 项目组）、受益所有人表（姓名、合计持股、
+      控制方式、路径展开、「待客户提供」字段灰显）、`incomplete=true` 时顶部黄色提示"股权链中断，结论不完整"
+      并列出缺失层、`cycles_truncated=true` 时提示"存在交叉持股，比例为近似值"、"重新计算"按钮。
+    acceptance:
+      - id: AC1
+        given: '3 个受益所有人（2 个 25%+、1 个一致行动）'
+        when: '打开'
+        then: '按比例倒序显示，控制方式列显示中文文案（间接持股 ≥25% / 一致行动 / 协议控制……）'
+      - id: AC2
+        given: 'incomplete=true'
+        when: '打开'
+        then: '顶部提示 + 缺失层说明，且不清空已算出的行'
+      - id: AC3
+        given: '某行 person_entity_id 为空（兜底高管）'
+        when: '显示'
+        then: '姓名后标"待客户提供证件信息"，不显示空链接'
+      - id: AC4
+        given: '输入不合法的统一社会信用代码'
+        when: '提交'
+        then: '前端校验阻止提交并给出格式提示'
+    edge_cases:
+      - 比例 0% 的行（无法识别）不进入清单，但计入"未识别"统计
+      - 路径为空（直接持股）时展开区域显示"直接持股"
+      - 409 PROJECT_EXISTS 时给出已有项目链接
+    tests:
+      - web/src/pages/kyb/kyb.test.tsx
+
+  - id: T47
+    title: 前端 评测面板（SC-1～SC-4、趋势、逐例期望 vs 实际）
+    wave: 7
+    complexity: 6
+    risk: low
+    depends_on: []
+    owned_paths:
+      - web/src/pages/eval/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/eval/`：SC-1～SC-4 指标卡（值 + 目标 + 是否达标，来自 `EvalSummary.sc`）、每个 suite 的趋势
+      折线（最多 20 点）、运行历史表（suite、数据集版本、状态、时间）、触发评测（选 suite + 数据集版本 + 模型版本）、
+      单次评测详情：指标 + 逐例表格（case_key、期望、实际、是否通过、note），失败例可筛选。
+    acceptance:
+      - id: AC1
+        given: '有 E1/E2 两次运行'
+        when: '打开面板'
+        then: 'SC 卡片显示最新值，趋势图有对应点'
+      - id: AC2
+        given: '打开某次 E2 运行'
+        when: '切到"仅失败例"'
+        then: '只显示 passed=false 的 case，逐例展示 expected vs actual'
+      - id: AC3
+        given: '触发 E1（数据集版本 2026-10）'
+        when: '提交'
+        then: '返回 202，列表顶部出现 running 行并轮询到 succeeded'
+      - id: AC4
+        given: 'EVAL_RUNNING 409'
+        when: '再次触发同 suite'
+        then: '`<ProblemAlert>` 提示已有运行，不重复提交'
+    edge_cases:
+      - 没有任何评测数据时显示"还没有评测结果"与触发入口
+      - 指标为 null（数据集 pending）显示"—"而不是 0
+      - 超长 case 文本折叠，可展开
+    tests:
+      - web/src/pages/eval/eval.test.tsx
+
+  - id: T48
+    title: 前端 机构设置页面（云端模型开关、保留期、阈值覆盖、审计日志）
+    wave: 7
+    complexity: 5
+    risk: medium
+    depends_on: []
+    owned_paths:
+      - web/src/pages/settings/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/settings/`：机构策略表单（allow_cloud_llm_for_private 开关带醒目风险提示与二次确认、
+      private_retention_days、规则阈值覆盖的 JSON 编辑器带 schema 校验）、保存必须填变更理由、
+      审计日志表（时间、操作人、动作、结果、trace_id，按动作/结果/时间筛选，只读且提示不可删除）。
+      只有 org_admin 可见（其他角色显示 403 页面）。
+    acceptance:
+      - id: AC1
+        given: 'org_admin 打开'
+        when: '关闭"允许私有资料使用云端模型"并保存'
+        then: '必须填理由，成功后审计日志出现一条 allow_cloud_llm_for_private 变更'
+      - id: AC2
+        given: 'analyst 打开'
+        when: '页面渲染'
+        then: '显示无权限（403 FORBIDDEN），不渲染表单'
+      - id: AC3
+        given: '阈值覆盖填了非法 JSON'
+        when: '保存'
+        then: '前端阻止提交并指出错误位置'
+      - id: AC4
+        given: '审计日志 200 条'
+        when: '按 result=denied 筛选'
+        then: '只显示被拒绝的访问，分页正常'
+    edge_cases:
+      - 打开"允许云端模型"时弹出二次确认，说明数据会离开本机
+      - 保留期范围 1–3650，越界前端拦截
+      - 审计日志不可编辑/不可删除（没有按钮，且行不可选中删除）
+    tests:
+      - web/src/pages/settings/settings.test.tsx
+
+  - id: T49
+    title: 前端 系统健康页面（降级等级、熔断器、额度、故障注入开关）
+    wave: 7
+    complexity: 5
+    risk: medium
+    depends_on: []
+    owned_paths:
+      - web/src/pages/system/
+    refs:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - planning/spec.md
+    description: |
+      `web/src/pages/system/`：当前降级等级（L0–L4 与触发原因，手动设置需理由）、熔断器状态表（closed/open/half_open
+      用颜色区分）、provider 额度（剩余/总量、< 20% 红色告警）、最近降级事件时间线、模型版本与路由表
+      （private 路由只能指向本地模型，选择云端时前端直接禁用并说明）、故障注入表单（组件 + 模式 + 时长，
+      platform_admin 才能用）+ Grafana 外链。
+    acceptance:
+      - id: AC1
+        given: 'level=2（企查查熔断）'
+        when: '打开'
+        then: '顶部显示 L2 与原因，事件时间线有对应记录'
+      - id: AC2
+        given: 'org_admin'
+        when: '设置降级等级为 3 并填理由'
+        then: '调 PUT /system/degrade，规模 scope=org，成功后刷新'
+      - id: AC3
+        given: 'provider 额度 remaining/quota = 10%'
+        when: '显示'
+        then: '行标红 + "额度不足"提示'
+      - id: AC4
+        given: '模型路由编辑'
+        when: '把 private 路由的 primary 选成 deepseek'
+        then: '选项被禁用，tooltip 说明"私有资料只能用本地模型"'
+    edge_cases:
+      - 非 platform_admin 看不到故障注入表单
+      - 熔断器列表为空时显示"没有启用的熔断器"
+      - 降级事件超过 50 条时只显示最近 50 条并提示
+    tests:
+      - web/src/pages/system/system.test.tsx
+
+  # ================================================================== wave 8：服务实现（同时开工）
+  - id: T50
+    title: Keycloak SSO 与 OPA ABAC 策略（多机构，P1–P5 全量）
+    wave: 8
+    complexity: 7
+    risk: high
+    depends_on: [T31, T32, T65]
+    owned_paths:
+      - deploy/opa/
+      - services/gateway/src/nexus_gateway/authz.py
+      - services/gateway/tests/unit/test_authz_opa.py
+      - services/gateway/tests/integration/test_abac_p1_p5.py
+    refs:
+      - planning/spec.md
+      - planning/architecture.md
+      - contracts/openapi.yaml
+      - planning/plan-m2m4.md
+    description: |
+      1. `deploy/opa/`：`policy.rego` + `data.json` + `policy_test.rego`。输入
+         `{user:{org_id,roles,project_groups}, project:{org_id,group_id,confidentiality,reviewer_ids,analyst_ids,created_by}, action}`
+         （`action` ∈ read / write / review / export_approve / manage_members / manage_project）。
+         实现 spec 3.2 的 P1–P5：
+           P1 任何访问要求 user.org_id == project.org_id（platform_admin 也不例外）；
+           P2 analyst 只能访问 group_id ∈ project_groups；
+           P3 reviewer 可跨组访问本机构项目，但 restricted 项目必须在 reviewer_ids 里；
+           P4 底稿导出批准需要 reviewer 角色 + 在 reviewer_ids + 不是 analyst/创建者；
+           P5 org_admin 可管理本机构项目成员，但看 restricted 内容同样要在 reviewer_ids 里。
+         决策结果 `{allow: bool, reason: string}`。
+      2. `nexus_gateway.authz.authorize(principal, action, project)` 改为调用 OPA
+         （`nexus_common.http.client("opa")` 或 settings.opa_url，超时 300ms；熔断器 `opa`），
+         无权限：项目不可见 → 404 PROJECT_NOT_FOUND；可见但缺角色 → 403 FORBIDDEN；
+         OPA 不可用时 **fail closed**（500 INTERNAL_ERROR，不允许放行）。
+      3. 双跑：`NEXUS_OPA_MODE=off` 时退化为 M1 的本地实现（便于离线开发），默认 on。
+    acceptance:
+      - id: AC1
+        given: 'P1–P5 的正反用例（每组 2 条）'
+        when: '`opa test deploy/opa` 与 gateway 集成测试各跑一遍'
+        then: '10 条语义一致；跨机构读取一律 deny（P1 对 platform_admin 也 deny）'
+      - id: AC2
+        given: 'analyst 访问其他项目组的项目'
+        when: 'GET /api/v1/projects/{id}'
+        then: '404 PROJECT_NOT_FOUND（不泄露存在性），audit_logs 记 result=denied'
+      - id: AC3
+        given: 'restricted 项目 + 不在复核人名单的 reviewer'
+        when: '读取项目内容'
+        then: '404；名单内的 reviewer → 200'
+      - id: AC4
+        given: '底稿导出批准'
+        when: '本项目 analyst 兼 reviewer 调用 approve'
+        then: '403 SELF_REVIEW_FORBIDDEN（四眼原则），OPA 与 gateway 两层都拦'
+      - id: AC5
+        given: 'OPA 进程不可用'
+        when: '任意受保护请求'
+        then: '500 INTERNAL_ERROR（fail closed），不返回 200'
+    edge_cases:
+      - token 里 groups 为空的分析师 → 只能看自己创建的项目？不：一律 404（P2 不满足）
+      - platform_admin 访问项目内容 → 404（P1），但 /system/* 与 /org/audit-logs(平台) 允许
+      - reviewer 同时是 org_admin：P4 仍要求不是 analyst/创建者
+      - OPA 返回格式异常（缺 allow 字段）→ 视为 deny
+    tests:
+      - services/gateway/tests/unit/test_authz_opa.py
+      - services/gateway/tests/integration/test_abac_p1_p5.py
+
+  - id: T51
+    title: graph 跨公司穿透、实体搜索与 UBO 图计算
+    wave: 8
+    complexity: 8
+    risk: high
+    depends_on: [T31]
+    owned_paths:
+      - services/graph/src/nexus_graph/app.py
+      - services/graph/src/nexus_graph/routers/entities.py
+      - services/graph/src/nexus_graph/service/cross_issuer.py
+      - services/graph/src/nexus_graph/service/entity_search.py
+      - services/graph/src/nexus_graph/service/ubo_graph.py
+      - services/graph/tests/unit/test_cross_issuer.py
+      - services/graph/tests/unit/test_entity_search.py
+      - services/graph/tests/unit/test_ubo_graph.py
+    refs:
+      - contracts/internal.yaml
+      - planning/spec.md
+      - planning/data-model.md
+      - planning/plan-m2m4.md
+    description: |
+      1. `cross_issuer.find_issuers(query)`：从给定实体出发做 k 跳（默认 3、最大 5）无向遍历，命中所有
+         `projects.issuer_entity_id`，返回 IssuerPath（project_id、issuer、hops、path）。只含
+         `org_id IN ('public', <org>)`；已软删除项目排除（边界条件 15）；同一发行人取最短路径；
+         pg_snapshot 降级时 max_hops 截到 2 并标 truncated（L3）。
+      2. `entity_search.search(q, kind, limit)`：先按 uscc/lei/hk_cr_no 精确命中，再按别名表 + 名称模糊
+         （rapidfuzz ≥ 70）排序；返回 EntityRef。**不自动合并**同名实体（D11）。
+      3. `ubo_graph.compute(query)`：从 root 沿 HOLDS 反向遍历（持股方 → 被持股方），路径比例相乘、
+         同一自然人求和、环形持股检测（访问过的实体再次出现即截断并置 cycles_truncated=true）、
+         某一层查不到股东时置 incomplete=true 但保留已算出部分；返回 UboGraphResult。
+      实现 `POST /internal/graph/cross-issuers`、`GET /internal/graph/entities/search`、
+         `POST /internal/graph/projects/{id}/ubo`，在 app.py 注册。
+    acceptance:
+      - id: AC1
+        given: '一个实体同时关联 3 家发行人，其中一条路径 2 跳、其余 4 跳'
+        when: 'max_hops=3'
+        then: '返回 2 跳的那家（含 path），4 跳的被排除；truncated=false'
+      - id: AC2
+        given: '另一机构的私有边'
+        when: '用本机构身份查询'
+        then: '结果里不出现（AC2 of US-09）'
+      - id: AC3
+        given: 'A 持 B 60%、B 持 A 40%、C 是外部自然人持 A 30%'
+        when: 'compute(root=A)'
+        then: '返回 C 30%；cycles_truncated=true；不重复累加环上的比例'
+      - id: AC4
+        given: '股权链第 2 层缺失'
+        when: 'compute()'
+        then: 'incomplete=true，已算出的第 1 层比例照常返回'
+      - id: AC5
+        given: '实体已软删除的项目'
+        when: 'find_issuers'
+        then: '不返回该项目'
+    edge_cases:
+      - root 本身是发行人 → 返回自身 0 跳（或空？按 plan：返回自身，hops=0）
+      - 同名实体两条候选 → search 返回两条，不合并
+      - max_hops 越界（0/6）→ 422
+      - 路径含弱关系时默认不经过（include_weak=false）
+    tests:
+      - services/graph/tests/unit/test_cross_issuer.py
+      - services/graph/tests/unit/test_entity_search.py
+      - services/graph/tests/unit/test_ubo_graph.py
+
+  - id: T52
+    title: registry 企查查 MCP、AKShare 层与额度管理（无 key 时降级不报错）
+    wave: 8
+    complexity: 7
+    risk: high
+    depends_on: [T31, T38, T65]
+    owned_paths:
+      - services/registry/src/nexus_registry/app.py
+      - services/registry/src/nexus_registry/routers/search.py
+      - services/registry/src/nexus_registry/routers/quota.py
+      - services/registry/src/nexus_registry/providers/qcc.py
+      - services/registry/src/nexus_registry/providers/akshare.py
+      - services/registry/src/nexus_registry/providers/quota.py
+      - services/registry/tests/unit/test_provider_qcc.py
+      - services/registry/tests/unit/test_provider_akshare.py
+      - services/registry/tests/unit/test_quota.py
+    refs:
+      - planning/spec.md
+      - services/registry/tests/fixtures/akshare/README.md
+      - services/registry/tests/fixtures/akshare/real_top10_holders_600519_2025H1.json
+      - contracts/internal.yaml
+      - contracts/types/registry.schema.json
+    description: |
+      1. `providers/qcc.py`：企查查 Agent MCP 客户端（`agent.qcc.com`，Bearer `settings.qcc_api_key`）。
+         只查候选实体（US-05 AC1），fact_kinds → MCP tool 映射：basic/shareholder/officer/investment/change_record。
+         **没有 key 时** `available=False`，lookup 返回 skipped(reason=disabled) 且不抛异常（不打印 key）。
+         每日额度 Redis `quota:qcc:<yyyymmdd>` + 每分钟令牌桶（settings.qcc_rate_per_min）；
+         额度用尽 → skipped(quota_exhausted)、`degrade.note(2, "qcc_mcp")`、写 provider_calls(quota_exhausted)，
+         流程继续（US-05 AC3）。
+      2. `providers/akshare.py`：不 import akshare（不在锁文件里），直接调
+         `datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_F10_EH_FREEHOLDERS...`
+         （与 AKShare 的 `stock_gdfx_top_10_em` 同源，见 fixture README）。只对已上市 A 股；
+         ratio 除以 100；分页取全；`success != true` → skipped(error) 不失败任务。
+         测试用录制响应（respx）。
+      3. `providers/quota.py`：Redis 计数 + `provider_quota_days` 持久化（每天首次写一行 upsert，used 递增），
+         `remaining(provider, org_id)` 返回剩余与 reset 时间；`GET /internal/registry/quota` 汇总。
+      4. `routers/search.py`：`POST /internal/registry/search` → 按名称/uscc 在数据链上定位（cache → qcc → akshare
+         → gleif），返回候选（**不自动选**，UC-2 异常）。app.py 注册两个新 router。
+    acceptance:
+      - id: AC1
+        given: '没有配置 qcc_api_key'
+        when: 'lookup(实体, [basic, shareholder])'
+        then: '结果里 qcc_mcp 为 skipped(disabled)，其余层照常返回，不抛异常、日志里没有 key'
+      - id: AC2
+        given: '当日额度已用尽'
+        when: 'lookup'
+        then: 'skipped(quota_exhausted)，degrade level ≥ 2，provider_calls 有一条 quota_exhausted，任务不失败'
+      - id: AC3
+        given: 'fixtures 里的茅台十大股东真实响应'
+        when: 'akshare.lookup(600519)'
+        then: '10 条 shareholder draft，ratio 已除以 100，HOLDER_NAME 保留全称'
+      - id: AC4
+        given: '同一实体 30 天内已查过（registry_facts.valid_until > now）'
+        when: 'lookup（force_refresh=false）'
+        then: '直接返回缓存，不调用付费 provider（US-05 AC4）'
+      - id: AC5
+        given: 'GET /internal/registry/quota'
+        when: '查询'
+        then: '返回 qcc_mcp/akshare/gleif 的 remaining/quota/reset_at，qcc 剩余 < 20% 时 degraded=true'
+    edge_cases:
+      - qcc 返回 401/403（key 失效）→ skipped(error) + 告警指标，不重试到爆
+      - AKShare 源返回 success=false → skipped(error)，不写半条事实
+      - 额度 Redis 不可用 → 退化为进程内计数并 degrade.note(2)
+      - 港股/非上市实体请求 akshare → skipped(not_applicable)
+    tests:
+      - services/registry/tests/unit/test_provider_qcc.py
+      - services/registry/tests/unit/test_provider_akshare.py
+      - services/registry/tests/unit/test_quota.py
+
+  - id: T53
+    title: vault 服务：私有资料上传、银行流水标准化、保留期清理
+    wave: 8
+    complexity: 9
+    risk: high
+    depends_on: [T31]
+    owned_paths:
+      - services/vault/
+    refs:
+      - planning/spec.md
+      - planning/data-model-m2m4.md
+      - contracts/openapi.yaml
+      - contracts/internal.yaml
+      - contracts/tasks.yaml
+      - contracts/types/registry.schema.json
+    description: |
+      实现 vault 服务（services/vault 整个目录，含 app.py、routers、service、repo、tasks.py、prompts）：
+      1. 上传：`POST /internal/vault/uploads` 登记批次与文件（文件已由 gateway 写入
+         `private-<org_id>` 桶；vault 校验 sha256、写 documents(source=upload, retention_until)、
+         project_documents、upload_batches）；投递 `vault.import_document`。
+      2. 流水标准化：
+         - `POST /internal/vault/bank/imports`：已知银行格式（`bank_statement_mappings` 的内置模板， 见 `services/vault/src/nexus_vault/mappings/*.yaml`：工行/建行/招行的列名、日期格式、借贷分列） 直接建 `bank_imports`；未知格式用 `complete_json(purpose="map_columns")` 建议映射， status=proposed，**必须用户确认**（US-24 AC2）。
+         - `POST /internal/vault/bank/imports/{id}/confirm`：写 bank_accounts（account_no 用 `nexus_common.crypto.encrypt`、account_no_hash 用 hmac_hash、last4）、批量插 bank_transactions （单事务；失败整体回滚 + status=failed），余额连续性校验（上一行 balance ± amount = 本行 balance， 不连续标 balance_ok=false 并计数，不丢弃），内部转账配对（按金额、时间、对手方账号 hash 配对， 写 paired_txn_id，边界条件 19）。
+         - 日期格式混杂（2024/1/5、20240105、2024年1月5日）、金额千分位/负号/全角 → 统一解析（Decimal，
+           不用 float）。
+      3. `vault.import_document` 任务：bank_statement → 上面两步的前半段（propose）；contract/visit_record/
+         confirmation → 投递 `extract.extract_private_document`；全程 data_class=private（本地模型），
+         本地不可用抛 LOCAL_MODEL_UNAVAILABLE（不回退云端）。
+      4. `vault.purge_expired` 任务：按 retention_until 物理删除 MinIO 原件 + 软删除派生行 + 写 audit_logs。
+      5. `GET /internal/vault/...` 的读接口由 gateway 直接用 repository 读（A6），vault 只暴露写接口。
+    acceptance:
+      - id: AC1
+        given: '一个 xlsx 流水（内置招行模板）'
+        when: 'POST bank/imports'
+        then: 'status=confirmed 之前不动；返回 mapping_id；confirm 后 status=imported，row_count 正确'
+      - id: AC2
+        given: '未知格式的 csv'
+        when: 'POST bank/imports'
+        then: 'status=proposed，proposed_mapping 有 txn_at/amount/counterparty_name，未导入任何交易'
+      - id: AC3
+        given: '余额不连续 3 行'
+        when: 'confirm'
+        then: '全部导入，balance_breaks=3，对应行 balance_ok=false'
+      - id: AC4
+        given: '同一笔内部转账出现在两个账户'
+        when: 'import 两个文件'
+        then: '两条交易配对（paired_txn_id 互指），PV-01 统计时不重复计入'
+      - id: AC5
+        given: '未开启 allow_cloud_llm_for_private 且本地模型不可用'
+        when: 'vault.import_document（contract）'
+        then: '抛 LOCAL_MODEL_UNAVAILABLE，批次 status=failed，不调用 DeepSeek'
+      - id: AC6
+        given: '一个超过 retention_until 的私有文档'
+        when: 'vault.purge_expired(dry_run=false)'
+        then: 'MinIO 对象删除、派生行软删除、审计日志一条、physical_deleted_at 有值'
+    edge_cases:
+      - 上传同名不同内容文件 → 各自独立（sha256 不同）
+      - 同一 document 重复导入 → 软删除旧导入及其交易，新建（部分唯一索引兜底）
+      - 账号只在库里加密：断言 bank_accounts.account_no_enc 不含明文，account_last4 正确
+      - 流水中出现空行/合计行/页脚 → 跳过并记录 row_count 不含它们
+      - 日期无法解析的行 → 该行进 error 列表，整批回滚（不写半批）
+    tests:
+      - services/vault/tests/unit/test_bank_standardize.py
+      - services/vault/tests/unit/test_upload_batch.py
+      - services/vault/tests/integration/test_bank_import.py
+
+  - id: T54
+    title: extract-worker 私有资料抽取（合同、走访、函证，扫描件 fuzzy 校验）
+    wave: 8
+    complexity: 6
+    risk: medium
+    depends_on: [T31, T67]
+    owned_paths:
+      - services/extract_worker/src/nexus_extract_worker/tasks.py
+      - services/extract_worker/src/nexus_extract_worker/tasks_private.py
+      - services/extract_worker/src/nexus_extract_worker/repo/private.py
+      - services/extract_worker/src/nexus_extract_worker/prompts/private/
+      - services/extract_worker/tests/unit/test_extract_private.py
+    refs:
+      - planning/spec.md
+      - contracts/tasks.yaml
+      - contracts/types/facts.schema.json
+      - planning/plan-m2m4.md
+    description: |
+      实现 `extract.extract_private_document`（在 tasks.py 注册）：
+        - contract → facts.kind=contract_term（对方、标的、单价、结算方式、信用期、交付方式、签署日期、签署人）
+        - visit_record → visit_record（走访日期、地点、受访人姓名职务、关键陈述）
+        - confirmation → confirmation（函证对象、金额、期间、回函结论、差异说明）
+      prompt 放 `prompts/private/<kind>.v1.md`；抽取走 `complete_json(purpose="extract", data_class=private)`
+      （只本地模型）；引用校验复用 T11 的 verify_quote（OCR 页启用 fuzzy），扫描件 `verified_fuzzy` 参与规则。
+      每条事实写 extraction_runs（model_version_id 取本地模型）、facts（org_id = 文档 org_id，平台会话禁止）。
+    acceptance:
+      - id: AC1
+        given: '一份合同 PDF（文本层）'
+        when: 'extract_private_document'
+        then: '抽出 contract_term 且 payload 通过 facts.schema.json#/$defs/contract_term 校验， counterparty_name/subject/credit_days/signed_on 与金标准一致'
+      - id: AC2
+        given: '一份扫描版走访记录'
+        when: '抽取'
+        then: '引用相似度 ≥ 0.90 的事实标 verified_fuzzy，< 0.90 的标 unverified 且不参与规则'
+      - id: AC3
+        given: '函证 PDF'
+        when: '抽取'
+        then: '输出 confirmation 事实，reply_status 与 exception_text 正确'
+      - id: AC4
+        given: '本地模型不可用'
+        when: '抽取'
+        then: '抛 LOCAL_MODEL_UNAVAILABLE（任务等待/重试），绝不请求 DeepSeek'
+    edge_cases:
+      - 合同缺签署日期 → 该字段缺省，不编造（其它字段照常）
+      - 一页里有 3 份合同 → 按最小可信单元切分，每份一条事实
+      - OCR 低置信度页（< 0.80）的事实照常落库但标 unverified，不参与规则
+      - 抽取结果为空 → 写 extraction_runs status=succeeded 且 facts_total=0（不是失败）
+    tests:
+      - services/extract_worker/tests/unit/test_extract_private.py
+
+  - id: T55
+    title: parse-worker 扫描页 OCR 链（MinerU → Docling + EasyOCR）与置信度标注
+    wave: 8
+    complexity: 7
+    risk: high
+    depends_on: [T31]
+    owned_paths:
+      - services/parse_worker/src/nexus_parse_worker/tasks.py
+      - services/parse_worker/src/nexus_parse_worker/service/ocr.py
+      - services/parse_worker/src/nexus_parse_worker/repo/ocr.py
+      - services/parse_worker/tests/unit/test_ocr.py
+      - services/parse_worker/tests/unit/test_ocr_chain_fallback.py
+    refs:
+      - planning/spec.md
+      - planning/data-model-m2m4.md
+      - contracts/tasks.yaml
+      - services/parse_worker/README.md
+    description: |
+      在 tasks.py 的解析流程里接入 OCR 链（只对"无文本层且含图像"或文本字符数低于阈值的页）：
+        MinerU OCR 模式（`settings.mineru_url`，熔断器 mineru）→ Docling + EasyOCR（容器内，MPS 不可用时 CPU）
+        → 都失败标 needs_manual。每页每次尝试写 `ocr_runs`（engine、status、confidence、duration_ms、
+        table_structure_ok、error），最终结果写 pages.text_source=ocr / ocr_engine / ocr_confidence /
+        status（ok / low_confidence / needs_manual）/ ocr_chain（尝试链）。
+      低置信度阈值 `settings.ocr_confidence_threshold`（默认 0.80）：低于阈值 → low_confidence，抽取不参与规则。
+      表格结构校验：OCR 输出的表格列数一致性，不一致 → structure_ok=false 且该页 low_confidence（边界条件 20）。
+      parse 任务返回值补 ocr_pages / ocr_low_confidence / ocr_failed（契约已加可选字段，version 不变）。
+    acceptance:
+      - id: AC1
+        given: '一页无文本层、含图像的 PDF'
+        when: 'parse'
+        then: '走 OCR，text_source=ocr、ocr_engine=mineru、有 ocr_confidence，页 status=ok（≥ 阈值时）'
+      - id: AC2
+        given: 'MinerU 不可用（熔断）'
+        when: 'parse'
+        then: '自动走 Docling + EasyOCR，ocr_engine=easyocr，两次尝试都在 ocr_runs 里'
+      - id: AC3
+        given: 'OCR 平均置信度 0.62'
+        when: 'parse'
+        then: '页 status=low_confidence，返回的 ocr_low_confidence 计数正确'
+      - id: AC4
+        given: 'OCR 链全部失败'
+        when: 'parse'
+        then: '页 status=needs_manual，其余页继续，parse_status=partial（不是 failed）'
+      - id: AC5
+        given: 'OCR 表格列数不一致'
+        when: 'parse'
+        then: 'structure_ok=false 且该页低置信度'
+    edge_cases:
+      - 有文本层但字符数 < 20 且无图像 → 不走 OCR（避免误判封面页）
+      - MinerU 返回超时（read 60s）→ 计入 ocr_runs(error=timeout) 后降级
+      - 已 parsed 的文档重复 parse → 不重复 OCR（幂等），ocr_runs 不重复插入（唯一索引）
+    tests:
+      - services/parse_worker/tests/unit/test_ocr.py
+      - services/parse_worker/tests/unit/test_ocr_chain_fallback.py
+
+  - id: T56
+    title: agent 底稿包组装（sac_ipo / cicpa_1323 渲染、manifest、叙述引用复验）与机构模板校验
+    wave: 8
+    complexity: 9
+    risk: high
+    depends_on: [T31, T39]
+    owned_paths:
+      - services/agent/src/nexus_agent/service/exports.py
+      - services/agent/src/nexus_agent/service/manifest.py
+      - services/agent/src/nexus_agent/service/templates.py
+      - services/agent/src/nexus_agent/routers/exports.py
+      - services/agent/src/nexus_agent/routers/templates.py
+      - services/agent/src/nexus_agent/prompts/draft/
+      - services/agent/tests/unit/test_exports.py
+      - services/agent/tests/unit/test_templates.py
+    refs:
+      - planning/spec.md
+      - contracts/openapi.yaml
+      - contracts/internal.yaml
+      - planning/plan-m2m4.md
+    description: |
+      1. `service/exports.build_export(project, export, template)`：
+         - 逐目录项生成：表格/图由程序生成（xlsx/docx，关系图用 PNG，不经 LLM）；叙述用
+           `complete_json(purpose="draft")`，输入只限已确认红旗（review_status=confirmed）和 verified 事实，
+           输出按句拆开逐字复验（复用 extract_worker 的 verify_quote 逻辑，抽到 nexus_common 之外的本地实现
+           或直接调用其纯函数），不通过的句子删除并计入 `dropped_sentences`（写入导出日志）。
+         - 每个目录项写一行 `export_items`：generated（object_key + sha256）/ manual_required（reason）/
+           not_applicable（reason）。5-12 节全部条目必须存在（US-10 AC1、SC-7）。
+         - 打包成 zip 上传 `exports-<org_id>`，写 exports(object_key, manifest, manifest_sha256,
+           item_counts, template_version, degraded_level) → status=awaiting_approval。
+         - `service/manifest.py`：构造 manifest.json（files[] 的 path/sha256/bytes、generated_at、 template_code/version、rule_set_versions、degraded_level、items[]），并实现 `verify_manifest(zip_bytes, manifest) -> list[str]`（复验命令用）。
+      2. `service/templates.validate(...)`：docxtpl 解析 docx 占位符，与 mapping.yaml 的 items 对齐，
+         逐项错误；通过后写 dd_templates(status=validated, version=自增, placeholders)。
+      3. routers：`POST /internal/agent/projects/{id}/exports`、`POST /internal/agent/templates`。
+         **不修改 app.py / tasks.py**（T63 统一注册）。
+    acceptance:
+      - id: AC1
+        given: 'reviewing 完成、红旗全部确认的项目 + sac_ipo 模板'
+        when: 'build_export'
+        then: 'zip 里有 00_目录.docx、5-12-1-1、5-12-1-2、5-12-14 全部子项、evidence/、manifest.json； export_items 覆盖 mapping.yaml 的每个 code（无遗漏、无重复）'
+      - id: AC2
+        given: '一个系统无法生成的条目（例如没有上传流水 → 3-8 节）'
+        when: 'build_export'
+        then: '该条 status=manual_required 且 reason 写明"需上传银行流水"，目录里仍存在该条目'
+      - id: AC3
+        given: 'manifest.json'
+        when: 'verify_manifest(zip, manifest)'
+        then: '返回空列表；篡改任一字后返回该文件路径'
+      - id: AC4
+        given: '叙述里有一句引用与原文不符'
+        when: 'build_export'
+        then: '该句被删除，dropped_sentences 计数 +1，其余句子保留'
+      - id: AC5
+        given: '上传的 docx 有未映射占位符'
+        when: 'validate'
+        then: '返回逐项错误（placeholder + message），不写 dd_templates'
+    edge_cases:
+      - 0 条红旗（全部驳回）→ 5-12-14 各条目写"经核查未发现"+ 复核理由，不写空白（UC-1 E5）
+      - degarded_level 取本轮最高值写进 manifest 与 exports
+      - 私有资料未开启云端模型时叙述走本地模型；本地不可用 → 导出 failed + LOCAL_MODEL_UNAVAILABLE
+      - 同一项目并发两次 build → 第二次 409 PIPELINE_RUNNING
+    tests:
+      - services/agent/tests/unit/test_exports.py
+      - services/agent/tests/unit/test_templates.py
+
+  - id: T57
+    title: rules kyb_ubo 引擎与 UBO 结果持久化（KYB 项目，含 E6 结构）
+    wave: 8
+    complexity: 7
+    risk: high
+    depends_on: [T31, T37, T67]
+    owned_paths:
+      - services/rules/src/nexus_rules/app.py
+      - services/rules/src/nexus_rules/routers/ubo.py
+      - services/rules/src/nexus_rules/service/ubo_engine.py
+      - services/rules/tests/unit/test_ubo_engine.py
+      - services/rules/tests/integration/test_ubo_api.py
+    refs:
+      - contracts/internal.yaml
+      - contracts/rulesets/kyb_ubo.yaml
+      - planning/data-model-m2m4.md
+      - planning/spec.md
+    description: |
+      1. `service/ubo_engine.compute(project, entity, rule_set)`：调用 graph 的 `/internal/graph/projects/{id}/ubo`
+         拿穿透结果（GraphPort 扩展方法 `compute_ubo`，测试用假实现），再按 kyb_ubo 规则集做：
+         KYB-01 合计 ≥ 25% 的自然人；KYB-02 实际控制（control_arrangement / voting_proxy / concert_party）；
+         KYB-03 无结果时按兜底规则列高级管理人员（标注 senior_management_fallback，证件信息"待客户提供"）。
+         写 ubo_results（upsert，按 project+entity+person+control_type 唯一），标 incomplete / missing_note。
+      2. `POST /internal/rules/ubo`：同步执行并返回 UboRunResult（同时写 rule_runs，rule_set_code=kyb_ubo，
+         coverage 记录数据层次数）。app.py 注册 router。
+      3. 环形持股：结果标注"比例为近似值"（cycles_truncated），不重复累加。
+    acceptance:
+      - id: AC1
+        given: '合成股权结构（A: 自然人甲 26% 直接、乙 10%+15% 两条路径、丙 5%）'
+        when: 'POST /internal/rules/ubo'
+        then: 'owners 只有甲（26%）与乙（25%），丙不在；ratio 为求和后的十进制字符串'
+      - id: AC2
+        given: '存在表决权委托（control_arrangement）'
+        when: '计算'
+        then: 'KYB-02 命中，control_type=voting_proxy，即使持股 < 25%'
+      - id: AC3
+        given: '股权链缺一层、无任何 ≥25% 受益人'
+        when: '计算'
+        then: 'KYB-03 列高管，ubo_results 里每行标"待客户提供"，整体 incomplete=true'
+      - id: AC4
+        given: '环形持股 A↔B'
+        when: '计算'
+        then: '不超时、不重复累加，UboRunResult.cycles_truncated=true'
+      - id: AC5
+        given: '同一项目重复计算两次'
+        when: '第二次'
+        then: 'ubo_results 不重复（upsert），rule_runs 新增一行'
+    edge_cases:
+      - 受益人恰好 25.000000% → 计入（≥ 而非 >）
+      - 同名自然人但 person_entity_id 不同 → 不合并
+      - graph 的 pg_snapshot 降级（L3）→ 结果标 degraded_level=3 且 max_hops 截到 2
+      - 非 kyb 项目调用 → 422（scenario 必须 kyb）
+    tests:
+      - services/rules/tests/unit/test_ubo_engine.py
+      - services/rules/tests/integration/test_ubo_api.py
+
+  - id: T58
+    title: Nacos 降级开关、L0–L4 等级、熔断与限流、故障注入、Prometheus 指标
+    wave: 8
+    complexity: 8
+    risk: high
+    depends_on: [T31, T65]
+    owned_paths:
+      - packages/nexus-common/src/nexus_common/nacos.py
+      - packages/nexus-common/src/nexus_common/degrade.py
+      - packages/nexus-common/src/nexus_common/observability/metrics.py
+      - scripts/fault_injection.py
+      - packages/nexus-common/tests/unit/test_nacos.py
+      - packages/nexus-common/tests/unit/test_degrade_levels.py
+      - packages/nexus-common/tests/unit/test_fault_injection.py
+    refs:
+      - planning/spec.md
+      - planning/architecture.md
+      - contracts/openapi.yaml
+      - planning/plan-m2m4.md
+    description: |
+      1. `nexus_common.nacos`：Nacos 2.x 配置客户端（`/nacos/v1/cs/configs` 长轮询，30 秒内生效，
+         `settings.nacos_url/username/password/namespace/degrade_poll_interval_s`）。读的键：
+         `degrade.level`、`degrade.level.<org>`、`llm.route.<purpose>`、`rule.thresholds.<code>`、
+         `rate_limit.<scope>`、`breaker.<name>`；不可用时回退 Redis/默认值并 `note(0, ...)` + 指标。
+         变更写 config_changes（old/new/actor/source=nacos）。
+      2. `nexus_common.degrade`：`current_level(org_id)` 改为 max(Nacos 全局、Nacos 机构、Redis 手动、熔断自动)；
+         `note(level, reason)` 累积并写 degrade_events（任务结束时统一 flush），计数
+         `nexus_degrade_events_total`；L0–L4 的语义与 spec 17.3 一致（L1 关 reranker、L2 跳企查查、
+         L3 本地模型 + PG 边表、L4 暂停生成类）。
+      3. `observability/metrics.py`：补 `nexus_provider_quota_remaining`、`nexus_celery_queue_depth`
+         （由 worker 定时采集）、`nexus_breaker_state`（已有则复用）；不得与已有指标重名。
+         熔断器仍在 resilience，只把 fail_max/reset_timeout 改成从 Nacos 读（带缓存）。
+      4. `scripts/fault_injection.py`：CLI（`--component --mode --duration`）+ 读 `fault_injections` 表生效；
+         **边界**：main 上已有 T92（`scripts/chaos/`，docker 级演练：停容器/慢网络/杀 worker + 报告），
+         本任务负责**应用内**的注入开关（表 + `assert_component()` + 降级等级），两者互补不重复；
+         T92 的场景直接复用本任务的 `fault_injections` 记录，不再各写一套；
+         `nexus_common.http.client()` 与各 provider 在发请求前查注入状态（off → 立即 TransientError；
+         timeout → 强制超时；error → 500；slow → 延迟）。
+    acceptance:
+      - id: AC1
+        given: 'Nacos 里把 degrade.level 改为 3'
+        when: '30 秒内读取 current_level(org)'
+        then: '返回 3，degrade_events 有一条 trigger=manual 的记录'
+      - id: AC2
+        given: 'Nacos 不可用'
+        when: '任何读取'
+        then: '回退到 Redis/默认值，不抛异常，指标里能看出降级'
+      - id: AC3
+        given: '注入 deepseek=off（60 秒）'
+        when: '抽取任务运行'
+        then: '抛 TransientError → 切本地 vLLM（L3），red flag/degrade 记录正确；60 秒后自动恢复'
+      - id: AC4
+        given: '注入 neo4j=circuit_open'
+        when: '规则运行'
+        then: 'graph 用 pg_snapshot（≤2 跳），rule_runs.graph_backend=pg_snapshot，degraded_level=3'
+      - id: AC5
+        given: 'Prometheus 抓取 /metrics'
+        when: '抓取'
+        then: '有 nexus_degrade_events_total、nexus_breaker_state、nexus_provider_quota_remaining， 与已有指标不重名'
+    edge_cases:
+      - Nacos 长轮询超时（30s）不阻塞启动：后台线程 + 首次失败用默认值
+      - 手动等级 L4 时仍允许查看已有结果与规则判定（不阻断读接口）
+      - 故障注入表里的记录过期（active_until < now）立即失效，无需清理
+      - 同一组件同时手动 L2 与自动熔断 → 取较高等级并两个原因都记
+    tests:
+      - packages/nexus-common/tests/unit/test_nacos.py
+      - packages/nexus-common/tests/unit/test_degrade_levels.py
+      - packages/nexus-common/tests/unit/test_fault_injection.py
+
+  - id: T59
+    title: gateway M2–M4 路由（底稿、模板、上传、流水、问答、KYB、机构设置、系统、评测）+ 入口限流
+    wave: 8
+    complexity: 9
+    risk: high
+    depends_on: [T31, T32, T67]
+    owned_paths:
+      - services/gateway/src/nexus_gateway/app.py
+      - services/gateway/src/nexus_gateway/middleware.py
+      - services/gateway/src/nexus_gateway/routers/exports.py
+      - services/gateway/src/nexus_gateway/routers/templates.py
+      - services/gateway/src/nexus_gateway/routers/uploads.py
+      - services/gateway/src/nexus_gateway/routers/bank.py
+      - services/gateway/src/nexus_gateway/routers/qa.py
+      - services/gateway/src/nexus_gateway/routers/kyb.py
+      - services/gateway/src/nexus_gateway/routers/entities.py
+      - services/gateway/src/nexus_gateway/routers/org.py
+      - services/gateway/src/nexus_gateway/routers/system.py
+      - services/gateway/src/nexus_gateway/routers/eval.py
+      - services/gateway/tests/unit/test_m2m4_routes.py
+      - services/gateway/tests/integration/test_ops_api.py
+    refs:
+      - contracts/openapi.yaml
+      - contracts/internal.yaml
+      - planning/plan-m2m4.md
+      - planning/data-model-m2m4.md
+    description: |
+      实现 contracts/openapi.yaml 里 M2–M4 的全部新路由（operationId 必须逐字一致）：
+        exports（列表/创建/详情/批准/manifest）、templates（列表/上传/详情/删除）、uploads（批次列表/上传/详情）、
+        bank（导入列表/详情/确认/交易明细）、qa（会话/消息/提问）、kyb（创建项目/UBO 查询/重算）、
+        entities（搜索/跨公司穿透）、org（设置读改/审计日志）、system（降级/模型/路由/故障注入）、eval（列表/触发/详情/汇总）。
+      规则：
+        - 写操作走所属服务（vault/agent/rules）；只读查询可以直接用 repository（A6）。
+        - 子资源归属一律 load_in_project（T13），越权 404；需要角色的用 authorize（T50 的 OPA 或 off 模式）。
+        - 上传：gateway 校验大小/类型 → 写 MinIO `private-<org_id>`（SSE）→ 调 vault；绝不在 gateway 解密账号。
+        - `middleware.py`：入口限流（机构/用户/路由三维度，`rate_limit()` + 429 + Retry-After）， 幂等键 `X-Request-ID`，OPA 调用失败 fail closed。
+        - app.py 注册全部新 router（本任务独占该文件）。
+    acceptance:
+      - id: AC1
+        given: 'openapi.yaml 的每个 M2–M4 operationId'
+        when: '对比 app.routes'
+        then: '一一存在（测试遍历契约，缺一个就失败）'
+      - id: AC2
+        given: '其他机构/其他项目组的 project_id'
+        when: '调用任一新路由'
+        then: '404 PROJECT_NOT_FOUND；audit_logs 记 denied'
+      - id: AC3
+        given: '上传一个 120 MiB 的 pdf'
+        when: 'POST /projects/{id}/uploads'
+        then: '413 FILE_TOO_LARGE；MinIO 里没有残留对象'
+      - id: AC4
+        given: '同一机构超过入口限额'
+        when: '连续请求'
+        then: '429 + Retry-After；其他机构不受影响（US-21 AC2）'
+      - id: AC5
+        given: '批准导出'
+        when: 'analyst 调用'
+        then: '403 FORBIDDEN；名单内 reviewer 调用 → 200 并写 reviews'
+    edge_cases:
+      - 上传文件名含路径分隔符/超长 → 只保留 basename，超长截断到 200 字
+      - multipart 缺文件 → 422 VALIDATION_ERROR
+      - eval 路由只有 platform_admin 可用；org_admin 访问 → 403
+      - /system/fault-injections 只 platform_admin；缺 MODEL_VERSION_NOT_FOUND 时按契约 404
+    tests:
+      - services/gateway/tests/unit/test_m2m4_routes.py
+      - services/gateway/tests/integration/test_ops_api.py
+      - services/gateway/tests/unit/test_planner_openapi.py
+
+  - id: T60
+    title: 港股（HKEXnews）采集器与 14A/基石所需文档分类
+    wave: 8
+    complexity: 6
+    risk: high
+    depends_on: [T36]
+    owned_paths:
+      - services/ingest/src/nexus_ingest/adapters/hkex.py
+      - services/ingest/tests/unit/test_adapters_hkex.py
+    refs:
+      - services/ingest/tests/fixtures/hkex/README.md
+      - services/ingest/tests/fixtures/hkex/real_appactive_sehk_c.json
+      - services/ingest/tests/fixtures/hkex/real_prefix_02513.json
+      - planning/spec.md
+      - contracts/internal.yaml
+    description: |
+      实现 `HkexCollector`（不要在 adapters/__init__.py 里登记 —— T36 已改成按模块名动态发现）：
+        - `search(q, page, size)`：拉 `ncms/json/eds/appactive_app_sehk_c.json`（当日全量申请人 343 条）， 在本地按申请人名子串过滤并分页（接口不支持搜索参数）。`a`=名称、`s`=A/G（主板/GEM）、 `d`=申请日期 DD/MM/YYYY、`id`=内部编号。
+        - `get_issuer(external_ref)`：external_ref 用内部 `id`。
+        - `list_files(external_ref)`：从 `app[].ls[]` 取文件；`nF` 是类别（申請版本/聆訊後資料集/整體協調人公告…）， `nS1/nS2` 是子类别（全文檔案/多檔案），`u1` 是 PDF，`u2` 是多檔案索引 HTML； doc_type 映射：申請版本 → phip（首次呈交）/ prospectus_hk（其后版本）、聆訊後資料集 → phip、 配發結果 → allotment_result、公告 → announcement；下载地址 = `https://www1.hkexnews.hk/app/` + `u1`。
+        - `resolve_stock_id(code)`：`search/prefix.do?&callback=callback&lang=EN&type=A&name=<code>&market=SEHK`， 剥 JSONP 后取 `stockInfo[0].stockId`（配发结果公告按 stockId 查 titleSearchServlet）。
+        - 公告（配发结果）用 titleSearchServlet：参数照 plan-m2m4.md，**空结果**（`result:"[]"`）视为无公告、
+          skipped(not_applicable)，不抛错（fixture README 记录了这一真实响应）。
+    acceptance:
+      - id: AC1
+        given: 'fixtures 的 appactive 真实响应'
+        when: 'search("思卓", 1, 10)'
+        then: '返回 1 条，external_ref=107796，board=hk_main，audit_status 含"申請版本"'
+      - id: AC2
+        given: '同一响应'
+        when: 'list_files("107796")'
+        then: '2 个文件，URL 以 https://www1.hkexnews.hk/app/sehk/2025/107796/documents/ 开头， 类别含 整體協調人公告－委任 与 申請版本（第一次呈交）'
+      - id: AC3
+        given: 'prefix.do 真实响应'
+        when: 'resolve_stock_id("02513")'
+        then: '返回 1000286748（取 code 完全匹配的那条，忽略 25137 这种衍生代码）'
+      - id: AC4
+        given: 'titleSearchServlet 返回 `{"result":"[]","recordCnt":0,...}`'
+        when: '查配发结果'
+        then: '返回空列表且 skipped(not_applicable)，任务不失败'
+    edge_cases:
+      - '`ls[]` 里缺 u1（只有 u2 多檔案索引）→ 该条跳过并记 missing(unsupported_type)'
+      - 同一申请人的多个版本（申請版本第 1/2/3 次呈交）按 d 排序，最新的作为 prospectus_hk
+      - GEM（s=G）→ board=hk_main 仍为 hk_main？不：GEM 标 main 但 board=hk_main（契约只有 hk_main 一个港股板块）
+      - 响应字段是繁体中文，关键词匹配要同时认"申請/聆訊/配發"
+    tests:
+      - services/ingest/tests/unit/test_adapters_hkex.py
+
+  - id: T61
+    title: 评测执行器 E1–E10（harness、指标、写 eval_runs/eval_cases、E3/E4/E7–E10）
+    wave: 8
+    complexity: 8
+    risk: medium
+    depends_on: [T31, T40, T65]
+    owned_paths:
+      - eval/harness/
+      - eval/scripts/
+      - eval/tests/test_harness.py
+      - services/agent/src/nexus_agent/eval_runner.py
+    refs:
+      - planning/spec.md
+      - planning/plan-m2m4.md
+      - planning/data-model-m2m4.md
+    description: |
+      `eval/harness/` 实现每个 suite 的 runner（纯函数 + 可注入的端口，CI 不联网、不接真 LLM）：
+        E1 关联方识别（召回/精确）、E2 事实抽取（字段级 P/R/F1 + 引用通过率）、E3 实体消解（两两 P/R）、
+        E4 模型对比（同一数据集跑多个 model_version，F1/成本/延迟）、E5 港股基石（逐条核对）、
+        E6 KYB（合成结构已知答案 + GLEIF 真实样本）、E7 降级（故障注入场景表 → 完成率、标注正确率）、
+        E8 限流（解析 JMeter 结果或内置并发脚本，断言按机构 429）、E9 私有资料规则（PV-01～07 的 P/R）、
+        E10 OCR（字符准确率、表格结构正确率）。
+      `services/agent/src/nexus_agent/eval_runner.run_suite(...)`：加载数据集 → 调 runner → 写 eval_runs/metrics
+      与 eval_cases（逐例期望/实际/是否通过）→ 返回指标。指标键与 SC-1～SC-4 对应关系写在 README。
+      `eval/scripts/` 提供 `make eval SUITE=E2 DATASET=2026-10` 的入口与 JSON 报告输出。
+    acceptance:
+      - id: AC1
+        given: 'E2 的数据集（20 条金标准）'
+        when: '用 FakeLLM 的固定输出跑 E2'
+        then: '写出 1 条 eval_runs（metrics 含 precision/recall/f1/quote_pass_rate）与 20 条 eval_cases'
+      - id: AC2
+        given: '同一次运行'
+        when: '篡改一条 actual 使其不等 expected'
+        then: '该 case passed=false，混淆矩阵计数正确'
+      - id: AC3
+        given: 'E3 的 100 对'
+        when: '跑 runner'
+        then: '输出 pairwise precision/recall，且训练/评测公司 scope 无交叉（断言）'
+      - id: AC4
+        given: 'E7 场景表（逐个关闭 Neo4j/DeepSeek/reranker/企查查）'
+        when: '跑 runner'
+        then: '完成率 100%，每条记录降级等级与期望一致（SC-5）'
+      - id: AC5
+        given: 'E10 的 10 页样本'
+        when: '跑 runner'
+        then: '输出字符准确率与表格结构正确率；置信度低的页单独列出'
+    edge_cases:
+      - 数据集 status=pending（还没标注）→ runner 返回 skipped 而不是 0 分
+      - 指标分母为 0（没有负样本）→ 返回 null 并在 note 说明，不返回 0.0
+      - E4 缺 model_version_id → 422/明确错误
+      - 同一 suite 重复运行 → 新 eval_run，不覆盖历史
+    tests:
+      - eval/tests/test_harness.py
+
+  - id: T62
+    title: 案件内问答（改写、主体识别、混合检索、RRF、rerank、引用逐字校验）
+    wave: 8
+    complexity: 8
+    risk: high
+    depends_on: [T31, T32]
+    owned_paths:
+      - services/agent/src/nexus_agent/service/qa.py
+      - services/agent/src/nexus_agent/routers/qa.py
+      - services/agent/src/nexus_agent/prompts/qa/
+      - services/agent/tests/unit/test_qa.py
+    refs:
+      - planning/spec.md
+      - contracts/internal.yaml
+      - contracts/openapi.yaml
+      - planning/data-model-m2m4.md
+    description: |
+      `service/qa.answer(project, session, question)`：
+        1. 改写（结合 Redis 里本会话最近 6 轮，TTL 24h）→ `rewritten_query`；
+        2. 主体识别：实体名/别名匹配 `entities`/`entity_aliases`，链接到图谱实体（`linked_entity_ids`）；
+        3. 路由：事实型问题（"谁持股""金额多少"）先查结构化事实/图谱；描述型走混合检索
+           （BM25 jieba + bge-m3 dense，pgvector，范围限本项目文档）→ RRF 融合（k=60）→
+           bge-reranker-v2-m3 精排（model_server，熔断时降级为纯 RRF，L1）；
+        4. 生成（`complete_json(purpose="qa")`，只允许用检索到的片段）→ 按句拆开逐字校验引用，
+           不通过的句子删除并计入 dropped_sentences；
+        5. 没有证据时 answer 固定为"在本项目资料中未找到依据"（不编造，US-12 AC3）；
+        6. 写 qa_messages（user + assistant 两条），降级等级写入。
+      `routers/qa.py` 只做 HTTP → service（不修改 app.py，T63 注册）。
+    acceptance:
+      - id: AC1
+        given: '项目里 3 个文档切片包含"主要客户"和"关联方"'
+        when: '提问"第一大客户和发行人有关联吗"'
+        then: '回答带 ≥1 条引用（document_id + page），引用逐字在页文本中能找到'
+      - id: AC2
+        given: '模型返回一句引用校验失败的话'
+        when: '回答'
+        then: '该句被删除，dropped_sentences=1，其余句子保留'
+      - id: AC3
+        given: '问题超出本项目资料（如问另一家公司）'
+        when: '提问'
+        then: 'answer = "在本项目资料中未找到依据"，citations 为空，不编造'
+      - id: AC4
+        given: 'reranker 熔断'
+        when: '提问'
+        then: '只用 RRF，degraded_level=1，答案仍然带引用'
+      - id: AC5
+        given: '会话第二轮"它的持股比例是多少"'
+        when: '提问'
+        then: 'rewritten_query 把"它"消解成第一轮的主语（断言改写输出）'
+    edge_cases:
+      - 问题为空/超长 → 422
+      - 项目还没 parsing 完成 → 409 INVALID_PROJECT_STATE
+      - 私有资料的会话在本地模型不可用时 → 503 LOCAL_MODEL_UNAVAILABLE（不回退云端）
+      - 检索无结果但图谱有事实 → 走事实型回答而不是"未找到"
+    tests:
+      - services/agent/tests/unit/test_qa.py
+
+  - id: T63
+    title: agent 接线（app.py 注册 M2–M4 router、tasks.py 注册底稿与评测任务）
+    wave: 9
+    complexity: 3
+    risk: medium
+    depends_on: [T56, T61, T62, T65]
+    owned_paths:
+      - services/agent/src/nexus_agent/app.py
+      - services/agent/src/nexus_agent/tasks.py
+      - services/agent/tests/unit/test_wiring_m2m4.py
+    refs:
+      - contracts/openapi.yaml
+      - contracts/internal.yaml
+      - contracts/tasks.yaml
+      - planning/plan-m2m4.md
+    description: |
+      1. `app.py` 注册 T56（exports/templates）与 T62（qa）的 router，路径与 operationId 照契约。
+      2. `tasks.py` 注册 `agent.draft_export`（调 service/exports）与 `eval.run_suite`
+         （函数体内延迟 import `nexus_agent.eval_runner`，避免模块级循环依赖），签名照 contracts/tasks.yaml。
+      3. 不动 M1 的 agent.run_project / resume_project 行为。
+    acceptance:
+      - id: AC1
+        given: 'contracts/internal.yaml 的 agent 路径'
+        when: '对比 app.routes'
+        then: '全部存在（exports、templates、qa、eval）'
+      - id: AC2
+        given: 'contracts/tasks.yaml 的 agent 任务名'
+        when: '检查 celery app 已注册任务'
+        then: 'agent.draft_export 与 eval.run_suite 都在，参数名与契约一致'
+      - id: AC3
+        given: 'M1 的 20 个接口测试'
+        when: '跑 agent 全部单测'
+        then: '全绿（接线不改变既有行为）'
+    edge_cases:
+      - eval_runner 未安装/导入失败 → 任务失败并记 error_code=internal，不影响其他任务注册
+      - 重复注册同名任务 → 启动即报错（测试断言不会发生）
+    tests:
+      - services/agent/tests/unit/test_wiring_m2m4.py
+
+  # ================================================================== wave 7：契约常量同步（planner_delegate）
+  - id: T65
+    title: 同步 nexus_contracts.constants（新 Celery 任务与熔断器名）
+    wave: 7
+    complexity: 3
+    risk: medium
+    planner_delegate: true
+    depends_on: []
+    owned_paths:
+      - contracts/python/src/nexus_contracts/constants.py
+      - packages/nexus-common/tests/unit/test_contracts_constants.py
+    refs:
+      - contracts/tasks.yaml
+      - contracts/python/src/nexus_contracts/constants.py
+      - planning/architecture.md
+      - planning/plan-m2m4.md
+    description: |
+      `contracts/` 是受保护路径，普通任务不能改；本任务由规划者委托，只动一个文件 + 一个测试：
+      1. `TASK_NAMES` 补 contracts/tasks.yaml 的新任务：
+         `vault.import_document` → vault、`vault.purge_expired` → vault、
+         `extract.extract_private_document` → extract、`agent.draft_export` → agent_control、
+         `eval.run_suite` → agent_control。
+      2. `BREAKER_NAMES` 补 `opa`（T50）、`nacos`（T58）、`akshare`、`gleif`（T52）：
+         `nexus_common.http.client(name)` 与 `resilience.breaker(name)` 只接受这里列出的名字，
+         少一个就会在第一次调用时抛 ValueError。
+      3. `QUEUES` 不用改（vault 已在）。
+    acceptance:
+      - id: AC1
+        given: 'contracts/tasks.yaml 的 tasks 与 nexus_contracts.TASK_NAMES'
+        when: '对比 name → queue'
+        then: 'contracts/tasks.yaml 的每个任务都在 TASK_NAMES 里，且 queue 一致（不多不少）'
+      - id: AC2
+        given: 'BREAKER_NAMES'
+        when: '检查 opa / nacos / akshare / gleif'
+        then: '四个都在；`http.client("opa")` 与 `breaker("nacos")` 不再抛 ValueError'
+      - id: AC3
+        given: 'contracts/tasks.yaml 的 task_key 模板'
+        when: '用 test_task_key.py 的占位符渲染每个新任务'
+        then: '都能渲染，且以 project_id 开头（平台级任务用全零 UUID 占位）'
+    edge_cases:
+      - 新任务名重复（同名两条）→ 测试失败
+      - TASK_NAMES 里有 contracts/tasks.yaml 没有的任务 → 测试失败（反向也要对齐）
+      - 队列名不在 QUEUES 里 → 测试失败（Celery 会静默丢消息）
+    tests:
+      - packages/nexus-common/tests/unit/test_contracts_constants.py
+      - packages/nexus-common/tests/unit/test_task_key.py
+
+  # ================================================================== wave 7：事实类型的第二阶段（planner_delegate）
+  - id: T67
+    title: 事实类型 FactKind 契约扩展（confirmation / connected_transaction / control_arrangement / underwriter）
+    wave: 7
+    complexity: 4
+    risk: medium
+    planner_delegate: true
+    depends_on: []
+    owned_paths:
+      - contracts/openapi.yaml
+      - contracts/ts/api.d.ts
+      - contracts/python/src/nexus_contracts/generated/
+      - contracts/tests/test_m2m4_contracts.py
+      - web/src/pages/facts/index.tsx
+      - web/src/pages/graph/elements.ts
+    refs:
+      - contracts/types/facts.schema.json
+      - contracts/types/llm/extraction.schema.json
+      - planning/plan-m2m4.md
+      - contracts/tests/test_m2m4_contracts.py
+    description: |
+      T30 已经把 4 个新事实类型的 **payload schema、抽取输出 schema、0002 的 facts.kind CHECK** 定好了，
+      但刻意没扩 openapi 的 `FactKind`：M1 的两个页面用 `Record<Schemas["FactKind"], string>` 做中文标签
+      （`web/src/pages/facts/index.tsx`、`web/src/pages/graph/elements.ts`），枚举一扩 `tsc` 就报缺 key，
+      而这两个文件不在 T30 的路径里（T30 改它们会越界）。本任务把这一半补齐：
+
+      1. `contracts/openapi.yaml` 的 `FactKind` 加上 `confirmation`、`connected_transaction`、
+         `control_arrangement`、`underwriter`，去掉临时说明；`Fact.kind` / `listFacts.kind` 自动跟着扩大。
+      2. 运行 `make contracts`，提交生成物（`contracts/python/src/nexus_contracts/generated/*.py`、
+         `contracts/ts/api.d.ts`）。
+      3. 两个页面的 `FACT_KIND_LABELS` 各加 4 条中文标签（函证、港股关连交易、控制安排、承销团），
+         `web/src/pages/facts/index.tsx` 的筛选下拉自动多出 4 项。
+      4. 把 `contracts/tests/test_m2m4_contracts.py` 的 `STAGED_FACT_KINDS` 清空（测试会断言：
+         分阶段表与 openapi 必须互斥 → 扩展完必须删表项）。
+    acceptance:
+      - id: AC1
+        given: 'openapi.yaml 的 FactKind'
+        when: '与 contracts/types/facts.schema.json 的 payload $defs 对比'
+        then: '两边都恰好是 18 个类型（14 个 M1 + 4 个 M2–M4），没有任何分阶段项'
+      - id: AC2
+        given: 'web/src/pages/facts/index.tsx 与 web/src/pages/graph/elements.ts 的 FACT_KIND_LABELS'
+        when: '跑 `npx tsc -b --noEmit`'
+        then: '通过（两张表的 key 集合 = openapi FactKind）'
+      - id: AC3
+        given: 'contracts/tests/test_m2m4_contracts.py 的 STAGED_FACT_KINDS'
+        when: '跑该测试文件'
+        then: 'STAGED_FACT_KINDS 为空，且 test_staged_fact_kinds_have_an_owner_task 仍然通过（空表即通过）'
+      - id: AC4
+        given: 'make contracts'
+        when: '重复运行'
+        then: '生成物不再变化（确定性输出）'
+    edge_cases:
+      - 只改 openapi 不重新生成 → AC2 失败（api.d.ts 还是 14 个）
+      - 只加标签不改 openapi → 测试断言"多出未知键"失败
+      - 忘了清空 STAGED_FACT_KINDS → test_new_fact_kinds_declared_everywhere 的互斥断言失败
+    tests:
+      - contracts/tests/test_m2m4_contracts.py
+
+  # ================================================================== wave 8：港股抽取
+  - id: T66
+    title: 港股招股书事实抽取（underwriter / connected_transaction，14A 与基石所需）
+    wave: 8
+    complexity: 6
+    risk: medium
+    depends_on: [T31, T67]
+    owned_paths:
+      - services/extract_worker/src/nexus_extract_worker/prompts/hk/
+      - services/extract_worker/src/nexus_extract_worker/service/hk_extract.py
+      - services/extract_worker/tests/unit/test_hk_extract.py
+    refs:
+      - planning/spec.md
+      - contracts/types/facts.schema.json
+      - contracts/types/llm/extraction.schema.json
+      - contracts/rulesets/hk_14a.yaml
+      - contracts/rulesets/hk_cornerstone.yaml
+    description: |
+      hk_14a / hk_cornerstone 需要的事实目前没有任务产出：`officer`、`shareholder`、`cornerstone_investor`
+      由 M1 的抽取链覆盖（港股招股书的对应章节 kind 已存在），但下面两类没有：
+        - `underwriter`：承销团（保荐人 / 整体协调人 / 账簿管理人 / 牵头经办人 / 包销商）——HKC-01 的目标侧；
+        - `connected_transaction`：招股书「關連交易」章节的披露（对方、类型、期间、金额、年度上限、豁免条款）
+          ——HK-05 判定"未披露"用的基准。
+      实现 `service/hk_extract.py`：
+        - `plan_hk_chunks(sections, pages, tables) -> list[ExtractChunk]`：按 `sections.kind` 路由
+          （`cornerstone` → 基石章节，`connected_transactions` → 关连交易章节，`other` + 标题含"包銷/整體協調人/保薦人"
+          → 承销团章节）；
+        - `KIND_BY_SECTION`：cornerstone → cornerstone_investor；connected_transactions → connected_transaction；
+          underwriting → underwriter；
+        - prompt 放 `prompts/hk/<kind>.v1.md`；走 `complete_json(purpose="extract")`（公开招股书 → data_class=public）；
+        - 引用校验复用 T11 的 `verify_quote`（港股 PDF 多为文本层；扫描件按 fuzzy）。
+    acceptance:
+      - id: AC1
+        given: 一份港股招股书的「關連交易」章节（含 3 笔交易、1 笔有豁免条款）
+        when: 抽取
+        then: 输出 3 条 `connected_transaction` 事实，payload 通过 facts.schema 校验，listed_rules_ref 与 continuing 正确
+      - id: AC2
+        given: 「基石投資者」章节
+        when: 抽取
+        then: 每个基石投资者一条 `cornerstone_investor`，investor_name 与金额正确
+      - id: AC3
+        given: 「包銷」/「整體協調人」章节
+        when: 抽取
+        then: 输出 `underwriter` 事实（role ∈ sponsor/overall_coordinator/bookrunner/lead_manager/underwriter），
+              保荐人与整体协调人分别成条，同一机构多角色时合并成一条多角色
+      - id: AC4
+        given: 引用在页面文本中找不到
+        when: 校验
+        then: 该事实标 unverified、不参与规则（HK-05 的披露基准只认 verified/verified_fuzzy）
+    edge_cases:
+      - 章节标题用繁体（關連交易/基石投資者/包銷）与简体混排都要能路由
+      - 同一机构既是保荐人又是整体协调人 → 一条事实、roles 合并，不重复
+      - 招股书没有「關連交易」章节 → 不产出事实（HK-05 按 treats_missing_chapter 处理，不是这里编造）
+      - 一段文字里列了 5 家承销商 → 每家具名成条，不合并成一条
+    tests:
+      - services/extract_worker/tests/unit/test_hk_extract.py
