@@ -1,0 +1,45 @@
+{
+  "title": "E10 OCR（10 页公开招股书页面期望 + 2 页合成合同扫描）",
+  "metrics": [
+    "character_accuracy",
+    "table_structure_accuracy"
+  ],
+  "company_scope": [
+    "HKEX-108266",
+    "SYN-E10-C01"
+  ],
+  "source": {
+    "kind": "mixed",
+    "description": "10 页来自港交所公开申请版本（页面文本由 PDF 文字层转录并抽查）；2 页合成合同扫描来自 T35。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "華明電力裝備申請版本（10 页）",
+        "url": "https://www1.hkexnews.hk/app/sehk/2026/108266/documents/sehk26030600645_c.pdf",
+        "note": "页号 1/2/21/48/49/84/86/87/255/322；期望文本存 text_lines，表格仅存行列数。"
+      },
+      {
+        "name": "T35 合成合同扫描（2 页）",
+        "path": "scripts/synthetic/generate.py",
+        "note": "seed=42；生成后人工校对期望文本，当前为 pending。"
+      }
+    ]
+  },
+  "license": "公开披露文件；仓库只保留用于评测的短引文与结构化期望，不随仓库分发原始文件",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "10 页文本与表格期望已完成（真实抽取，非编造）；扫描图片本身不随仓库分发，由公开 PDF 打印后扫描获得。2 页合成合同扫描为 pending。",
+  "synthetic": {
+    "is_synthetic": "partial",
+    "how_obtained": "10 页公开招股书文字层 + 2 页 T35 合成合同（seed=42，尚未生成）。"
+  },
+  "suite": "E10",
+  "version": "2026-10",
+  "case_count": 12,
+  "annotated_case_count": 10,
+  "pending_case_count": 2,
+  "positive_count": 12,
+  "negative_count": 0,
+  "scored_positive_count": 10,
+  "scored_negative_count": 0,
+  "status": "ready"
+}

@@ -1,0 +1,144 @@
+{
+  "title": "E1 关联方识别（问询函关联关系 ground truth）",
+  "metrics": [
+    "recall",
+    "precision"
+  ],
+  "company_scope": [
+    "SZSE-1004348",
+    "SZSE-1004305",
+    "SZSE-1004414",
+    "SZSE-1004354",
+    "SZSE-1004309",
+    "SZSE-1004571",
+    "SZSE-1004375",
+    "SZSE-1004580",
+    "SSE-2098",
+    "BSE-477"
+  ],
+  "planned_company_count": 20,
+  "source": {
+    "kind": "public_exchange_filings",
+    "description": "10 家 A 股 IPO 公司的交易所公开审核问询入口（计划 20 家，其余 10 家待补）。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "广东微容电子科技股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004348",
+        "exchange": "SZSE",
+        "company_name": "广东微容电子科技股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004348",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004348；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "河南五星新材科技股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004305",
+        "exchange": "SZSE",
+        "company_name": "河南五星新材科技股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004305",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004305；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "上海季丰电子股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004414",
+        "exchange": "SZSE",
+        "company_name": "上海季丰电子股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004414",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004414；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "苏州朗高电机科技股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004354",
+        "exchange": "SZSE",
+        "company_name": "苏州朗高电机科技股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004354",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004354；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "东莞市思索技术股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004309",
+        "exchange": "SZSE",
+        "company_name": "东莞市思索技术股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004309",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004309；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "深圳市时创意电子股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004571",
+        "exchange": "SZSE",
+        "company_name": "深圳市时创意电子股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004571",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004571；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "纽氏达特行星传动系统技术（淄博）股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004375",
+        "exchange": "SZSE",
+        "company_name": "纽氏达特行星传动系统技术（淄博）股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004375",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004375；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "苏州冠礼科技股份有限公司（深交所项目动态）",
+        "company_key": "SZSE-1004580",
+        "exchange": "SZSE",
+        "company_name": "苏州冠礼科技股份有限公司",
+        "url": "https://listing.szse.cn/api/ras/projectrends/details?id=1004580",
+        "retrieval": "GET /api/ras/projectrends/details?id=1004580；列表入口 GET /api/ras/projectrends/query?bizType=1&pageIndex=0&pageSize=12",
+        "document_type": "审核问询函与回复",
+        "note": "问询函与回复在项目详情页的『问询与回复』栏；本清单只记录公开入口，未复制原文。"
+      },
+      {
+        "name": "摩尔线程智能科技（北京）股份有限公司（上交所科创板）",
+        "company_key": "SSE-2098",
+        "exchange": "SSE",
+        "company_name": "摩尔线程智能科技（北京）股份有限公司",
+        "url": "https://static.sse.com.cn/stock/disclosure/announcement/c/202509/002098_20250918_ACEJ.pdf",
+        "retrieval": "GET https://query.sse.com.cn/statusAction.do?sqlId=SH_XM_LB&stockAuditNum=2098 （Referer: https://kcb.sse.com.cn/）；文件列表 sqlId=GP_COMMON_FILE_SEARCH&auditId=2098；下载地址 = https://static.sse.com.cn/stock + filePath",
+        "document_type": "第二轮审核问询函回复",
+        "note": "同批还录得首轮回复 002098_20250905_EBZW.pdf；问询函正文需从审核问询函栏下载。"
+      },
+      {
+        "name": "江苏万达特种轴承股份有限公司（北交所）",
+        "company_key": "BSE-477",
+        "exchange": "BSE",
+        "company_name": "江苏万达特种轴承股份有限公司",
+        "url": "https://www.bse.cn/projectNewsController/infoDetailResult.do",
+        "retrieval": "POST projectNewsController/infoDetailResult.do，参数 id=477，必须带 X-Requested-With；文件下载地址 = https://www.bse.cn + destFilePath",
+        "document_type": "审核问询函与回复",
+        "note": "公开项目详情接口；本清单未下载或复制问询函原文。"
+      }
+    ]
+  },
+  "license": "公开披露文件；仓库只保留用于评测的短引文与结构化期望，不随仓库分发原始文件",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "仓库只放 10 家公开来源清单与 20 条结构完整的空壳模板，未伪造任何标注结论；正/负样本标签必须在补齐问询问题与回复后由用户确认，pending 行不计入指标。",
+  "synthetic": {
+    "is_synthetic": false,
+    "how_obtained": "交易所公开审核问询入口；标注结论尚未取得，空壳模板由本任务人工编写。"
+  },
+  "suite": "E1",
+  "version": "2026-10",
+  "case_count": 20,
+  "annotated_case_count": 0,
+  "pending_case_count": 20,
+  "positive_count": 10,
+  "negative_count": 10,
+  "scored_positive_count": 0,
+  "scored_negative_count": 0,
+  "status": "pending"
+}

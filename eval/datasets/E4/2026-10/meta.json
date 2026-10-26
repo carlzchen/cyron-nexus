@@ -1,0 +1,75 @@
+{
+  "title": "E4 抽取模型对比（E2 同数据集的 20 条金标准）",
+  "metrics": [
+    "f1",
+    "cost_per_document",
+    "latency_ms"
+  ],
+  "company_scope": [
+    "HKEX-108266"
+  ],
+  "source": {
+    "kind": "derived",
+    "description": "复用 E2 的 20 条已标注金标准；按模型分别运行，不复制原始文档。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "E2 数据集",
+        "path": "eval/datasets/E2/2026-10/cases.jsonl",
+        "note": "case_key 由 E2- 前缀替换为 E4-；expected 与 E2 完全一致。"
+      }
+    ]
+  },
+  "license": "公开披露文件；仓库只保留用于评测的短引文与结构化期望，不随仓库分发原始文件",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "评测公司 = 華明電力；训练公司 = E2 其余 9 家，二者与 E3 的合成公司均不交叉。",
+  "synthetic": {
+    "is_synthetic": false,
+    "how_obtained": "从 E2 派生（同一份公开招股书金标准）。"
+  },
+  "config": {
+    "base_suite": "E2",
+    "base_version": "2026-10",
+    "models": [
+      {
+        "code": "qwen3-1.7b-lora",
+        "kind": "local_lora",
+        "base_model": "mlx-community/Qwen3-1.7B-4bit"
+      },
+      {
+        "code": "deepseek-flash",
+        "kind": "cloud",
+        "model": "deepseek-flash"
+      },
+      {
+        "code": "simplekgpipeline",
+        "kind": "baseline",
+        "model": "SimpleKGPipeline"
+      }
+    ],
+    "eval_company_scope": [
+      "HKEX-108266"
+    ],
+    "training_company_scope": [
+      "HKEX-107796",
+      "HKEX-108252",
+      "HKEX-108256",
+      "HKEX-108257",
+      "HKEX-108260",
+      "HKEX-108255",
+      "HKEX-108290",
+      "HKEX-108259",
+      "HKEX-108306"
+    ]
+  },
+  "suite": "E4",
+  "version": "2026-10",
+  "case_count": 20,
+  "annotated_case_count": 20,
+  "pending_case_count": 0,
+  "positive_count": 10,
+  "negative_count": 10,
+  "scored_positive_count": 10,
+  "scored_negative_count": 10,
+  "status": "ready"
+}

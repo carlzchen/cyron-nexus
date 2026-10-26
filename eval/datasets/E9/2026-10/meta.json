@@ -1,0 +1,49 @@
+{
+  "title": "E9 私有资料规则（T35 合成数据植入模式）",
+  "metrics": [
+    "recall",
+    "precision"
+  ],
+  "company_scope": [
+    "SYN-E9-C01",
+    "SYN-E9-C02",
+    "SYN-E9-C03"
+  ],
+  "source": {
+    "kind": "synthetic_generator",
+    "description": "T35 合成数据生成器（银行流水、合同、走访记录、函证），每类模式正负样本各 20 个。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "T35 生成器",
+        "path": "scripts/synthetic/generate.py",
+        "note": "命令：python -m scripts.synthetic.generate --out DIR --seed 42 --patterns-per-type 20"
+      },
+      {
+        "name": "T35 manifest",
+        "path": "scripts/synthetic/manifest.json",
+        "note": "每项的植入模式、期望命中的规则 id、正负标记与 sha256。"
+      }
+    ]
+  },
+  "license": "CC0-1.0（全部为合成数据）",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "数据本体不入库，按 T35 生成器复现；生成器 seed=42 是判分前提，manifest_glob 用于把 case 对到 manifest 条目。T35 尚未合入本分支时，pending 行不会被误当作负样本。",
+  "synthetic": {
+    "is_synthetic": true,
+    "how_obtained": "T35 生成器固定 seed 生成；本数据集只记录 seed、manifest 路径与每类 20 正/20 负的期望。",
+    "generator": "scripts/synthetic/generate.py",
+    "manifest": "scripts/synthetic/manifest.json",
+    "seed": 42
+  },
+  "suite": "E9",
+  "version": "2026-10",
+  "case_count": 280,
+  "annotated_case_count": 0,
+  "pending_case_count": 280,
+  "positive_count": 140,
+  "negative_count": 140,
+  "scored_positive_count": 0,
+  "scored_negative_count": 0,
+  "status": "pending"
+}

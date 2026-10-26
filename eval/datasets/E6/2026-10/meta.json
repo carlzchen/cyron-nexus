@@ -1,0 +1,48 @@
+{
+  "title": "E6 KYB（合成股权结构已知答案 + GLEIF 真实样本）",
+  "metrics": [
+    "accuracy"
+  ],
+  "company_scope": [
+    "SYN-E6-01",
+    "SYN-E6-02",
+    "SYN-E6-03",
+    "SYN-E6-04",
+    "SYN-E6-05",
+    "LEI-549300ZHRXVJK0XLDL63"
+  ],
+  "source": {
+    "kind": "mixed",
+    "description": "5 条手工合成股权结构（已知答案）+ 2 条 GLEIF 公开 LEI 记录的真实母公司查询样本。",
+    "retrieved_at": "2026-10-26",
+    "items": [
+      {
+        "name": "合成股权结构（5 条）",
+        "path": "eval/datasets/E6/2026-10/cases.jsonl",
+        "note": "实体与人物编号均为 SYN- 前缀，比例用字符串表示。"
+      },
+      {
+        "name": "GLEIF LEI 549300ZHRXVJK0XLDL63",
+        "url": "https://api.gleif.org/api/v1/lei-records/549300ZHRXVJK0XLDL63",
+        "note": "真实响应已录在 services/registry/tests/fixtures/gleif/；parent 记录为 549300CJIDHZBCKJ7T95。"
+      }
+    ]
+  },
+  "license": "混合：合成部分 CC0-1.0；GLEIF 公开数据（CC0）",
+  "curator": "T40 dataset builder (planner-provided task)",
+  "note": "合成部分为已知答案，可直接判分；GLEIF 部分只断言母公司 LEI/名称，不联网校验。",
+  "synthetic": {
+    "is_synthetic": "partial",
+    "how_obtained": "5 条手工编写的合成结构 + 2 条 GLEIF 公开记录（fixture 录制于 2026-10-26）。"
+  },
+  "suite": "E6",
+  "version": "2026-10",
+  "case_count": 7,
+  "annotated_case_count": 7,
+  "pending_case_count": 0,
+  "positive_count": 6,
+  "negative_count": 1,
+  "scored_positive_count": 6,
+  "scored_negative_count": 1,
+  "status": "ready"
+}
