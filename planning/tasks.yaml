@@ -3240,3 +3240,73 @@ tasks:
       - 私有实体不外查
       - 配额用尽时跳过并记录原因，链路继续下一个 provider
     tests: [services/registry/tests/unit/test_tianyancha.py, services/registry/tests/integration/test_lookup_tianyancha.py]
+
+  # UAT preflight: pages existed but the application shell never registered them.
+  - id: T101
+    title: UAT 修复：M2–M4 前端路由、导航与角色入口接线
+    wave: 13
+    complexity: 3
+    risk: medium
+    depends_on: [T99, T100]
+    owned_paths: [web/src/App.tsx, web/src/components/AppLayout.tsx, web/src/test/uat-routes.test.tsx]
+    refs: [contracts/openapi.yaml, web/src/pages/, web/src/test/routes.test.tsx, planning/uat-checklist.md]
+    description: |
+      UAT 预检发现 T41–T49 的页面已实现，但 App.tsx 和 AppLayout.tsx 仍仅挂 M1。
+      注册项目页 uploads、bank、qa、exports；全局 /templates、/kyb、/kyb/:id、/settings、/system、/eval。
+      KYB 页面既有链接使用 /kyb/:id，不得改坏；保留原 M1 路由、登录守卫和未知地址回退。
+      项目导航补私有资料、银行流水、案件问答、底稿导出。全局导航补模板、KYB；机构设置仅 org_admin；
+      系统健康仅 org_admin/platform_admin；评测仅 platform_admin，且直接访问 /eval 也须角色守卫。
+      不修改各页面业务实现、API 契约和依赖。用真实 AppRoutes/AppLayout 的集成测试验证入口，
+      可以 mock 页面的内部业务组件，不能 mock 被测路由或导航本身。
+    acceptance:
+      - id: AC1
+        given: 已登录用户
+        when: 访问每个 M2–M4 地址或点击导航
+        then: 渲染对应页面，项目 id 正确传递，导航链接正确
+      - id: AC2
+        given: 未登录用户
+        when: 直接访问任一新增地址
+        then: 跳到登录页
+      - id: AC3
+        given: analyst、org_admin、platform_admin 三种身份
+        when: 查看菜单并直接访问评测
+        then: 菜单符合角色且非平台管理员不可渲染评测业务页
+    edge_cases:
+      - 保留原有 M1 页面地址与未知路径回退
+      - /kyb/:id 不得错误生成以该路径为前缀的项目内导航
+    tests: [web/src/test/uat-routes.test.tsx]
+
+  - id: T102
+    title: UAT 修复：补齐 Keycloak OIDC 前端登录流程
+    wave: 14
+    complexity: 5
+    risk: high
+    depends_on: [T101]
+    owned_paths: [web/src/pages/login/, web/src/api/oidc.ts, web/src/api/client.ts, web/src/App.tsx, web/src/components/AppLayout.tsx, web/src/test/oidc-login.test.tsx]
+    refs: [deploy/compose/keycloak/nexus-realm.json, deploy/compose/env/auth.env, packages/nexus-common/src/nexus_common/auth.py, planning/spec.md]
+    description: |
+      UAT 发现登录页仍是 M1 手工粘贴 token，源码注释承诺 M2 使用 Keycloak 却未接线。
+      按已有 nexus-web public client 实现 OIDC authorization code + PKCE S256；不可把 UUID 或单个摘要当登录凭据。
+      用 VITE_AUTH_MODE（dev/oidc）、VITE_OIDC_ISSUER、VITE_OIDC_CLIENT_ID 注入公开配置，不添加依赖。
+      oidc 模式默认显示企业登录，跳转 Keycloak；回调为 /login/callback，校验随机 state 和 nonce，
+      verifier 仅放 sessionStorage，单次使用并清理；令牌从 code exchange 获取，API 自动携带 bearer。
+      清理回调 URL，处理过期和退出；不得在 UI、日志、URL 中暴露 token，不弱化后端签名/issuer/audience 校验。
+      dev 模式保留兼容调试入口，清楚标注开发用途；生产/oidc 模式不显示手工 token 输入框。
+      配置缺失时明确提示配置问题，不自动降级为任意身份登录；测试不调用真实身份服务。
+    acceptance:
+      - id: AC1
+        given: oidc 模式与已有 nexus-web 客户端
+        when: 用户点击企业登录并完成回调
+        then: 发出带 PKCE challenge 的授权请求，code 换 token 后进入项目页，用户无需复制 bearer
+      - id: AC2
+        given: 缺失或不匹配的 state、nonce，或换 token 失败
+        when: 访问回调
+        then: 拒绝登录并展示可恢复的错误，不保存令牌
+      - id: AC3
+        given: dev 模式
+        when: 使用原有调试入口
+        then: 原有开发登录测试仍通过，oidc 模式不展示该入口
+    edge_cases:
+      - callback 重放、授权被取消、未配置 issuer 时不能登录
+      - 登出与 401 清理登录状态，不泄露 token
+    tests: [web/src/test/oidc-login.test.tsx]
