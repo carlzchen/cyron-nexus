@@ -1061,6 +1061,7 @@ class ProjectRun(Base):
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     run_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    kyb_provider_calls: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'running'::text"))
     degrade_reasons: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     started_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))

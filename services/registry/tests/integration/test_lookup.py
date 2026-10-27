@@ -886,3 +886,55 @@ def test_kyb_discovery_existing_public_entity_still_requires_source_verification
         project = session.get(Project, project_id)
         assert project is not None
         assert project.issuer_entity_id == private_id
+
+
+def test_kyb_provider_budget_survives_retries_and_fails_closed(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from nexus_common.errors import TransientError
+    from nexus_common.models import ProjectRun
+    from nexus_registry.service import kyb_budget as budget_module
+
+    code = "91110108777062155X"
+    project_id, _ = _kyb_project(org_id, code, "私有名称")
+    with session_scope(org_id) as session:
+        session.add(
+            ProjectRun(
+                org_id=org_id,
+                project_id=project_id,
+                run_no=1,
+                status="running",
+                created_by="svc:test",
+                updated_by="svc:test",
+            )
+        )
+    monkeypatch.setattr(budget_module, "MAX_KYB_PROVIDER_CALLS", 3)
+
+    def attempt() -> bool:
+        with budget_module.kyb_budget(org_id, project_id, 1):
+            try:
+                budget_module.reserve_kyb_tool_call()
+                return True
+            except TransientError:
+                return False
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        attempts = list(pool.map(lambda _: attempt(), range(5)))
+    assert sum(attempts) == 3
+    with budget_module.kyb_budget(org_id, project_id, 1) as budget:
+        with pytest.raises(TransientError):
+            budget_module.reserve_kyb_tool_call()
+        assert budget.exhausted
+    with session_scope(org_id) as session:
+        run = session.scalar(select(ProjectRun).where(ProjectRun.project_id == project_id))
+        assert run is not None
+        assert run.kyb_provider_calls == 3
+        run.status = "cancelled"
+    with budget_module.kyb_budget(org_id, project_id, 1):
+        with pytest.raises(TransientError):
+            budget_module.reserve_kyb_tool_call()
+    with budget_module.kyb_budget(org_id, project_id, 2):
+        with pytest.raises(TransientError):
+            budget_module.reserve_kyb_tool_call()

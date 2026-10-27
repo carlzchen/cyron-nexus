@@ -49,6 +49,7 @@ from nexus_registry.providers.quota import (
     QuotaLedger,
     record_provider_call,
 )
+from nexus_registry.service.kyb_budget import reserve_kyb_tool_call
 from nexus_registry.service.store import validate_payload
 from nexus_registry.service.types import (
     EntityView,
@@ -617,6 +618,7 @@ class TianyanchaProvider:
         *,
         operation: str | None = None,
     ) -> str:
+        reserve_kyb_tool_call()
         session_id = self._ensure_session()
         body = {
             "jsonrpc": "2.0",

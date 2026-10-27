@@ -58,7 +58,14 @@ def enrich_project(
                 )
 
         if is_kyb:
-            return enrich_kyb(org_id=org_id, actor=actor, project_id=project_id)
+            from nexus_registry.service.kyb_budget import kyb_budget
+
+            with kyb_budget(org_id, project_id, run_no) as budget:
+                result = enrich_kyb(org_id=org_id, actor=actor, project_id=project_id)
+                if budget.exhausted:
+                    result["kyb_incomplete"] = True
+                    result["kyb_reason"] = "provider call budget exhausted or unavailable"
+                return result
 
         looked_up = 0
         facts_written = 0

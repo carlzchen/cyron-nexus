@@ -34,6 +34,7 @@ from nexus_registry.providers.quota import (
     QuotaLedger,
     record_provider_call,
 )
+from nexus_registry.service.kyb_budget import reserve_kyb_tool_call
 from nexus_registry.service.store import validate_payload
 from nexus_registry.service.types import (
     EntityView,
@@ -403,6 +404,7 @@ class QccProvider:
             return True
 
     def _call_tool(self, tool: str, arguments: dict[str, Any], calls: list[Any]) -> Any:
+        reserve_kyb_tool_call()
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",

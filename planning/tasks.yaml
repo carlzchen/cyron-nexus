@@ -3782,3 +3782,35 @@ tasks:
       - 私有文档处理、自动启动、供应商每次运行预算与真实环境验收仍未完成
       - 测试使用模拟工作步骤和隔离数据库，不等同真实供应商端到端验收
     tests: [services/agent/tests/integration/test_graph_flow.py]
+
+  - id: T118
+    title: KYB 单次项目运行的工商供应商调用预算
+    wave: 28
+    complexity: 5
+    risk: high
+    depends_on: [T116, T117]
+    owned_paths: [services/registry/src/nexus_registry/service/kyb_budget.py, services/registry/src/nexus_registry/service/enrich.py, services/registry/src/nexus_registry/providers/qcc.py, services/registry/src/nexus_registry/providers/tianyancha.py, services/registry/tests/integration/test_lookup.py, services/registry/tests/unit/test_kyb_budget_provider_hooks.py]
+    refs: [planning/spec.md, planning/budget.md, contracts/tasks.yaml]
+    description: |
+      工商自动查询通过每次项目运行的数据库计数控制天眼查和企查查的业务工具调用，
+      最大 30 次；每次外发工具调用前原子预留，并发和工作进程重试共享预算。
+      项目运行结束、预算耗尽或预算存储不可用时禁止新的工具请求并标记资料不完整。
+      预算数是业务工具调用次数，不是货币价格，也不包含 MCP 会话建立请求或其他免费数据源。
+      数据库增量迁移 0005 与公共 ORM 字段由规划者维护。当前未接入页面自动启动。
+    acceptance:
+      - id: AC1
+        given: 同一运行有多个并发请求及任务重试
+        when: 预留工商业务工具调用
+        then: 总预留次数不超过 30，重试不会重置计数
+      - id: AC2
+        given: 运行不存在、已取消、预算耗尽或数据库不可用
+        when: 请求工商业务工具
+        then: 禁止该请求并标记不完整
+      - id: AC3
+        given: 非 KYB 业务
+        when: 调用既有供应商
+        then: 继续使用原有供应商配额逻辑
+    edge_cases:
+      - 此预算不是总 HTTP 请求数或实际费用的承诺，依然需要供应商配额和成本监控
+      - 迁移和应用更新需在隔离 UAT 验证后再用于现有环境
+    tests: [services/registry/tests/integration/test_lookup.py, services/registry/tests/unit/test_kyb_budget_provider_hooks.py, services/registry/tests/unit/test_provider_qcc.py, services/registry/tests/unit/test_tianyancha.py]
