@@ -15,9 +15,16 @@ const PROJECT_SECTIONS = [
   { key: "graph", label: "关系图", path: "graph" },
   { key: "flags", label: "红旗", path: "flags" },
   { key: "candidates", label: "候选复核", path: "candidates" },
+  { key: "uploads", label: "私有资料", path: "uploads" },
+  { key: "bank", label: "银行流水", path: "bank" },
+  { key: "qa", label: "案件问答", path: "qa" },
+  { key: "exports", label: "底稿导出", path: "exports" },
 ] as const;
 
 function selectedKey(pathname: string, projectBase: string | null): string {
+  for (const key of ["templates", "kyb", "settings", "system", "eval"]) {
+    if (pathname === `/${key}` || pathname.startsWith(`/${key}/`)) return key;
+  }
   if (projectBase === null) return "projects";
   for (const section of PROJECT_SECTIONS) {
     const target = section.path ? `${projectBase}/${section.path}` : projectBase;
@@ -38,8 +45,16 @@ export function AppLayout({ children }: { children?: ReactNode }) {
 
   const projectBase = id ? `/projects/${id}` : null;
 
+  const roles = me.data?.roles ?? [];
+  const orgAdmin = roles.includes("org_admin");
+  const platformAdmin = roles.includes("platform_admin");
   const items: MenuProps["items"] = [
     { key: "projects", label: <Link to="/projects">项目列表</Link> },
+    { key: "kyb", label: <Link to="/kyb">KYB 核查</Link> },
+    { key: "templates", label: <Link to="/templates">模板管理</Link> },
+    ...(orgAdmin ? [{ key: "settings", label: <Link to="/settings">机构设置</Link> }] : []),
+    ...(orgAdmin || platformAdmin ? [{ key: "system", label: <Link to="/system">系统健康</Link> }] : []),
+    ...(platformAdmin ? [{ key: "eval", label: <Link to="/eval">评测面板</Link> }] : []),
     ...(projectBase
       ? PROJECT_SECTIONS.map((section) => ({
           key: section.key,

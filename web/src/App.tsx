@@ -1,6 +1,8 @@
 /** Routes (planner-owned; architecture.md section 7). Pages live in src/pages/<name>/index.tsx. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConfigProvider } from "antd";
+import { ConfigProvider, Result, Skeleton } from "antd";
+import type { ReactNode } from "react";
+import { useMe } from "@/api/hooks";
 import zhCN from "antd/locale/zh_CN";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout, RequireAuth } from "@/components";
@@ -11,6 +13,15 @@ import FlagsPage from "@/pages/flags";
 import GraphPage from "@/pages/graph";
 import LoginPage from "@/pages/login";
 import ProjectOverviewPage from "@/pages/project-overview";
+import BankPage from "@/pages/bank";
+import EvalPage from "@/pages/eval";
+import ExportsPage from "@/pages/exports";
+import KybPage from "@/pages/kyb";
+import QaPage from "@/pages/qa";
+import SettingsPage from "@/pages/settings";
+import SystemPage from "@/pages/system";
+import TemplatesPage from "@/pages/templates";
+import UploadsPage from "@/pages/uploads";
 import ProjectsPage from "@/pages/projects";
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000 } } });
@@ -23,12 +34,29 @@ function ProtectedLayout() {
   );
 }
 
+function PlatformAdminRoute({ children }: { children: ReactNode }) {
+  const me = useMe();
+  if (me.isLoading) return <Skeleton active />;
+  if (!me.data?.roles.includes("platform_admin")) {
+    return <Result status="403" title="无权访问此页面" />;
+  }
+  return <>{children}</>;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/projects" element={<ProtectedLayout />}>
         <Route index element={<ProjectsPage />} />
+      </Route>
+      <Route element={<ProtectedLayout />}>
+        <Route path="/templates" element={<TemplatesPage />} />
+        <Route path="/kyb" element={<KybPage />} />
+        <Route path="/kyb/:id" element={<KybPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/system" element={<SystemPage />} />
+        <Route path="/eval" element={<PlatformAdminRoute><EvalPage /></PlatformAdminRoute>} />
       </Route>
       <Route path="/projects/:id" element={<ProtectedLayout />}>
         <Route index element={<ProjectOverviewPage />} />
@@ -37,6 +65,10 @@ export function AppRoutes() {
         <Route path="graph" element={<GraphPage />} />
         <Route path="flags" element={<FlagsPage />} />
         <Route path="candidates" element={<CandidatesPage />} />
+        <Route path="uploads" element={<UploadsPage />} />
+        <Route path="bank" element={<BankPage />} />
+        <Route path="qa" element={<QaPage />} />
+        <Route path="exports" element={<ExportsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>
