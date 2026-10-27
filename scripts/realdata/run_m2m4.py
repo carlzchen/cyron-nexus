@@ -877,7 +877,7 @@ def flow_public_project(runner: Runner, *, flow_id: str, exchange: str, query: s
         log_hint=("project", "create"),
     )
 
-    runner.record(
+    start_result, _ = runner.record(
         flow,
         "发起运行（POST /runs）",
         lambda: _start_run(runner.api, project_id),
@@ -890,6 +890,7 @@ def flow_public_project(runner: Runner, *, flow_id: str, exchange: str, query: s
     )
 
     deadline_s = runner.config.poll_timeout_s
+    started_run_no = int(start_result.item("run_no") or 0) if start_result is not None else 0
 
     def fetch_project() -> dict[str, Any]:
         result = runner.api.get(f"/projects/{project_id}")
@@ -897,7 +898,12 @@ def flow_public_project(runner: Runner, *, flow_id: str, exchange: str, query: s
 
     final, attempts, completed = poll_until(
         fetch_project,
-        lambda body: str(body.get("status") or "") in TERMINAL_PROJECT_STATUS,
+        # Wait for *this* run: right after a cancel+restart the project still shows the cancelled run's
+        # `partial` for a moment, which is terminal but belongs to the previous run_no.
+        lambda body: (
+            str(body.get("status") or "") in TERMINAL_PROJECT_STATUS
+            and int(body.get("current_run_no") or 0) >= started_run_no
+        ),
         timeout_s=deadline_s,
         interval_s=runner.config.poll_interval_s,
     )
