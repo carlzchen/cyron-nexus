@@ -3347,3 +3347,32 @@ tasks:
       - 无工商 key、配额耗尽、VIP 权益不足不能被当成完整 UBO 结论
       - 并发创建同一 USCC、相同 USCC 已有公开实体时安全复用
     tests: [services/gateway/tests/integration/test_kyb_create_flow.py]
+
+  - id: T104
+    title: UAT 修复：红旗与候选列表完整分页加载
+    wave: 16
+    complexity: 3
+    risk: medium
+    depends_on: [T101]
+    owned_paths: [web/src/pages/flags/, web/src/pages/candidates/, web/src/api/pagination.ts]
+    refs: [contracts/openapi.yaml, planning/decisions.md]
+    description: |
+      真实 UAT 中红旗与候选请求 size=200 超过服务端上限 100，导致两页无法使用。
+      以最多 100 条逐页加载全部数据，保持项目和候选状态过滤、红旗全局排序及批量确认语义；
+      后续页面请求失败或者分页不一致时展示错误，不能将部分结果当完整结果。
+    acceptance:
+      - id: AC1
+        given: 超过 100 条红旗或候选
+        when: 打开列表或选择候选状态
+        then: 请求满足服务端上限且完整显示所有符合条件的记录
+      - id: AC2
+        given: 存在跨页的待确认数据不足红旗
+        when: 查看批量确认
+        then: 数量覆盖所有页面且保持原有批量确认语义
+      - id: AC3
+        given: 后续分页请求失败或数据不一致
+        when: 加载列表
+        then: 显示错误而非将部分结果标记为完整
+    edge_cases:
+      - 空结果、分页数据变化及项目切换不得导致无限循环
+    tests: [web/src/pages/flags/flags.test.tsx, web/src/pages/candidates/candidates.test.tsx]
