@@ -16,7 +16,7 @@ export const QUOTA_WARNING_RATIO = 0.2;
  * instead of widening `contracts/ts/api.d.ts`.
  */
 export type ProviderQuota = {
-  provider: "qcc_mcp" | "akshare" | "gleif" | "document" | "fixture";
+  provider: "qcc_mcp" | "tianyancha_mcp" | "akshare" | "gleif" | "document" | "fixture";
   remaining: number;
   quota: number;
   used_today?: number;
@@ -91,6 +91,7 @@ export const TRIGGER_LABELS: Record<DegradeEvent["trigger"], string> = {
 
 export const PROVIDER_LABELS: Record<ProviderQuota["provider"], string> = {
   qcc_mcp: "企查查",
+  tianyancha_mcp: "天眼查",
   akshare: "AKShare",
   gleif: "GLEIF",
   document: "文档解析",
@@ -105,6 +106,7 @@ export const FAULT_COMPONENTS = [
   "model_server",
   "mineru",
   "qcc_mcp",
+  "tianyancha_mcp",
   "akshare",
   "gleif",
   "sse",

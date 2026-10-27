@@ -39,6 +39,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PROVIDER_LABELS: Record<Schemas["PathStep"]["provider"], string> = {
   document: "文档披露",
   qcc_mcp: "企查查",
+  tianyancha_mcp: "天眼查",
   akshare: "AKShare",
   gleif: "GLEIF",
   fixture: "测试数据",
