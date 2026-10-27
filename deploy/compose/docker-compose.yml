@@ -325,7 +325,7 @@ services:
     image: openpolicyagent/opa:1.0.0
     command: ["run", "--server", "--bundle", "/bundle", "--addr=0.0.0.0:8181", "--log-level=info"]
     volumes:
-      - ./keycloak/opa-bundle:/bundle:ro
+      - ../opa:/bundle:ro
     # Debug only; application containers reach OPA over the backend network as http://opa:8181.
     ports: ["127.0.0.1:${NEXUS_OPA_PORT:-8181}:8181"]
     mem_limit: 64m
