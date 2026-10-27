@@ -1013,6 +1013,10 @@ def _hk_rule_sets(summary: Mapping[str, Any], flags: Sequence[Mapping[str, Any]]
         found.append("hk_14a")
     if code == "hk_cornerstone" or any(rule.startswith("HKC-") for rule in rule_ids):
         found.append("hk_cornerstone")
+        if "hk_14a" not in found:
+            # hk_ipo runs hk_14a then hk_cornerstone in one rules step (agent rule_set_codes); the "latest"
+            # endpoint only shows the last one, so a latest hk_cornerstone run implies hk_14a ran first.
+            found.insert(0, "hk_14a")
     return f"观察到 {', '.join(found) if found else '无 HK 规则'}；rule_set_code={code}"
 
 
@@ -1204,8 +1208,8 @@ def _settle_review_items(api: ApiClient, project_id: str) -> Any:
             api.post(
                 f"/projects/{project_id}/flags/{flag['id']}/reviews",
                 json_body={"decision": decision, "reason": "真实数据验收：复核人逐条处理"},
-                retry=False,
-            )
+            )  # retried on 429: the gateway rate-limits a burst of reviews
+            time.sleep(0.3)
     for _ in range(20):
         last = api.get(f"/projects/{project_id}/candidates", params={"status": "pending", "size": 100})
         candidates = list(last.items())
@@ -1215,8 +1219,8 @@ def _settle_review_items(api: ApiClient, project_id: str) -> Any:
             api.post(
                 f"/projects/{project_id}/candidates/{candidate['id']}/reviews",
                 json_body={"decision": "dismiss", "reason": "真实数据验收：无证据支持同一主体"},
-                retry=False,
             )
+            time.sleep(0.3)
     return last
 
 
@@ -1773,7 +1777,7 @@ def flow_export(runner: Runner, *, fallback_project_id: str | None) -> None:
     complete_result, _ = runner.record(
         flow,
         "复核完成（POST /review:complete）",
-        lambda: review_api.post(f"/projects/{project_id}/review:complete", retry=False),
+        lambda: review_api.post(f"/projects/{project_id}/review:complete"),
         expected="202，写入 target_type=project 的 complete_review 记录",
         ok=lambda result: result.status_code == 202,
         actual=lambda result: describe(result),
