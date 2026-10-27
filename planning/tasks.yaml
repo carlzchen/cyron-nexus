@@ -3179,3 +3179,29 @@ tasks:
     edge_cases:
       - 模板文件更新版本号后再 seed：更新到新版本，不重复插入
     tests: [services/agent/tests/integration/test_template_seed.py]
+
+  # ---------------------------------------------------------------- wave 12: first task through --runner claude (2026-10-27)
+  - id: T99
+    title: worker 运行方式说明文档（opencode 与 Claude Code 两种外壳）
+    wave: 12
+    complexity: 2
+    risk: low
+    depends_on: [T95]
+    owned_paths: [docs/workers.md, tests/docs/test_workers_doc.py]
+    refs: [pipeline/pipe.py, AGENTS.md, docs/dev-setup.md]
+    description: |
+      写 docs/workers.md（中文）：pipe.py 的两种 worker 外壳 `--runner opencode`（默认）和 `--runner claude`。
+      读 pipeline/pipe.py 里的 worker_command、claude_env、worker_env、deepseek_model_name、cmd_cost 后如实说明：
+      启动命令、每个 worker 独立的配置/数据目录（为什么：opencode 共享 SQLite 会卡死）、key 从哪里来、
+      模型名映射（为什么绝不能让 claude-opus 名字传给 DeepSeek）、CLAUDE.md 与 AGENTS.md 的角色区别、
+      会话续接（返工轮）、`pipe cost --by-day` 怎么统计两种日志、常见故障和处理。不要编造 pipe.py 里没有的参数。
+      tests/docs/test_workers_doc.py：断言文档存在、提到 `--runner opencode` 和 `--runner claude`、提到 `deepseek-flash`，
+      并且文档里出现的每个 `--xxx` 参数都能在 pipeline/pipe.py 的 add_argument 里找到（防止编造参数）。
+    acceptance:
+      - id: AC1
+        given: "docs/workers.md"
+        when: "运行测试"
+        then: "两种 runner 都有说明，文档里的每个命令行参数都真实存在于 pipe.py"
+    edge_cases:
+      - 文档里引用的环境变量名必须和 pipe.py 一致（测试抽查 ANTHROPIC_BASE_URL、CLAUDE_CONFIG_DIR）
+    tests: [tests/docs/test_workers_doc.py]
