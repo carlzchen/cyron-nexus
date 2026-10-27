@@ -40,10 +40,10 @@ from nexus_contracts.generated.internal import ProjectStatus, RuleRunRequest, Ru
 #: Statuses from which a new run may be started (openapi.yaml#/projects/{project_id}/runs).
 STARTABLE_STATUSES = frozenset({"created", "partial", "done", "failed"})
 ACTIVE_RUN_STATUSES = ("running", "interrupted")
-RULE_SET_BY_SCENARIO: dict[str, str] = {
-    "cn_ipo": "cn_ipo",
-    "hk_ipo": "hk_14a",
-    "kyb": "kyb_ubo",
+RULE_SET_BY_SCENARIO: dict[str, tuple[str, ...]] = {
+    "cn_ipo": ("cn_ipo",),
+    "hk_ipo": ("hk_14a", "hk_cornerstone"),  # connected persons (Ch.14A) and cornerstone independence
+    "kyb": ("kyb_ubo",),
 }
 
 #: Supplemental ruleset for projects that embed private (uploaded) material (contracts/rulesets/cn_private.yaml).
@@ -72,7 +72,7 @@ def has_private_documents(session: Any, project_id: uuid.UUID) -> bool:
 
 def rule_set_codes(session: Any, project_id: uuid.UUID, scenario: str) -> list[str]:
     """Rulesets to run for one project: the scenario ruleset first, then ``cn_private`` if applicable."""
-    codes = [RULE_SET_BY_SCENARIO.get(scenario, "cn_ipo")]
+    codes = list(RULE_SET_BY_SCENARIO.get(scenario, ("cn_ipo",)))
     if has_private_documents(session, project_id):
         codes.append(PRIVATE_RULE_SET)
     return codes

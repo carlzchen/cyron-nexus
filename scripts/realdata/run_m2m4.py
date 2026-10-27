@@ -1839,9 +1839,16 @@ def _ensure_reviewer(runner: Runner, flow: FlowResult, project_id: str) -> bool:
         runner.config.base_url,
         dev_token(runner.config.org, "reviewer", runner.config.group, runner.config.reviewer),
     ).get("/me")
-    users = runner.api.get("/org/users", params={"role": "reviewer"})
+    # /org/users?role=reviewer only lists users already reviewing some project (circular for a new project),
+    # so find the demo reviewer by name among all org users.
+    users = runner.api.get("/org/users")
     reviewer = next(
-        (row for row in users.items() if str(row.get("user_id")) != runner.analyst_user_id),
+        (
+            row
+            for row in users.items()
+            if str(row.get("user_id")) != runner.analyst_user_id
+            and runner.config.reviewer in (str(row.get("display_name")), str(row.get("sub")))
+        ),
         None,
     )
     if reviewer is None:

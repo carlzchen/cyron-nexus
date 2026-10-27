@@ -323,7 +323,7 @@ def _insert_project(
         project = Project(
             org_id=principal.org_id,
             group_id=group_id,
-            scenario="cn_ipo",
+            scenario="hk_ipo" if exchange == "hkex" else "cn_ipo",  # HK listings use hk_14a + hk_cornerstone
             exchange=exchange,
             board=issuer.board.root,
             external_ref=body.external_ref,

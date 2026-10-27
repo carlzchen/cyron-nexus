@@ -67,4 +67,4 @@ services:
     environment:
       <<: *vault-env
       NEXUS_SERVICE_NAME: vault-worker
-    mem_limit: 320m  # 128m OOM-killed celery on import (final review)
+    mem_limit: 768m  # 320m: litellm local-model probe SIGKILLed the fork (real-data run 3)
