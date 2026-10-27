@@ -152,8 +152,9 @@ def test_private_registry_person_is_not_published(seed: Any) -> None:
 
 def test_kyb_graph_traverses_existing_second_layer_shareholders(seed: Any) -> None:
     org = seed.org()
+    company_uscc = f"91110108{uuid.uuid4().int % 10**10:010d}"
     issuer = seed.entity(org, "company", "被核查企业")
-    shareholder = seed.entity(org, "company", "中间控股企业", uscc="91110108777062155P")
+    shareholder = seed.entity(org, "company", "中间控股企业", uscc=company_uscc)
     project_id = _kyb(seed, org, issuer)
     seed.registry_fact(
         org,
@@ -165,7 +166,7 @@ def test_kyb_graph_traverses_existing_second_layer_shareholders(seed: Any) -> No
                 {
                     "holder_name": "中间控股企业",
                     "holder_type": "company",
-                    "holder_uscc": "91110108777062155P",
+                    "holder_uscc": company_uscc,
                     "ratio": {"value": "0.60"},
                 },
             ]
@@ -187,7 +188,7 @@ def test_kyb_graph_traverses_existing_second_layer_shareholders(seed: Any) -> No
     result = _query(seed, org, project_id, issuer)
     assert [owner["person_name"] for owner in result["owners"]] == ["二层自然人"]
     assert float(result["owners"][0]["ratio"]) == pytest.approx(0.30)
-    assert result["incomplete"] is False
+    assert result["incomplete"] is True  # disclosed shares cover only part of each company
 
 
 def test_top_free_float_holders_are_not_treated_as_complete_ownership(seed: Any) -> None:

@@ -7,11 +7,12 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, ClassVar
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus_common.auth import Principal, internal_principal
@@ -616,3 +617,272 @@ def test_default_gleif_partial_parent_error_is_not_cached(
         assert not result.results
         assert {item.provider.root: item.reason for item in result.skipped}["gleif"] == "error"
     assert len(calls) == 2
+
+
+def _kyb_project(org: uuid.UUID, uscc: str, private_name: str) -> tuple[uuid.UUID, uuid.UUID]:
+    suffix = uuid.uuid4().hex[:8]
+    private_id = _private_entity(org, private_name, uscc=uscc)
+    with session_scope(org) as session:
+        group = ProjectGroupRepo(session).add(org_id=org, code=f"k-{suffix}", name="KYB 组")
+        project = ProjectRepo(session).add(
+            org_id=org,
+            group_id=group.id,
+            scenario="kyb",
+            exchange=None,
+            issuer_key=f"kyb:{uscc}",
+            title="测试项目",
+            issuer_entity_id=private_id,
+            completeness="incomplete",
+        )
+        return project.id, private_id
+
+
+def test_kyb_discovery_verifies_public_root_and_follows_company_holders(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+    from types import SimpleNamespace
+
+    from nexus_registry.service.enrich import enrich_project
+
+    root_code, child_code = "91110108777062155P", "91310000MA1FL0TX7X"
+    project_id, private_id = _kyb_project(org_id, root_code, "不能外发的机构私有名称")
+    searches: list[str] = []
+
+    class Hits(list):
+        skipped: ClassVar[list[Any]] = []
+
+    def search(self: Any, query: str, **kwargs: Any) -> Hits:
+        searches.append(query)
+        return Hits([SimpleNamespace(uscc=root_code, name="公开工商企业")])
+
+    monkeypatch.setattr(TianyanchaProvider, "search", search)
+
+    class FakePublicProvider:
+        name = "qcc_mcp"
+
+        def skip_reason(self: Any, *, private_entity: bool, env: str) -> None:
+            assert not private_entity
+            return None
+
+        def fetch(
+            self: Any, *, entity: EntityView, fact_kind: str, session: Session
+        ) -> dict[str, Any] | None:
+            assert entity.org_id is None
+            if fact_kind == "basic":
+                return {"name": entity.name}
+            if fact_kind != "shareholder":
+                return None
+            if entity.uscc == root_code:
+                return {
+                    "holders": [
+                        {
+                            "holder_name": "公开子公司",
+                            "holder_type": "company",
+                            "holder_uscc": child_code,
+                            "ratio": {"value": "0.60"},
+                        },
+                        {
+                            "holder_name": "个人股东",
+                            "holder_type": "natural_person",
+                            "ratio": {"value": "0.40"},
+                        },
+                    ]
+                }
+            return {
+                "holders": [
+                    {"holder_name": "第二层个人", "holder_type": "natural_person", "ratio": {"value": "1.0"}}
+                ]
+            }
+
+    lookup_module = importlib.import_module("nexus_registry.service.lookup")
+    monkeypatch.setattr(lookup_module, "_default_chain", lambda *args: [FakePublicProvider()])
+    result = enrich_project(org_id=org_id, actor="svc:test", project_id=project_id, run_no=1, trace_id="test")
+    assert result["looked_up"] == 2
+    assert result["kyb_incomplete"] is False
+    assert searches == [root_code]
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        root = session.get(Entity, project.issuer_entity_id)
+        assert root is not None
+        assert root.org_id is None
+        assert root.name == "公开工商企业"
+        assert project.issuer_entity_id != private_id
+        assert session.get(Entity, private_id).name == "不能外发的机构私有名称"
+        rows = list(
+            session.scalars(
+                select(RegistryFact).where(
+                    RegistryFact.fact_kind == "shareholder", RegistryFact.entity_id.in_([root.id])
+                )
+            ).all()
+        )
+        assert len(rows) == 1
+    with session_scope(None) as session:
+        child = session.scalars(
+            select(Entity).where(Entity.uscc == child_code, Entity.org_id.is_(None))
+        ).one()
+        assert session.scalars(
+            select(RegistryFact).where(
+                RegistryFact.entity_id == child.id, RegistryFact.fact_kind == "shareholder"
+            )
+        ).one()
+
+
+def test_kyb_discovery_never_reparents_existing_private_evidence(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from nexus_registry.service.enrich import enrich_project
+
+    code = "91110108777062155Q"
+    project_id, private_id = _kyb_project(org_id, code, "私有主体")
+    with session_scope(org_id) as session:
+        RegistryFactRepo(session).add(
+            org_id=org_id,
+            entity_id=private_id,
+            provider="document",
+            fact_kind="basic",
+            payload={"name": "私有主体"},
+            raw_digest="a" * 64,
+            queried_at=datetime.now(UTC),
+            valid_until=datetime.now(UTC) + timedelta(days=30),
+        )
+
+    class Hits(list):
+        skipped: ClassVar[list[Any]] = []
+
+    monkeypatch.setattr(
+        TianyanchaProvider,
+        "search",
+        lambda self, query, **kwargs: Hits([SimpleNamespace(uscc=code, name="公开企业")]),
+    )
+    result = enrich_project(org_id=org_id, actor="svc:test", project_id=project_id, run_no=1, trace_id="test")
+    assert result["kyb_incomplete"] is True
+    assert result["looked_up"] == 0
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        assert project.issuer_entity_id == private_id
+        assert session.get(Entity, private_id).name == "私有主体"
+
+
+def test_kyb_discovery_refuses_nonmatching_public_search_results(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from nexus_registry.service.enrich import enrich_project
+
+    code = "91110108777062155R"
+    project_id, private_id = _kyb_project(org_id, code, "私有名称")
+
+    class Hits(list):
+        skipped: ClassVar[list[Any]] = []
+
+    monkeypatch.setattr(
+        TianyanchaProvider,
+        "search",
+        lambda self, query, **kwargs: Hits([SimpleNamespace(uscc="91310000MA1FL0TX7X", name="其他公司")]),
+    )
+    monkeypatch.setattr(QccProvider, "search", lambda self, query, **kwargs: Hits())
+    result = enrich_project(org_id=org_id, actor="svc:test", project_id=project_id, run_no=1, trace_id="test")
+    assert result["kyb_incomplete"] is True
+    assert result["looked_up"] == 0
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        assert project.issuer_entity_id == private_id
+
+
+def test_kyb_discovery_limits_external_company_queries(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+    from types import SimpleNamespace
+
+    from nexus_registry.service.enrich import enrich_project
+
+    code = "91110108777062155T"
+    project_id, _ = _kyb_project(org_id, code, "私有名称")
+
+    class Hits(list):
+        skipped: ClassVar[list[Any]] = []
+
+    monkeypatch.setattr(
+        TianyanchaProvider,
+        "search",
+        lambda self, query, **kwargs: Hits([SimpleNamespace(uscc=code, name="公开企业")]),
+    )
+    calls: list[str] = []
+
+    class FakePublicProvider:
+        name = "qcc_mcp"
+
+        def skip_reason(self: Any, *, private_entity: bool, env: str) -> None:
+            return None
+
+        def fetch(
+            self: Any, *, entity: EntityView, fact_kind: str, session: Session
+        ) -> dict[str, Any] | None:
+            if fact_kind != "shareholder":
+                return None
+            calls.append(entity.uscc or "")
+            if entity.uscc == code:
+                return {
+                    "holders": [
+                        {
+                            "holder_name": f"公司{i}",
+                            "holder_type": "company",
+                            "holder_uscc": f"91110108{i:010d}",
+                            "ratio": {"value": "0.01"},
+                        }
+                        for i in range(60)
+                    ]
+                }
+            return {
+                "holders": [
+                    {"holder_name": "自然人", "holder_type": "natural_person", "ratio": {"value": "1"}}
+                ]
+            }
+
+    monkeypatch.setattr(
+        importlib.import_module("nexus_registry.service.lookup"),
+        "_default_chain",
+        lambda *args: [FakePublicProvider()],
+    )
+    result = enrich_project(org_id=org_id, actor="svc:test", project_id=project_id, run_no=1, trace_id="test")
+    assert result["looked_up"] == 50
+    assert len(calls) == 50
+    assert result["kyb_incomplete"] is True
+
+
+def test_kyb_discovery_existing_public_entity_still_requires_source_verification(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_registry.service.enrich import enrich_project
+    from nexus_registry.service.kyb_discovery import _public_entity
+
+    code = "91110108777062155W"
+    project_id, private_id = _kyb_project(org_id, code, "私有名称")
+    _public_entity(code, "未核验名称", "svc:test")
+
+    class Hits(list):
+        skipped: ClassVar[list[Any]] = []
+
+    searches: list[str] = []
+
+    def search(self: Any, query: str, **kwargs: Any) -> Hits:
+        searches.append(query)
+        return Hits()
+
+    monkeypatch.setattr(TianyanchaProvider, "search", search)
+    monkeypatch.setattr(QccProvider, "search", search)
+    result = enrich_project(org_id=org_id, actor="svc:test", project_id=project_id, run_no=1, trace_id="test")
+    assert result["kyb_incomplete"] is True
+    assert searches == [code, code]
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        assert project.issuer_entity_id == private_id

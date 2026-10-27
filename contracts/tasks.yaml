@@ -150,6 +150,8 @@ tasks:
         facts_written: { type: integer }
         skipped: { type: object, additionalProperties: { type: integer }, description: "provider → 跳过次数" }
         degraded_level: { type: integer }
+        kyb_incomplete: { type: boolean, description: KYB 股东链存在缺口或达到预算限制 }
+        kyb_reason: { type: [string, "null"], description: KYB 数据未完成的简要原因 }
     timeout_s: 1800
     max_retries: 2
 

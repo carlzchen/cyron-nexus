@@ -33,13 +33,22 @@ def enrich_project(
             project = _ProjectRepository(session).get(project_id)
             if project is None:
                 raise NexusError("PROJECT_NOT_FOUND", "project is not visible to this organisation")
+            if project.scenario == "kyb":
+                from nexus_registry.service.kyb_discovery import enrich_kyb
+
+                # Leave this read transaction before network calls and writes.
+                is_kyb = True
+            else:
+                is_kyb = False
             issuer_id = project.issuer_entity_id
-            if issuer_id is None:
+            if is_kyb:
+                candidates: list[uuid.UUID] = []
+            elif issuer_id is None:
                 logger.warning(
                     "registry: project {project} has no issuer entity; nothing to enrich",
                     project=str(project_id),
                 )
-                candidates: list[uuid.UUID] = []
+                candidates = []
             else:
                 issuer = load_entity(session, issuer_id)
                 candidates = (
@@ -47,6 +56,9 @@ def enrich_project(
                     if issuer is None
                     else candidate_entity_ids(session, project_id=project_id, issuer=issuer)
                 )
+
+        if is_kyb:
+            return enrich_kyb(org_id=org_id, actor=actor, project_id=project_id)
 
         looked_up = 0
         facts_written = 0

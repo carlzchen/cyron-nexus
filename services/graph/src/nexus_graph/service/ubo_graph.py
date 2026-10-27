@@ -306,16 +306,33 @@ def _reconcile_kyb_registry(
         for fact in registry:
             if fact.fact_kind != "shareholder":
                 continue
-            # AKShare supplies only top free-float holders, not the entire ownership chain.
-            if fact.provider == "akshare":
+            # Top-free-float and synthetic fixtures are not complete ownership records.
+            if fact.provider in {"akshare", "fixture"}:
                 incomplete = True
-            for holder in (fact.payload or {}).get("holders", []):
+            holders = (fact.payload or {}).get("holders", [])
+            if not isinstance(holders, list) or not holders:
+                incomplete = True
+                continue
+            total = Decimal(0)
+            for holder in holders:
                 if not isinstance(holder, dict):
                     incomplete = True
                     continue
+                raw = holder.get("ratio")
+                if isinstance(raw, Mapping):
+                    raw = raw.get("value")
+                try:
+                    ratio = Decimal(str(raw))
+                    if not ratio.is_finite() or not Decimal(0) <= ratio <= Decimal(1):
+                        raise InvalidOperation
+                    total += ratio
+                except (InvalidOperation, ValueError, TypeError):
+                    incomplete = True
                 target = resolve_shareholder(session, project, fact, holder)
                 if target is None or (target.id, fact.entity_id) not in edge_pairs:
                     incomplete = True
+            if total < Decimal("0.999") or total > Decimal("1.001"):
+                incomplete = True
         return filtered, incomplete
 
 

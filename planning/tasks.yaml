@@ -3717,3 +3717,36 @@ tasks:
       - 重复构建幂等、不同机构隔离、无法识别的股东不得静默当作完整
       - 外部工商供应商自动递归查找与一般图谱旧关系清理仍需单独完成
     tests: [services/graph/tests/integration/test_kyb_registry_graph.py]
+
+  - id: T116
+    title: 核验公开工商主体并有限递归获取 KYB 股东
+    wave: 28
+    complexity: 6
+    risk: high
+    depends_on: [T115]
+    owned_paths: [services/registry/src/nexus_registry/service/kyb_discovery.py, services/registry/src/nexus_registry/service/enrich.py, services/registry/tests/integration/test_lookup.py, services/graph/src/nexus_graph/service/ubo_graph.py, services/graph/tests/integration/test_kyb_registry_graph.py]
+    refs: [planning/spec.md, planning/data-model.md, contracts/tasks.yaml]
+    description: |
+      通过用户提交的统一代码精确查验公开工商主体，不向供应商发送项目私有名称；
+      存在私有证据或绑定变化时保留原主体并标记不完整。
+      使用已核验的公开记录查询股东企业，最多十层、五十家企业；无法识别、份额不完整、
+      测试数据和前十大流通股东均不能当成完整股权链。现有供应商机构日配额继续生效。
+      五十家是企业上限，不是请求或费用上限；每家可能发起多个查询和供应商回退，
+      独立的每次运行请求预算仍需实现。浏览器创建项目尚未串联本任务和构图计算。
+    acceptance:
+      - id: AC1
+        given: 已有公开主体但来源未通过统一代码核验
+        when: 查询
+        then: 仅发送统一代码验证，不自动采用未核验主体
+      - id: AC2
+        given: 私有证据存在或主体已变化
+        when: 关联公开主体
+        then: 保留原有主体并返回不完整
+      - id: AC3
+        given: 公开股东包含多层企业及不完整份额
+        when: 有界查询并计算
+        then: 遵守深度和数量上限，不能误报完整
+    edge_cases:
+      - 机构配额耗尽、来源冲突、未识别股东、测试来源均保守处理
+      - 自动端到端执行、单次运行费用预算及一般图谱旧边清理仍待实现
+    tests: [services/registry/tests/integration/test_lookup.py, services/graph/tests/integration/test_kyb_registry_graph.py]
