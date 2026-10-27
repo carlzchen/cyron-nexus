@@ -10,3 +10,7 @@ node_modules/
 .pipeline/
 web/dist/
 *.tsbuildinfo
+
+# A global "ENV/" ignore rule matches deploy/compose/env/ on case-insensitive macOS; these files are non-secret config.
+!deploy/compose/env/
+!deploy/compose/env/*.env
