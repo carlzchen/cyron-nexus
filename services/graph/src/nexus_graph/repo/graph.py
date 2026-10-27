@@ -105,7 +105,30 @@ def project_entity_ids(
             ids.add(fact.object_entity_id)
     entities = entities_by_ids(session, ids)
     registry = registry_facts_for_entities(session, entities)
-    ids.update(registry_target_entities(session, registry))
+    ids.update(registry_target_entities(session, registry, project=project))
+    if project.scenario == "kyb":
+        from nexus_graph.service.registry_shareholders import resolve_shareholder
+
+        seen: set[uuid.UUID] = set()
+        frontier = set(ids)
+        for _ in range(10):
+            frontier -= seen
+            if not frontier or len(ids) > 1000:
+                break
+            seen.update(frontier)
+            next_frontier: set[uuid.UUID] = set()
+            for registry_fact in registry_facts_for_entities(session, frontier):
+                if registry_fact.fact_kind != "shareholder":
+                    continue
+                for holder in (registry_fact.payload or {}).get("holders", []):
+                    if not isinstance(holder, dict):
+                        continue
+                    entity = resolve_shareholder(session, project, registry_fact, holder)
+                    if entity is not None:
+                        ids.add(entity.id)
+                        if entity.kind == "company":
+                            next_frontier.add(entity.id)
+            frontier = next_frontier
     return ids
 
 
@@ -177,11 +200,20 @@ def registry_mentions(registry: RegistryFact) -> list[tuple[str, str | None]]:
 
 
 def registry_target_entities(
-    session: Session, registry_facts: Iterable[RegistryFact]
+    session: Session, registry_facts: Iterable[RegistryFact], *, project: Project | None = None
 ) -> dict[uuid.UUID, Entity]:
     """Resolve every registry mention to an existing visible entity (same rules as build)."""
     targets: dict[uuid.UUID, Entity] = {}
     for registry in registry_facts:
+        if project is not None and project.scenario == "kyb" and registry.fact_kind == "shareholder":
+            from nexus_graph.service.registry_shareholders import resolve_shareholder
+
+            for holder in (registry.payload or {}).get("holders", []):
+                if isinstance(holder, dict):
+                    entity = resolve_shareholder(session, project, registry, holder)
+                    if entity is not None:
+                        targets[entity.id] = entity
+            continue
         for name, uscc in registry_mentions(registry):
             entity = resolve_entity(session, name=name, uscc=uscc)
             if entity is not None:

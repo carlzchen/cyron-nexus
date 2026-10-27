@@ -270,6 +270,55 @@ def _load_subgraph(
     return nodes, edges, truncated
 
 
+def _reconcile_kyb_registry(
+    org_id: uuid.UUID, project_id: uuid.UUID, nodes: Sequence[Node], edges: Sequence[Edge]
+) -> tuple[list[Edge], bool]:
+    """Exclude obsolete registry-only ownership edges and flag missing/partial data."""
+    from nexus_graph.service.build import _edges_from_registry
+    from nexus_graph.service.registry_shareholders import resolve_shareholder
+
+    companies = {node.id for node in nodes if node.kind == "company"}
+    with session_scope(org_id) as session:
+        project = repo.get_project(session, project_id)
+        if project is None or project.scenario != "kyb":
+            return list(edges), False
+        registry = repo.registry_facts_for_entities(session, companies)
+        entities = repo.entities_by_ids(session, (node.id for node in nodes))
+        latest_keys = {
+            edge.edge_key
+            for edge in _edges_from_registry(session, registry, project=project, entities=entities)
+        }
+        registry_providers = {"qcc_mcp", "tianyancha_mcp", "akshare", "gleif", "fixture", "document"}
+        filtered = [
+            edge
+            for edge in edges
+            if not (
+                edge.rel_type == "HOLDS"
+                and edge.provider in registry_providers
+                and not edge.fact_ids
+                and edge.edge_key not in latest_keys
+            )
+        ]
+        incomplete = len(filtered) != len(edges)
+        edge_pairs = {
+            (edge.src, edge.dst) for edge in filtered if edge.rel_type == "HOLDS" and edge.strength != "weak"
+        }
+        for fact in registry:
+            if fact.fact_kind != "shareholder":
+                continue
+            # AKShare supplies only top free-float holders, not the entire ownership chain.
+            if fact.provider == "akshare":
+                incomplete = True
+            for holder in (fact.payload or {}).get("holders", []):
+                if not isinstance(holder, dict):
+                    incomplete = True
+                    continue
+                target = resolve_shareholder(session, project, fact, holder)
+                if target is None or (target.id, fact.entity_id) not in edge_pairs:
+                    incomplete = True
+        return filtered, incomplete
+
+
 def compute_ubo(
     query: UboQuery,
     *,
@@ -297,6 +346,9 @@ def compute_ubo(
         # Neo4j's subgraph MATCH needs at least one relationship; an isolated company
         # still has to be reported as incomplete rather than missing.
         nodes = [*nodes, _load_root_node(org_id, root_id)]
+    registry_incomplete = False
+    if project_entity_ids is None:
+        edges, registry_incomplete = _reconcile_kyb_registry(org_id, project_id, nodes, edges)
     owners, incomplete, cycles_truncated, layers = compute_owners(
         nodes=nodes,
         edges=edges,
@@ -304,6 +356,7 @@ def compute_ubo(
         max_hops=max_hops,
         truncated=truncated,
     )
+    incomplete = incomplete or registry_incomplete
     return UboGraphResult(
         root_entity_id=root_id,
         owners=owners,

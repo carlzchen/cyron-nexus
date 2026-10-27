@@ -323,6 +323,7 @@ def _edges_from_registry(
                         {
                             "ratio": _as_decimal(holder.get("ratio")),
                             "holder_uscc": holder.get("holder_uscc"),
+                            "_holder_type": holder.get("holder_type"),
                         },
                     )
                 )
@@ -375,7 +376,22 @@ def _edges_from_registry(
         for name, lookup_uscc, extra in entries:
             if not name:
                 continue
-            target = repo.resolve_entity(session, name=name, uscc=lookup_uscc)
+            if project.scenario == "kyb" and registry.fact_kind == "shareholder":
+                from nexus_graph.service.registry_shareholders import resolve_shareholder
+
+                target = resolve_shareholder(
+                    session,
+                    project,
+                    registry,
+                    {
+                        "holder_name": name,
+                        "holder_uscc": lookup_uscc,
+                        "holder_type": extra.pop("_holder_type", None),
+                    },
+                )
+            else:
+                extra.pop("_holder_type", None)
+                target = repo.resolve_entity(session, name=name, uscc=lookup_uscc)
             if target is None or target.id == entity.id:
                 continue
             entities[target.id] = target
@@ -513,8 +529,40 @@ def build_project_graph(
                 entity_ids.add(fact.object_entity_id)
         entities = repo.entities_by_ids(session, entity_ids)
         registry = repo.registry_facts_for_entities(session, entities)
+        if project.scenario == "kyb":
+            from nexus_graph.service.registry_shareholders import materialize_shareholders
+
+            materialize_shareholders(project, registry)
         edges = _edges_from_facts(facts, project=project, entities=entities)
+        initial_ids = set(entities)
         edges.extend(_edges_from_registry(session, registry, project=project, entities=entities))
+        if project.scenario == "kyb":
+            # Follow already-known company shareholder records up to the same ten-hop
+            # limit as UBO traversal; provider queries are handled separately.
+            seen = set(initial_ids)
+            frontier = {
+                entity.id
+                for entity in entities.values()
+                if entity.kind == "company" and entity.id not in seen
+            }
+            for _ in range(9):
+                frontier -= seen
+                if not frontier or len(entities) > 1000:
+                    break
+                seen.update(frontier)
+                nested = [
+                    fact
+                    for fact in repo.registry_facts_for_entities(session, frontier)
+                    if fact.fact_kind == "shareholder"
+                ]
+                materialize_shareholders(project, nested)
+                previous = set(entities)
+                edges.extend(_edges_from_registry(session, nested, project=project, entities=entities))
+                frontier = {
+                    entity.id
+                    for entity in entities.values()
+                    if entity.kind == "company" and entity.id not in previous
+                }
         nodes = _nodes_for(entities, edges, project.issuer_entity_id)
         project_org = project.org_id
 

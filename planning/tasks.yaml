@@ -3681,3 +3681,39 @@ tasks:
       - 旧数据没有整体计算状态时保守标为不完整，授权用户重新计算即可更新
       - 非持久化试算不覆盖已保存结果
     tests: [services/rules/tests/integration/test_ubo_api.py, services/gateway/tests/unit/test_kyb_completeness.py, services/agent/tests/integration/test_kyb_export_context.py, services/agent/tests/unit/test_exports.py, web/src/pages/kyb/kyb.test.tsx]
+
+  - id: T115
+    title: 将已取得的工商股东记录安全接入 KYB 图谱
+    wave: 27
+    complexity: 5
+    risk: high
+    depends_on: [T108, T109, T114]
+    owned_paths: [services/graph/src/nexus_graph/repo/graph.py, services/graph/src/nexus_graph/service/build.py, services/graph/src/nexus_graph/service/registry_shareholders.py, services/graph/src/nexus_graph/service/ubo_graph.py, services/graph/src/nexus_graph/tasks.py, services/graph/tests/integration/test_kyb_registry_graph.py]
+    refs: [planning/spec.md, planning/data-model.md, contracts/tasks.yaml]
+    description: |
+      让已有 KYB 工商股东记录进入图谱：自然人按发行主体范围识别，公司需有效统一代码；
+      公开来源仅创建公开实体，机构私有来源仅写本机构，不能通过无标识名称猜测公司身份。
+      遍历已取得的多层股东记录至多十层；不完整股东、未识别主体及 AKShare 前十大流通股东均标记 UBO 不完整。
+      图谱任务缓存键包含主体和最新工商事实；UBO 过滤失效的工商关系，不将其作为当前受益人。
+      本任务不进行外部递归查询，也不宣称一般图谱视图中历史工商边已清理。
+    acceptance:
+      - id: AC1
+        given: 已取得两层可识别股东记录
+        when: 构建 KYB 图谱及穿透
+        then: 图谱包含两层并正确相乘持股比例
+      - id: AC2
+        given: 私有股东、同名自然人或无统一代码的公司
+        when: 构建图谱
+        then: 隔离私有数据和不同主体的同名人，不安全的公司不猜测且标记不完整
+      - id: AC3
+        given: 工商股东记录更新
+        when: 重新执行图谱任务及 UBO
+        then: 缓存失效且 UBO 不返回旧股东
+      - id: AC4
+        given: 只有 AKShare 前十大流通股东
+        when: 穿透计算
+        then: 标记结论不完整
+    edge_cases:
+      - 重复构建幂等、不同机构隔离、无法识别的股东不得静默当作完整
+      - 外部工商供应商自动递归查找与一般图谱旧关系清理仍需单独完成
+    tests: [services/graph/tests/integration/test_kyb_registry_graph.py]

@@ -11,6 +11,7 @@ from nexus_common import tasks as common_tasks
 from nexus_common.celery_app import app
 from nexus_common.context import task_context
 from nexus_common.db import session_scope
+from nexus_common.errors import NexusError
 from nexus_graph import repo
 from nexus_graph.service.build import build_project_graph
 
@@ -33,10 +34,19 @@ def _celery_id(task: Task) -> str:
 
 
 def _inputs_digest(org_id: uuid.UUID, project_id: uuid.UUID) -> str:
-    """Digest of the active fact set; changing it invalidates a cached pipeline_tasks result."""
+    """Fingerprint visible document facts, issuer and current registry batches."""
     with session_scope(org_id) as session:
-        fact_ids = sorted(str(fact.id) for fact in repo.active_project_facts(session, project_id))
-    return hashlib.sha256("|".join(fact_ids).encode("utf-8")).hexdigest()[:16]
+        project = repo.get_project(session, project_id)
+        if project is None:
+            raise NexusError("PROJECT_NOT_FOUND", "project not found")
+        facts = repo.active_project_facts(session, project_id)
+        entity_ids = repo.project_entity_ids(session, project, facts=facts)
+        registry = repo.registry_facts_for_entities(session, entity_ids)
+        parts = [f"issuer:{project.issuer_entity_id or ''}"]
+        parts.extend(f"fact:{fact.id}" for fact in facts)
+        parts.extend(f"registry:{fact.id}" for fact in registry)
+        parts.extend(f"entity:{entity_id}" for entity_id in entity_ids)
+    return hashlib.sha256("|".join(sorted(parts)).encode("utf-8")).hexdigest()[:16]
 
 
 def _build_project(org_id: uuid.UUID, project_id: uuid.UUID, run_no: int, celery_id: str) -> dict:
