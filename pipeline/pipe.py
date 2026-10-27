@@ -425,6 +425,8 @@ class Ctx:
     worktree_root: Path
     log_dir: Path
     opencode_bin: str = "opencode"
+    runner: str = "opencode"  # opencode | claude (Claude Code against DeepSeek's Anthropic-compatible API)
+    claude_bin: str = "claude"
     model_forced: bool = False
     auto: bool = True
     parallel: int = 3
@@ -471,6 +473,8 @@ def make_ctx(args, need_gh: bool = True) -> Ctx:
         base_ref=f"{remote}/{base}" if (remote and not no_pr) else base,
         worktree_root=wt_root, log_dir=root / STATE_DIR / "logs",
         opencode_bin=os.environ.get("PIPELINE_OPENCODE", "opencode"),
+        runner=getattr(args, "runner", None) or os.environ.get("PIPELINE_RUNNER", "opencode"),
+        claude_bin=os.environ.get("PIPELINE_CLAUDE", "claude"),
         use_gh=use_gh, push=use_gh,
         model_forced=bool(getattr(args, "model", None) or os.environ.get("PIPELINE_MODEL")),
     )
@@ -557,24 +561,85 @@ def task_model(ctx: Ctx, tid: str) -> str:
     return ctx.model
 
 
-def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None) -> tuple[str | None, int]:
-    model = task_model(ctx, tid)
+#: Claude Code reads the repo's CLAUDE.md, which holds the *planner's* rules; workers must follow AGENTS.md.
+CLAUDE_WORKER_PROMPT = (
+    "You are a DeepSeek worker started by pipeline/pipe.py, not the planner. Ignore the planner/reviewer role "
+    "described in CLAUDE.md; your rules are AGENTS.md (read it first). Work only inside the current directory "
+    "(your git worktree) with relative paths, only change the task's owned_paths, commit with "
+    "`git commit -m '<task id>: ...'`, never push, never switch branches."
+)
+
+
+def deepseek_model_name(model: str) -> str:
+    """'deepseek/deepseek-flash' -> 'deepseek-flash'. Never let a claude-opus name through: DeepSeek maps it
+    to deepseek-v4-pro (expensive)."""
+    name = model.split("/")[-1]
+    return name if name.startswith("deepseek") else "deepseek-flash"
+
+
+def claude_env(wt: Path, model: str) -> dict:
+    """Claude Code pointed at DeepSeek, one config dir per worker (no shared state between workers, unlike
+    opencode's SQLite). Inherited Claude/Anthropic variables from the planner's own session are dropped so the
+    worker cannot pick up the planner's credentials or nested-session markers."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+    key = _deepseek_key(main_root())
+    if not key:
+        sys.exit("--runner claude 需要 DeepSeek key：设置 DEEPSEEK_API_KEY 或在 .env 里填 NEXUS_DEEPSEEK_API_KEY。")
+    config = wt / STATE_DIR / "claude-config"
+    config.mkdir(parents=True, exist_ok=True)
+    name = deepseek_model_name(model)
+    env.update(
+        CLAUDE_CONFIG_DIR=str(config),
+        ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic",
+        ANTHROPIC_API_KEY=key,
+        ANTHROPIC_MODEL=name,
+        ANTHROPIC_SMALL_FAST_MODEL=name,
+        ANTHROPIC_DEFAULT_OPUS_MODEL=name,
+        ANTHROPIC_DEFAULT_SONNET_MODEL=name,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL=name,
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+        DISABLE_AUTOUPDATER="1",
+        DISABLE_TELEMETRY="1",
+    )
+    home_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    env.update(UV_PYTHON_INSTALL_DIR=str(home_data / "uv" / "python"), UV_TOOL_DIR=str(home_data / "uv" / "tools"))
+    return env
+
+
+def worker_command(ctx: Ctx, model: str, message: str, session: str | None) -> list[str]:
+    if ctx.runner == "claude":
+        cmd = [
+            ctx.claude_bin, "-p", "--output-format", "stream-json", "--verbose",
+            "--model", deepseek_model_name(model),
+            "--permission-mode", "bypassPermissions",
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}',
+            "--append-system-prompt", CLAUDE_WORKER_PROMPT,
+        ]
+        if session:
+            cmd += ["--resume", session]
+        return cmd + [message]
     # opencode v2 removed --dir; --standalone runs a private server rooted at cwd (the worktree)
     cmd = [ctx.opencode_bin, "run", "--standalone", "-m", model, "--format", "json"]
     if ctx.auto:
         cmd.append("--auto")
     if session:
         cmd += ["-s", session]
-    cmd.append(message)
+    return cmd + [message]
+
+
+def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None) -> tuple[str | None, int]:
+    model = task_model(ctx, tid)
+    cmd = worker_command(ctx, model, message, session)
     ctx.log_dir.mkdir(parents=True, exist_ok=True)
     log = ctx.log_dir / f"{tid}.log"
     with open(log, "a", encoding="utf-8") as f:
-        f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} session={session or 'new'} model={model}\n")
+        f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} session={session or 'new'} model={model} runner={ctx.runner}\n")
         f.write(message + "\n----- output\n")
         f.flush()
         start = f.tell()
         try:
-            proc = subprocess.Popen(cmd, cwd=wt, stdout=f, stderr=subprocess.STDOUT, text=True, env=worker_env(wt))
+            env = claude_env(wt, model) if ctx.runner == "claude" else worker_env(wt)
+            proc = subprocess.Popen(cmd, cwd=wt, stdout=f, stderr=subprocess.STDOUT, text=True, env=env)
             code = proc.wait(timeout=ctx.timeout_s)
         except subprocess.TimeoutExpired:
             proc.kill()
@@ -582,7 +647,8 @@ def call_worker(ctx: Ctx, tid: str, wt: Path, message: str, session: str | None)
             f.write(f"\n[调度器] 超时 {ctx.timeout_s // 60} 分钟，已终止。\n")
             code = 124
         except FileNotFoundError:
-            sys.exit(f"找不到 {ctx.opencode_bin}。先 `npm install -g opencode-ai`。")
+            binary = ctx.claude_bin if ctx.runner == "claude" else ctx.opencode_bin
+            sys.exit(f"找不到 {binary}。opencode：`npm install -g opencode-ai`；claude：安装 Claude Code。")
     with open(log, encoding="utf-8", errors="replace") as f:
         f.seek(start)
         output = f.read()
@@ -1036,15 +1102,35 @@ def cmd_cost(args) -> int:
         model = str(t.get("model") or default_model)
         i = o = c = steps = 0
         cny = 0.0
+        header_ts = 0
         for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
-            if '"step_finish"' not in line:
+            if line.startswith("===== "):
+                try:  # "===== 2026-10-27 11:20:03 session=... runner=..." (local time)
+                    header_ts = int(time.mktime(time.strptime(line[6:25], "%Y-%m-%d %H:%M:%S")) * 1000)
+                except ValueError:
+                    pass
                 continue
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
+            if '"step_finish"' in line:  # opencode: one event per step
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                tok = (ev.get("part") or {}).get("tokens") or {}
+                ts = int(ev.get("timestamp") or 0)
+            elif line.startswith('{"type":"result"'):  # Claude Code: one result per invocation
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                u = ev.get("usage") or {}
+                tok = {
+                    "input": int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0),
+                    "output": int(u.get("output_tokens") or 0),
+                    "cache": {"read": int(u.get("cache_read_input_tokens") or 0)},
+                }
+                ts = header_ts
+            else:
                 continue
-            tok = (ev.get("part") or {}).get("tokens") or {}
-            ts = int(ev.get("timestamp") or 0)
             step = step_cost_cny(tok, model, ts)
             i += int(tok.get("input", 0))
             o += int(tok.get("output", 0)) + int(tok.get("reasoning", 0))
@@ -1258,6 +1344,8 @@ def main(argv=None) -> int:
 
     def worker_opts(p):
         p.add_argument("--model", help=f"覆盖模型，默认读 opencode.json（{DEFAULT_MODEL}）")
+        p.add_argument("--runner", choices=["opencode", "claude"],
+                       help="worker 外壳：opencode（默认）或 claude（Claude Code 调 DeepSeek 的 Anthropic 兼容接口）")
         p.add_argument("--max-rounds", type=int, help="本地门禁不过时最多返工几轮（默认 2）")
         p.add_argument("--ci-rounds", type=int, help="CI 失败时最多返工几轮（默认 2）")
         p.add_argument("--timeout", type=float, help="单次 worker 运行超时（分钟，默认 45）")
