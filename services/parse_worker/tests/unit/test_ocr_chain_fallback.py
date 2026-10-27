@@ -308,3 +308,19 @@ def test_mineru_missing_page_falls_back_per_page(monkeypatch: pytest.MonkeyPatch
     assert result.attempts[0].error == "no_text"
     assert result.engine == "easyocr"
     assert result.status == "ok"
+
+
+def test_private_parse_does_not_send_content_to_embedding_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    document = _Document(id=uuid.uuid4(), org_id=uuid.uuid4())
+    parsed = ParsedDoc(pages=[ParsedPage(page_no=1, text="private content", parser="pymupdf")])
+    _install_task_fakes(monkeypatch, document, parsed, ocr.OcrOutcome())
+    options: dict[str, Any] = {}
+
+    def local_only(*args: Any, **kwargs: Any) -> ocr.OcrOutcome:
+        options.update(kwargs)
+        return ocr.OcrOutcome()
+
+    monkeypatch.setattr(parse_tasks, "run_ocr_chain", local_only)
+    monkeypatch.setattr(parse_tasks, "embed_texts", lambda *_: pytest.fail("private text must not leave"))
+    parse_tasks._parse_document(document.id, document.org_id)
+    assert options["allow_mineru"] is False

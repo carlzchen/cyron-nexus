@@ -81,12 +81,14 @@ def _parse_document(document_id: uuid.UUID, org_uuid: uuid.UUID) -> dict[str, An
         _mark_parse_failed(document)
         return failed_stats(document_id).as_dict()
 
-    ocr_outcome = run_ocr_chain(pdf_bytes, parsed.pages)
+    # Private file bytes and text never leave this process for OCR or embeddings.
+    private = document.org_id is not None
+    ocr_outcome = run_ocr_chain(pdf_bytes, parsed.pages, allow_mineru=not private)
     apply_ocr(parsed, ocr_outcome)
 
     sections = build_sections(parsed)
     chunks = make_retrieval_chunks(parsed, sections)
-    embeddings = embed_texts([chunk.text for chunk in chunks])
+    embeddings = [None] * len(chunks) if private else embed_texts([chunk.text for chunk in chunks])
     page_images = write_page_images(document, pdf_bytes)
 
     # Public documents are written in the platform session (org_id IS NULL), uploads in the org session.

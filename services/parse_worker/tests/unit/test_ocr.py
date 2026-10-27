@@ -174,3 +174,18 @@ def test_mineru_payload_confidence_and_table_are_normalised() -> None:
     assert pages[2].text == "扫描正文"
     assert pages[2].confidence == pytest.approx(0.92)
     assert pages[2].tables[0].cells == [["甲", "10"]]
+
+
+def test_private_ocr_never_sends_document_to_mineru(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_external(_data: bytes) -> dict[int, ocr.EnginePage]:
+        pytest.fail("private PDF must not be sent to MinerU")
+
+    monkeypatch.setattr(ocr, "_call_mineru_ocr", no_external)
+    monkeypatch.setattr(
+        ocr,
+        "_easyocr_page",
+        lambda _data, page: ocr.EnginePage(page_no=page, text="local text", tables=[], confidence=0.95),
+    )
+    result = ocr.run_ocr_chain(_image_pdf(), _scan_pages(), allow_mineru=False)
+    assert result.pages[2].engine == "easyocr"
+    assert result.pages[2].text == "local text"

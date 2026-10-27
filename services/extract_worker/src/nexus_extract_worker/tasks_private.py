@@ -125,6 +125,8 @@ def extract_private_document(
             "DOCUMENT_NOT_FOUND", f"private document {document_id} not found in this organisation"
         )
     document_org_id = document.org_id
+    if getattr(document, "parse_status", None) == "failed":
+        raise NexusError("VALIDATION_ERROR", f"private document {document_id} failed to parse")
 
     kind = KIND_BY_DOC_TYPE.get(doc_type)
     if kind is None:
@@ -136,8 +138,8 @@ def extract_private_document(
 
     with session_scope(org_id) as session:
         context = private_repo.load_context(session, document_id)
-    if context is None:
-        raise NexusError("DOCUMENT_NOT_FOUND", f"document {document_id} has no extraction context")
+    if context is None or not context.pages:
+        raise NexusError("DOCUMENT_NOT_FOUND", f"document {document_id} has no parsed pages")
 
     model, budget = private_extract_route()
     with session_scope(org_id) as session:

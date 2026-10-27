@@ -14,7 +14,7 @@ from nexus_common.celery_app import app
 from nexus_common.context import task_context
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError, TransientError
-from nexus_common.models import Document, ProjectDocument
+from nexus_common.models import Document, Project, ProjectDocument
 from nexus_common.tasks import begin, fail, finish
 from nexus_common.tasks import task_key as make_task_key
 from nexus_vault.repo import DocumentRepo
@@ -116,6 +116,11 @@ def run_import(
     if doc_type in PRIVATE_EXTRACTION_DOC_TYPES:
         # Fail before queueing anything: private documents may only be processed by the local model.
         ensure_local_model_available(org_id=org_id, document_id=document_id)
+        with session_scope(org_id) as session:
+            project = session.get(Project, project_id)
+            if project is None:
+                raise NexusError("PROJECT_NOT_FOUND", "project not found")
+            run_no = max(1, project.current_run_no)
         extraction_task_id = dispatch.dispatch_private_extraction(
             org_id=org_id,
             actor=actor,
@@ -123,6 +128,7 @@ def run_import(
             document_id=document_id,
             doc_type=doc_type,
             trace_id=trace_id,
+            run_no=run_no,
         )
         return {
             "document_id": str(document_id),

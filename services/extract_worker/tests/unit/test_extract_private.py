@@ -503,3 +503,11 @@ def test_public_document_is_rejected_instead_of_using_platform_session(
     assert exc_info.value.code == "DOCUMENT_NOT_FOUND"
     assert state.started == {}
     assert state.written == []
+
+
+def test_private_extraction_rejects_missing_parsed_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = _Context(document=_Document(org_id=ORG_ID), pages={}, page_info={})
+    state = _setup_repo(monkeypatch, context)
+    with pytest.raises(NexusError):
+        _run("contract")
+    assert not state.started

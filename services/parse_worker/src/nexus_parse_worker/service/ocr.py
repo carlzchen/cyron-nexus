@@ -109,7 +109,9 @@ def is_ocr_candidate(text: str, has_image: bool) -> bool:
     return has_image and len(text.strip()) < MIN_TEXT_CHARS
 
 
-def run_ocr_chain(pdf_bytes: bytes, pages: list[ParsedPage], *, threshold: float | None = None) -> OcrOutcome:
+def run_ocr_chain(
+    pdf_bytes: bytes, pages: list[ParsedPage], *, threshold: float | None = None, allow_mineru: bool = True
+) -> OcrOutcome:
     """Run MinerU OCR for the whole document, then Docling + EasyOCR per page that MinerU could not read."""
     if threshold is None:
         threshold = get_settings().ocr_confidence_threshold
@@ -124,7 +126,10 @@ def run_ocr_chain(pdf_bytes: bytes, pages: list[ParsedPage], *, threshold: float
     mineru_pages: dict[int, EnginePage] = {}
     mineru_error: str | None = None
     try:
-        mineru_pages = _call_mineru_ocr(pdf_bytes)
+        if allow_mineru:
+            mineru_pages = _call_mineru_ocr(pdf_bytes)
+        else:
+            mineru_error = "private_local_only"
     except Exception as exc:  # any MinerU failure degrades to Docling + EasyOCR
         mineru_error = _error_code(exc)
         logger.warning("mineru OCR unavailable: {}", mineru_error)
@@ -153,7 +158,7 @@ def run_ocr_chain(pdf_bytes: bytes, pages: list[ParsedPage], *, threshold: float
             OcrAttempt(
                 page_no=page_no,
                 engine="mineru",
-                status="failed",
+                status="failed" if allow_mineru else "skipped",
                 confidence=None,
                 duration_ms=mineru_duration,
                 table_structure_ok=None,

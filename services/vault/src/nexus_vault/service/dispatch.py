@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from celery import chain
+
 from nexus_common.celery_app import app
 
 
@@ -37,8 +39,9 @@ def dispatch_private_extraction(
     document_id: uuid.UUID,
     doc_type: str,
     trace_id: str,
+    run_no: int,
 ) -> str:
-    """Queue ``extract.extract_private_document`` (contract) and return the Celery task id."""
+    """Queue private parsing before extraction; both tasks share project and run context."""
     payload: dict[str, Any] = {
         "org_id": str(org_id),
         "actor": actor,
@@ -46,8 +49,14 @@ def dispatch_private_extraction(
         "document_id": str(document_id),
         "doc_type": doc_type,
         "trace_id": trace_id,
+        "run_no": run_no,
     }
-    return str(app.send_task("extract.extract_private_document", kwargs=payload, queue="extract").id)
+    parse_payload = {key: value for key, value in payload.items() if key != "doc_type"}
+    parse = app.signature("parse.parse_document", kwargs=parse_payload, immutable=True, queue="parse")
+    extract = app.signature(
+        "extract.extract_private_document", kwargs=payload, immutable=True, queue="extract"
+    )
+    return str(chain(parse, extract).apply_async().id)
 
 
 __all__ = ["dispatch_import_document", "dispatch_private_extraction"]

@@ -3850,3 +3850,37 @@ tasks:
       - 自动运行的启动响应丢失时，已有运行的并发保护拒绝重复派发
       - 私有文件处理、真实供应商计费和端到端 UAT 仍需单独完成
     tests: [packages/nexus-common/tests/test_ubo_status.py, services/gateway/tests/unit/test_kyb_completeness.py, services/gateway/tests/integration/test_projects_api.py, services/agent/tests/integration/test_kyb_export_context.py, services/agent/tests/integration/test_graph_flow.py, web/src/pages/kyb/kyb.test.tsx]
+
+  - id: T120
+    title: 修复私有上传文件先解析后抽取的任务链及解析隐私
+    wave: 29
+    complexity: 5
+    risk: high
+    depends_on: [T54, T55, T117]
+    owned_paths: [services/vault/src/nexus_vault/service/dispatch.py, services/vault/src/nexus_vault/tasks.py, services/vault/tests/unit/test_private_dispatch.py, services/extract_worker/src/nexus_extract_worker/tasks_private.py, services/extract_worker/tests/unit/test_extract_private.py, services/parse_worker/src/nexus_parse_worker/tasks.py, services/parse_worker/src/nexus_parse_worker/service/ocr.py, services/parse_worker/tests/unit/test_ocr.py, services/parse_worker/tests/unit/test_ocr_chain_fallback.py]
+    refs: [planning/spec.md, planning/architecture.md, contracts/tasks.yaml]
+    description: |
+      修复合同、走访记录和函证上传时缺少解析步骤及抽取任务缺少 run_no 的问题：
+      按队列链先解析 PDF，再执行仅机构可见的私有抽取。没有解析页面或解析失败不得静默抽取成功。
+      私有资料解析不将 PDF 发送到 MinerU 服务，也不将文本发送到向量服务；扫描件仅走进程内
+      EasyOCR/Docling，缺少本地模型时保守标记需要人工处理。私有文本检索因此暂不生成向量。
+      现有批次 imported 状态仅代表 vault 导入任务结束，不证明解析和抽取完成；下游任务状态与
+      完成后重跑规则仍需继续修复，KYB 项目已附文件时仍保守标为不完整。
+    acceptance:
+      - id: AC1
+        given: 私有合同、走访记录或函证上传
+        when: 投递任务
+        then: 先解析再抽取，项目、机构、文件和有效运行编号保持一致
+      - id: AC2
+        given: 私有文件包含文字层或扫描页
+        when: 解析
+        then: 不发送私有文件给远端 OCR 或文本给向量化服务；本地 OCR 不可用时需人工处理
+      - id: AC3
+        given: 文件解析失败或没有页面
+        when: 后续抽取
+        then: 报错而不是输出虚假的成功结果
+    edge_cases:
+      - 上传批次目前的 imported 不能证明下游抽取已完成，状态串联待实现
+      - 单元和隔离测试不能证明本地 OCR 模型、队列和真实私有数据完整端到端可用
+      - DOCX 与图片上传的解析路径仍需单独验证，不将其当作已完成
+    tests: [services/vault/tests/unit/test_private_dispatch.py, services/vault/tests/integration/test_batch_status.py, services/parse_worker/tests/unit/test_ocr.py, services/parse_worker/tests/unit/test_ocr_chain_fallback.py, services/extract_worker/tests/unit/test_extract_private.py]
