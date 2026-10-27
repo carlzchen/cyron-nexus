@@ -37,7 +37,7 @@ uv run pipeline/pipe.py cost --by-day
 两种外壳的相同点：工作目录都是任务自己的 worktree；提示词都是 `build_prompt` 生成的任务条目（yaml 原文 + 规则）；worker 自己提交（如果它漏了提交，门禁会用任务 id 补一笔），不 push、不切分支。
 
 - **opencode（默认）**：在 worktree 里运行 `opencode run`。它用 standalone 模式起一个以当前 worktree 为根目录的私有服务（v2 去掉了 dir 参数），用 `-m <模型>` 指定模型，输出 JSON，并在自动批准模式下运行（`Ctx.auto`，默认开）。返工轮用 `-s <session>` 续接会话。
-- **claude（Claude Code）**：在 worktree 里运行 `claude -p`（非交互 print 模式），输出 stream-json 并带 verbose，用 `-m <模型>` 指定模型，权限模式为 `bypassPermissions`，MCP 配置收紧为空（不加载调用者机器上的 MCP server），并通过追加系统提示词传入 `CLAUDE_WORKER_PROMPT`。返工轮把 session id 作为 resume 参数传回。
+- **claude（Claude Code）**：在 worktree 里运行 `claude -p`（非交互 print 模式），输出 stream-json 并带 verbose，用 `--model <模型>` 指定模型，权限模式为 `bypassPermissions`，MCP 配置收紧为空（不加载调用者机器上的 MCP server），并通过追加系统提示词传入 `CLAUDE_WORKER_PROMPT`。返工轮把 session id 作为 resume 参数传回。
 
 ## 每个 worker 独立的配置 / 数据目录
 
