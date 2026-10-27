@@ -29,10 +29,22 @@ from nexus_common.models import (
 )
 from nexus_registry.app import app
 from nexus_registry.providers import build_providers
+from nexus_registry.providers.akshare import AkshareProvider
+from nexus_registry.providers.gleif import ProviderResult, RegistryFactDraft
+from nexus_registry.providers.qcc import QccProvider
+from nexus_registry.providers.tianyancha import TianyanchaProvider
 from nexus_registry.service.lookup import lookup as lookup_service
-from nexus_registry.service.types import EntityView
+from nexus_registry.service.types import EntityView, Skipped
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def no_external_provider_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Tests explicitly opt in with mocked provider lookup; never use user credentials/network.
+    monkeypatch.setattr(TianyanchaProvider, "available", lambda self: False)
+    monkeypatch.setattr(QccProvider, "available", lambda self: False)
+    monkeypatch.setattr(AkshareProvider, "available", lambda self: False)
 
 
 class EntityRepo(Repository[Entity]):
@@ -275,14 +287,14 @@ def test_ac1_valid_cache_short_circuits_all_providers(pg_urls: dict[str, str], o
     assert result.skipped == []
 
 
-def test_ac2_qcc_mcp_is_skipped_as_not_implemented(api: TestClient, org_id: uuid.UUID) -> None:
+def test_ac2_disabled_providers_are_reported(api: TestClient, org_id: uuid.UUID) -> None:
     entity_id = _public_entity(f"企查查未实现-{uuid.uuid4().hex[:8]}")
 
     result = _post(api, entity_id, ["basic"])
 
     skips = _skips(result)
-    assert skips["qcc_mcp"] == "not_implemented"
-    assert skips["akshare"] == "not_implemented"
+    assert skips["qcc_mcp"] == "disabled"
+    assert skips["akshare"] == "disabled"
     assert skips["gleif"] == "not_implemented"
     assert result["results"] == []
 
@@ -435,3 +447,93 @@ def test_project_scope_rejects_private_entity_outside_project(
 
     assert excinfo.value.code == "ENTITY_NOT_FOUND"
     assert excinfo.value.status == 404
+
+
+def test_default_chain_qcc_writes_and_reuses_cache(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entity_id = _public_entity(f"QCC-chain-{uuid.uuid4().hex}")
+    calls: list[uuid.UUID | None] = []
+    monkeypatch.setattr(QccProvider, "available", lambda self: True)
+
+    def fake_lookup(self: QccProvider, entity: EntityView, kinds: Any) -> ProviderResult:
+        calls.append(self._org_id)
+        now = datetime.now(UTC)
+        return ProviderResult(
+            [
+                RegistryFactDraft(
+                    fact_kind="basic",
+                    payload={"name": "QCC company"},
+                    queried_at=now,
+                    valid_until=now + timedelta(days=30),
+                    provider="qcc_mcp",
+                )
+            ]
+        )
+
+    monkeypatch.setattr(QccProvider, "lookup", fake_lookup)
+    first = lookup_service(entity_id=entity_id, fact_kinds=["basic"], org_id=org_id, actor="svc:test")
+    second = lookup_service(entity_id=entity_id, fact_kinds=["basic"], org_id=org_id, actor="svc:test")
+    assert first.results[0].provider.root == "qcc_mcp"
+    assert first.results[0].payload == {"name": "QCC company"}
+    assert second.results[0].from_cache is True
+    assert calls == [org_id]
+
+
+def test_default_chain_akshare_keeps_all_holders_and_quota_skip(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entity_id = _public_entity(f"AK-chain-{uuid.uuid4().hex}")
+    calls: list[uuid.UUID | None] = []
+    monkeypatch.setattr(QccProvider, "available", lambda self: True)
+    monkeypatch.setattr(
+        QccProvider,
+        "lookup",
+        lambda self, entity, kinds: ProviderResult(
+            skipped=[Skipped(provider="qcc_mcp", reason="quota_exhausted")]
+        ),
+    )
+    monkeypatch.setattr(AkshareProvider, "available", lambda self: True)
+
+    def fake_lookup(self: AkshareProvider, entity: EntityView, kinds: Any) -> ProviderResult:
+        calls.append(self._org_id)
+        now = datetime.now(UTC)
+        return ProviderResult(
+            [
+                RegistryFactDraft(
+                    fact_kind="shareholder",
+                    payload={"holders": [{"holder_name": name, "holder_type": "company"}]},
+                    queried_at=now,
+                    valid_until=now + timedelta(days=30),
+                    provider="akshare",
+                )
+                for name in ("甲股东", "乙股东")
+            ]
+        )
+
+    monkeypatch.setattr(AkshareProvider, "lookup", fake_lookup)
+    first = lookup_service(entity_id=entity_id, fact_kinds=["shareholder"], org_id=org_id, actor="svc:test")
+    second = lookup_service(entity_id=entity_id, fact_kinds=["shareholder"], org_id=org_id, actor="svc:test")
+    assert first.results[0].provider.root == "akshare"
+    assert [h["holder_name"] for h in first.results[0].payload["holders"]] == ["甲股东", "乙股东"]
+    assert second.results[0].payload == first.results[0].payload
+    assert second.results[0].from_cache is True
+    assert {item.provider.root: item.reason for item in first.skipped}["qcc_mcp"] == "quota_exhausted"
+    assert calls == [org_id]
+
+
+def test_default_chain_does_not_call_external_providers_for_private_entity(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entity_id = _private_entity(org_id, f"private-{uuid.uuid4().hex}")
+
+    def unexpected(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("private entity must not leave the platform")
+
+    monkeypatch.setattr(QccProvider, "available", lambda self: True)
+    monkeypatch.setattr(AkshareProvider, "available", lambda self: True)
+    monkeypatch.setattr(QccProvider, "lookup", unexpected)
+    monkeypatch.setattr(AkshareProvider, "lookup", unexpected)
+    result = lookup_service(entity_id=entity_id, fact_kinds=["basic"], org_id=org_id, actor="svc:test")
+    skips = {item.provider.root: item.reason for item in result.skipped}
+    assert skips["qcc_mcp"] == skips["akshare"] == "private_entity"

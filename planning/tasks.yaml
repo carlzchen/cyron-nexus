@@ -3430,3 +3430,33 @@ tasks:
     edge_cases:
       - 删除成员、无用户 ID、跨机构不可获取私有资料
     tests: [services/gateway/tests/unit/test_private_membership.py]
+
+  - id: T107
+    title: 接通企查查与 AKShare 默认工商查询链
+    wave: 19
+    complexity: 4
+    risk: high
+    depends_on: [T103]
+    owned_paths: [services/registry/src/nexus_registry/providers/__init__.py, services/registry/src/nexus_registry/providers/qcc.py, services/registry/src/nexus_registry/providers/akshare.py, services/registry/src/nexus_registry/service/lookup.py, services/registry/tests/integration/test_lookup.py]
+    refs: [planning/spec.md, contracts/internal.yaml, contracts/types/registry.schema.json]
+    description: |
+      默认链企查查和 AKShare 仍为占位实现。接入现有实现，保持机构配额和私有实体不出网。
+      AKShare 一次返回多条股东草稿，链式保存时要合并成一条包含全部股东的事实；正确传播跳过原因。
+      GLEIF 产生多个独立 parent 事实，但现有缓存只有单条；此任务暂不接入该层，另行修复完整缓存语义。
+      集成测试须经过默认查询入口、真实数据库和模拟供应商，不调用收费或公网服务。
+    acceptance:
+      - id: AC1
+        given: 可用的企查查供应商
+        when: 通过默认查询链查询公开实体
+        then: 真实调用供应商并保存与复用结果
+      - id: AC2
+        given: AKShare 返回多名股东
+        when: 默认链保存股东事实
+        then: 结果与缓存均包含所有股东
+      - id: AC3
+        given: 私有实体或配额耗尽
+        when: 查询
+        then: 私有实体不出网，配额跳过原因明确返回
+    edge_cases:
+      - 每个机构配额按请求机构计算而不是共用 public 标识
+    tests: [services/registry/tests/integration/test_lookup.py]

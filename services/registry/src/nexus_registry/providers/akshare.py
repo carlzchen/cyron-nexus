@@ -73,6 +73,7 @@ class AkshareProvider:
         self._rate_limiter = rate_limiter
         self._call_sink = call_sink
         self._org_id = org_id
+        self._pending: list[Skipped] = []
 
     # -- Availability ---------------------------------------------------------------------
 
@@ -97,10 +98,17 @@ class AkshareProvider:
     # -- Provider protocol ---------------------------------------------------------------
 
     def fetch(self, *, entity: EntityView, fact_kind: FactKind, session: Session) -> dict[str, Any] | None:
-        for draft in self.lookup(entity, {fact_kind}):
-            if draft.fact_kind == fact_kind:
-                return draft.payload
-        return None
+        result = self.lookup(entity, {fact_kind})
+        self._pending = result.skipped
+        # AKShare returns one draft per holder, while the chain persists one fact per kind.
+        holders = [
+            holder for draft in result if draft.fact_kind == fact_kind for holder in draft.payload["holders"]
+        ]
+        return {"holders": holders} if holders else None
+
+    def drain_skipped(self) -> list[Skipped]:
+        pending, self._pending = self._pending, []
+        return pending
 
     # -- Public API ----------------------------------------------------------------------
 

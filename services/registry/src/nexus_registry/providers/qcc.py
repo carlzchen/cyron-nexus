@@ -166,6 +166,7 @@ class QccProvider:
         self._rate_limiter = rate_limiter
         self._rate_per_min = rate_per_min
         self._org_id = org_id
+        self._pending: list[Skipped] = []
 
     # -- Availability ---------------------------------------------------------------------
 
@@ -206,10 +207,16 @@ class QccProvider:
     # -- Provider protocol ---------------------------------------------------------------
 
     def fetch(self, *, entity: EntityView, fact_kind: FactKind, session: Session) -> dict[str, Any] | None:
-        for draft in self.lookup(entity, {fact_kind}):
+        result = self.lookup(entity, {fact_kind})
+        self._pending = result.skipped
+        for draft in result:
             if draft.fact_kind == fact_kind:
                 return draft.payload
         return None
+
+    def drain_skipped(self) -> list[Skipped]:
+        pending, self._pending = self._pending, []
+        return pending
 
     # -- Public API ----------------------------------------------------------------------
 

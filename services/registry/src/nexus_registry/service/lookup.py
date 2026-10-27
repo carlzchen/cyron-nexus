@@ -57,9 +57,9 @@ _CONTRACT_SKIP_REASONS: frozenset[str] = frozenset(
 )
 
 
-def _default_chain(env: str) -> list[Provider]:
+def _default_chain(env: str, org_id: uuid.UUID | None = None) -> list[Provider]:
     """Chain after the cache: Tianyancha first (free registration data), then the M1 layers."""
-    return [TianyanchaProvider(), *build_providers(env=env)]
+    return [TianyanchaProvider(org_id=org_id), *build_providers(env=env, org_id=org_id)]
 
 
 def _provider_sort_key(name: ProviderName) -> int:
@@ -100,7 +100,7 @@ def lookup(
     kinds = _unique_kinds(fact_kinds)
     skip_set = frozenset(skip_providers)
     environment = env or get_settings().env
-    chain = list(providers) if providers is not None else _default_chain(environment)
+    chain = list(providers) if providers is not None else _default_chain(environment, org_id)
 
     with session_scope(org_id) as session:
         project: Project | None = None
