@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { auth, type Schemas } from "@/api/client";
 import { server } from "@/test/msw/server";
@@ -10,12 +11,23 @@ import {
   KYB_VALID_USCC,
   createKybConflictHandler,
   createKybHandler,
+  makeProject,
   makeUboComputation,
   makeUboPage,
   makeUboResult,
   recomputeHandler,
   uboPageHandler,
 } from "./kyb.msw";
+
+const projectDetail = (overrides: Partial<Schemas["Project"]> = {}) => ({
+  ...makeProject({ status: "reviewing", ...overrides }),
+  counts: { documents: 0, documents_parsed: 0, documents_extracted: 0, flags_unacknowledged: 0,
+    facts: 0, flags_open: 0, flags_total: 0, candidates_pending: 0, tasks_failed: 0 },
+});
+
+beforeEach(() => {
+  server.use(http.get("/api/v1/projects/:project_id", () => HttpResponse.json(projectDetail())));
+});
 
 function renderKybPage(path: string = `/kyb/${KYB_PROJECT_ID}`) {
   auth.set("test-token");
@@ -42,6 +54,35 @@ async function fillCreateForm(uscc: string) {
 }
 
 describe("KybPage", () => {
+  test("running project hides stale results and disables recompute", async () => {
+    server.use(
+      http.get("/api/v1/projects/:project_id", () => HttpResponse.json(projectDetail({ status: "enriching" }))),
+      uboPageHandler(makeUboPage([makeUboResult()])),
+    );
+    renderKybPage();
+    expect(await screen.findByTestId("kyb-processing")).toHaveTextContent("正在查询工商资料");
+    expect(screen.queryByTestId("kyb-owner-table")).not.toBeInTheDocument();
+    expect(screen.getByTestId("kyb-recompute")).toBeDisabled();
+  });
+
+  test("unconfirmed dispatch offers safe retry", async () => {
+    let calls = 0;
+    server.use(
+      http.get("/api/v1/projects/:project_id", () => HttpResponse.json(projectDetail({
+        status: "created", status_reason: "任务启动状态未确认", current_run_no: 0,
+      }))),
+      http.post("/api/v1/projects/:project_id/runs", () => {
+        calls += 1;
+        return HttpResponse.json({ project_id: KYB_PROJECT_ID, run_no: 1, status: "created" }, { status: 202 });
+      }),
+      uboPageHandler(makeUboPage([])),
+    );
+    renderKybPage();
+    const retry = await screen.findByTestId("kyb-retry");
+    expect(retry).toHaveTextContent("任务启动状态未确认");
+    await userEvent.click(within(retry).getByRole("button", { name: "重新启动" }));
+    await waitFor(() => expect(calls).toBe(1));
+  });
   test("a saved circular ownership result remains marked approximate after reload", async () => {
     server.use(uboPageHandler(makeUboPage([makeUboResult()], { cycles_truncated: true, incomplete: true })));
     renderKybPage();

@@ -10,6 +10,7 @@ import uuid
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query
+from loguru import logger
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +19,7 @@ from nexus_common.auth import Principal
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.models import Entity, Project, ProjectGroup, ProjectMember, RuleRun, UboResult
+from nexus_common.ubo_status import latest_project_run, ubo_result_is_current
 from nexus_contracts.generated.api import (
     KybProjectCreate,
     PathStep,
@@ -288,13 +290,20 @@ def create_kyb_project(
         raise _project_exists_error(current, existing) from None
 
     write_audit(current, "kyb.project.create", "project", project_id, uscc=body.uscc)
-    call_internal(
-        current,
-        "rules",
-        "POST",
-        "/internal/rules/ubo",
-        payload={"project_id": str(project_id), "persist": True},
-    )
+    # Creation is already committed. An ambiguous dispatch failure must not turn
+    # it into a failed create request that a user cannot safely retry.
+    try:
+        load_project_checked(project_id, current, "run")
+        accepted = call_internal(current, "agent", "POST", f"/internal/agent/projects/{project_id}/runs")
+        if not isinstance(accepted, dict) or str(accepted.get("project_id")) != str(project_id):
+            raise NexusError("UPSTREAM_UNAVAILABLE", "agent did not confirm the project run")
+    except NexusError as exc:
+        logger.warning("KYB project {} could not confirm run dispatch: {}", project_id, exc.code)
+        with session_scope(current.org_id) as session:
+            pending = session.get(Project, project_id)
+            if pending is not None and pending.status == "created":
+                pending.status_reason = "任务启动状态未确认，请在项目中查看或重试"
+                pending.updated_by = actor
 
     with session_scope(current.org_id) as session:
         row = session.get(Project, project_id)
@@ -339,7 +348,8 @@ def get_ubo_results(
         run = _latest_ubo_run(session, current.org_id, project.id, target)
         # Historical runs without run-level state and failed/running recalculations
         # cannot establish whether an earlier owner projection is still valid.
-        if run is None or run.status != "succeeded" or run.ubo_incomplete is None:
+        pipeline_run = latest_project_run(session, project.id)
+        if run is None or not ubo_result_is_current(pipeline_run, run):
             return UboResultPage(items=[], incomplete=True, computed_at=None, cycles_truncated=None)
         rows = _load_ubo(session, project.id, current.org_id, target, run.id)
         return UboResultPage(
@@ -364,6 +374,10 @@ def compute_ubo(
 ) -> UboComputation:
     project = load_project_checked(project_id, current, "read")
     authorize_project(current, "run", project)
+    with session_scope(current.org_id) as session:
+        pipeline_run = latest_project_run(session, project.id)
+        if pipeline_run is not None and pipeline_run.status == "running":
+            raise NexusError("PIPELINE_RUNNING", "project pipeline is running")
     issuer_entity_id = _repair_project_issuer(current, project.id)
     result = call_internal(
         current,

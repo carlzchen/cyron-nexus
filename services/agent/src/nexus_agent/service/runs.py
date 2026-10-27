@@ -165,6 +165,7 @@ def start_run(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
 
             run_no = int(project.current_run_no) + 1
             project.current_run_no = run_no
+            project.status_reason = None
             project.updated_by = principal.actor
             run = ProjectRun(
                 org_id=org_id,

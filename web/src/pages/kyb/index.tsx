@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, HTMLAttributes, Key } from "react";
 import {
   Alert,
@@ -14,7 +14,7 @@ import {
   Typography,
 } from "antd";
 import type { TableProps } from "antd";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
@@ -252,6 +252,36 @@ function UboView({ projectId }: { projectId: string }) {
   const validProject = UUID_RE.test(projectId);
   const [expandedKeys, setExpandedKeys] = useState<readonly Key[]>([]);
   const [latest, setLatest] = useState<Schemas["UboComputation"] | null>(null);
+  const queryClient = useQueryClient();
+  const projectQuery = useQuery({
+    queryKey: ["kyb-project", projectId],
+    queryFn: async (): Promise<Schemas["ProjectDetail"]> =>
+      unwrap(await api.GET("/projects/{project_id}", { params: { path: { project_id: projectId } } })),
+    enabled: validProject,
+    refetchInterval: (query) => {
+      const project = query.state.data;
+      if (!project) return false;
+      const active = ["ingesting", "parsing", "extracting", "enriching", "graphing", "ruling"];
+      return active.includes(project.status) || (project.status === "created" && !project.status_reason && project.current_run_no > 0)
+        ? 2500 : false;
+    },
+  });
+  const project = projectQuery.data;
+  const processing = project !== undefined && (
+    ["ingesting", "parsing", "extracting", "enriching", "graphing", "ruling"].includes(project.status) ||
+    (project.status === "created" && !project.status_reason && project.current_run_no > 0)
+  );
+  const canRetry = project !== undefined &&
+    (["partial", "failed"].includes(project.status) || (project.status === "created" && (!!project.status_reason || project.current_run_no === 0)));
+  const startRun = useMutation({
+    mutationFn: async () => unwrap(await api.POST("/projects/{project_id}/runs", {
+      params: { path: { project_id: projectId } },
+    })),
+    onSuccess: async () => {
+      setLatest(null);
+      await queryClient.invalidateQueries({ queryKey: ["kyb-project", projectId] });
+    },
+  });
 
   const pageQuery = useQuery({
     queryKey: ["kyb-ubo", projectId],
@@ -262,7 +292,14 @@ function UboView({ projectId }: { projectId: string }) {
         }),
       ),
     enabled: validProject,
+    refetchInterval: processing ? 2500 : false,
   });
+
+  const refetchUbo = pageQuery.refetch;
+  useEffect(() => {
+    if (processing) setLatest(null);
+    if (projectQuery.isSuccess) void refetchUbo();
+  }, [processing, project?.current_run_no, projectQuery.isSuccess, refetchUbo]);
 
   const recompute = useMutation({
     mutationFn: async (): Promise<Schemas["UboComputation"]> =>
@@ -370,7 +407,7 @@ function UboView({ projectId }: { projectId: string }) {
           <Link to="/kyb" data-testid="kyb-new-project-link">
             新建 KYB 项目
           </Link>
-          <Button data-testid="kyb-recompute" loading={recompute.isPending} onClick={() => recompute.mutate()}>
+          <Button data-testid="kyb-recompute" loading={recompute.isPending} disabled={!project || processing || canRetry} onClick={() => recompute.mutate()}>
             重新计算
           </Button>
         </Space>
@@ -379,6 +416,18 @@ function UboView({ projectId }: { projectId: string }) {
       {!validProject ? (
         <Alert data-testid="kyb-invalid-project" type="warning" showIcon message="无效的项目 ID" />
       ) : null}
+
+      {projectQuery.isError ? <ProblemAlert error={projectQuery.error} /> : null}
+      {processing ? (
+        <Alert data-testid="kyb-processing" type="info" showIcon
+          message="正在查询工商资料并计算受益所有人" description="处理完成后页面会自动更新。" />
+      ) : null}
+      {canRetry ? (
+        <Alert data-testid="kyb-retry" type="warning" showIcon message="项目处理尚未完成"
+          description={project?.status_reason || "请重新启动项目处理。"}
+          action={<Button loading={startRun.isPending} onClick={() => startRun.mutate()}>重新启动</Button>} />
+      ) : null}
+      {startRun.isError ? <ProblemAlert error={startRun.error} /> : null}
 
       {validProject && pageQuery.isPending ? (
         <div data-testid="kyb-loading">
@@ -401,7 +450,7 @@ function UboView({ projectId }: { projectId: string }) {
         )
       ) : null}
 
-      {validProject && pageQuery.isSuccess ? (
+      {validProject && projectQuery.isSuccess && !processing && !canRetry && pageQuery.isSuccess ? (
         <>
           {incomplete ? (
             <Alert

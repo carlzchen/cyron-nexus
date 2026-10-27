@@ -1244,62 +1244,41 @@ def test_complete_review_as_analyst_member_is_self_review_forbidden(
     assert route.call_count == 0
 
 
-def test_kyb_create_associates_subject_and_runs_real_ubo_with_incomplete_graph(
+def test_kyb_create_associates_subject_and_dispatches_project_run(
     owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import json
-
-    from nexus_common.config import get_settings
-    from nexus_contracts.generated.internal import UboRunRequest
     from nexus_gateway.routers import kyb
-    from nexus_rules.routers import ubo as rules_ubo
 
     seed = _seed(owner_engine)
     uscc = "91110108777062155P"
-    graph_roots: list[str] = []
+    calls: list[str] = []
 
-    def call_rules(principal: Any, service: str, method: str, path: str, *, payload: Any) -> Any:
-        assert (service, method, path) == ("rules", "POST", "/internal/rules/ubo")
-        return rules_ubo.compute_ubo(UboRunRequest.model_validate(payload), principal).model_dump(mode="json")
+    def start_run(principal: Any, service: str, method: str, path: str, **kwargs: Any) -> Any:
+        assert service == "agent"
+        assert method == "POST"
+        calls.append(path)
+        return {"project_id": path.split("/")[-2], "run_no": 1, "status": "created"}
 
-    def graph_response(request: httpx.Request) -> httpx.Response:
-        root = json.loads(request.content)["root_entity_id"]
-        graph_roots.append(root)
-        return httpx.Response(
-            200,
-            json={
-                "root_entity_id": root,
-                "owners": [],
-                "incomplete": True,
-                "cycles_truncated": False,
-                "layers": {},
-            },
-        )
-
-    monkeypatch.setattr(kyb, "call_internal", call_rules)
-    with respx.mock(assert_all_called=False) as router:
-        router.post(
-            url__regex=rf"{get_settings().graph_url.rstrip('/')}/internal/graph/projects/.*/ubo"
-        ).mock(side_effect=graph_response)
-        response = client.post(
-            "/api/v1/kyb/projects",
-            json={"uscc": uscc, "group_id": str(seed.group.id), "company_name": "机构输入的名称"},
-            headers=_creator_headers(seed),
-        )
+    monkeypatch.setattr(kyb, "call_internal", start_run)
+    response = client.post(
+        "/api/v1/kyb/projects",
+        json={"uscc": uscc, "group_id": str(seed.group.id), "company_name": "机构输入的名称"},
+        headers=_creator_headers(seed),
+    )
     assert response.status_code == 201, response.text
     project_id = uuid.UUID(response.json()["id"])
+    assert calls == [f"/internal/agent/projects/{project_id}/runs"]
     assert response.json()["completeness"] == "incomplete"
     with session_scope(seed.org.id) as session:
+        from nexus_common.models import Entity
+
         project = session.get(Project, project_id)
         assert project is not None
         assert project.issuer_entity_id is not None
-        from nexus_common.models import Entity
-
         entity = session.get(Entity, project.issuer_entity_id)
         assert entity is not None
         assert entity.org_id == seed.org.id
         assert entity.uscc == uscc
-        assert graph_roots == [str(entity.id)]
     result = client.get(f"/api/v1/kyb/projects/{project_id}/ubo", headers=_creator_headers(seed))
     assert result.status_code == 200
     assert result.json()["incomplete"] is True
@@ -1310,6 +1289,28 @@ def test_kyb_create_associates_subject_and_runs_real_ubo_with_incomplete_graph(
     )
     assert repeated.status_code == 409
     assert repeated.json()["existing_project_id"] == str(project_id)
+
+
+def test_kyb_create_keeps_project_when_dispatch_unconfirmed(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_common.errors import NexusError
+    from nexus_gateway.routers import kyb
+
+    seed = _seed(owner_engine)
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise NexusError("UPSTREAM_UNAVAILABLE", "unavailable")
+
+    monkeypatch.setattr(kyb, "call_internal", fail)
+    response = client.post(
+        "/api/v1/kyb/projects",
+        json={"uscc": "91110108777062155P", "group_id": str(seed.group.id)},
+        headers=_creator_headers(seed),
+    )
+    assert response.status_code == 201
+    assert response.json()["status"] == "created"
+    assert "未确认" in response.json()["status_reason"]
 
 
 def test_kyb_compute_recovers_existing_missing_subject(
@@ -1409,3 +1410,25 @@ def test_kyb_duplicate_in_another_group_does_not_expose_project_id(
     assert response.status_code == 409
     assert response.json()["code"] == "PROJECT_EXISTS"
     assert "existing_project_id" not in response.json()
+
+
+def test_kyb_create_does_not_dispatch_without_run_permission(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_common.errors import NexusError
+    from nexus_gateway.routers import kyb
+
+    seed = _seed(owner_engine)
+
+    def deny(*args: Any, **kwargs: Any) -> Any:
+        raise NexusError("FORBIDDEN", "run denied")
+
+    monkeypatch.setattr(kyb, "load_project_checked", deny)
+    monkeypatch.setattr(kyb, "call_internal", lambda *args, **kwargs: pytest.fail("dispatch not authorized"))
+    response = client.post(
+        "/api/v1/kyb/projects",
+        json={"uscc": "91110108777062155P", "group_id": str(seed.group.id)},
+        headers=_creator_headers(seed),
+    )
+    assert response.status_code == 201
+    assert "未确认" in response.json()["status_reason"]

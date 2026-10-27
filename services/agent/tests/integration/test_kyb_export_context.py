@@ -63,6 +63,10 @@ def test_kyb_export_loads_only_current_issuer_and_latest_successful_run(seed: An
     assert ctx.ubo_rule_run_id == run_id
     assert [owner.person_name for owner in ctx.ubo_owners] == ["正确受益人"]
     assert ctx.ubo_owners[0].incomplete is True
+    seed.run(org, project_id, run_no=1)
+    running_ctx = SqlExportRepository().load_context(org, project_id)
+    assert not running_ctx.ubo_owners
+    assert running_ctx.ubo_rule_run_id is None
     with task_context(org, "svc:test"), session_scope(org) as session:
         row = session.get(RuleRun, run_id)
         assert row is not None

@@ -63,6 +63,7 @@ from nexus_common.models import (
     RuleSet,
     UboResult,
 )
+from nexus_common.ubo_status import latest_project_run, ubo_result_is_current
 
 NOT_FOUND_TEXT = "经核查未发现"
 """Text written when review dismissed every flag (UC-1 E5, spec §7 boundary 11)."""
@@ -1041,8 +1042,7 @@ class SqlExportRepository:
                 project.scenario == "kyb"
                 and project.issuer_entity_id
                 and ubo_run
-                and ubo_run.status == "succeeded"
-                and ubo_run.ubo_incomplete is not None
+                and ubo_result_is_current(latest_project_run(session, project_id), ubo_run)
             ):
                 ubo_rows = list(
                     session.scalars(
@@ -1059,7 +1059,7 @@ class SqlExportRepository:
                 )
             return BuildContext(
                 ubo_rule_run_id=ubo_run.id if ubo_rows and ubo_run else None,
-                ubo_cycles_truncated=bool(ubo_run and ubo_run.ubo_cycles_truncated),
+                ubo_cycles_truncated=bool(ubo_rows and ubo_run and ubo_run.ubo_cycles_truncated),
                 ubo_owners=tuple(
                     UboOwnerView(
                         person_name=row.person_name,

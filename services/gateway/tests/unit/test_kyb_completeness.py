@@ -31,6 +31,7 @@ def test_ubo_completeness(monkeypatch: pytest.MonkeyPatch, rows: list[bool], inc
     app.dependency_overrides[gateway_principal] = lambda: principal
     monkeypatch.setattr(kyb, "load_project_checked", lambda *args: SimpleNamespace(id=project_id))
     monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
+    monkeypatch.setattr(kyb, "latest_project_run", lambda *args: None)
     now = datetime.now(UTC)
     run = SimpleNamespace(
         id=uuid4(),
@@ -84,6 +85,7 @@ def test_ubo_failed_or_running_does_not_expose_stale_rows(
         kyb, "load_project_checked", lambda *args: SimpleNamespace(id=project_id, issuer_entity_id=entity_id)
     )
     monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
+    monkeypatch.setattr(kyb, "latest_project_run", lambda *args: None)
     monkeypatch.setattr(
         kyb, "_latest_ubo_run", lambda *args: SimpleNamespace(status=status, ubo_incomplete=None)
     )
@@ -93,3 +95,39 @@ def test_ubo_failed_or_running_does_not_expose_stale_rows(
     assert response.json()["items"] == []
     assert response.json()["incomplete"] is True
     assert response.json()["computed_at"] is None
+
+
+def test_new_pipeline_hides_previously_successful_owners(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import timedelta
+
+    org, project_id, user, entity_id = uuid4(), uuid4(), uuid4(), uuid4()
+    principal = Principal(
+        user_id=user,
+        org_id=org,
+        org_code="test",
+        roles=frozenset({"analyst"}),
+        group_codes=frozenset(),
+        actor=f"user:{user}",
+    )
+    app = create_app()
+    app.dependency_overrides[gateway_principal] = lambda: principal
+    monkeypatch.setattr(
+        kyb, "load_project_checked", lambda *args: SimpleNamespace(id=project_id, issuer_entity_id=entity_id)
+    )
+    monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
+    now = datetime.now(UTC)
+    monkeypatch.setattr(
+        kyb,
+        "_latest_ubo_run",
+        lambda *args: SimpleNamespace(
+            status="succeeded", ubo_incomplete=False, created_at=now - timedelta(minutes=1)
+        ),
+    )
+    monkeypatch.setattr(
+        kyb, "latest_project_run", lambda *args: SimpleNamespace(status="running", started_at=now)
+    )
+    monkeypatch.setattr(kyb, "_load_ubo", lambda *args: pytest.fail("stale results must not be exposed"))
+    response = TestClient(app).get(f"/api/v1/kyb/projects/{project_id}/ubo")
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["incomplete"] is True

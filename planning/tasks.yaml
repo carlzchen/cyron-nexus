@@ -3814,3 +3814,39 @@ tasks:
       - 此预算不是总 HTTP 请求数或实际费用的承诺，依然需要供应商配额和成本监控
       - 迁移和应用更新需在隔离 UAT 验证后再用于现有环境
     tests: [services/registry/tests/integration/test_lookup.py, services/registry/tests/unit/test_kyb_budget_provider_hooks.py, services/registry/tests/unit/test_provider_qcc.py, services/registry/tests/unit/test_tianyancha.py]
+
+  - id: T119
+    title: 自动启动 KYB 工作流并防止旧结果冒充当前结论
+    wave: 29
+    complexity: 6
+    risk: high
+    depends_on: [T117, T118]
+    owned_paths: [packages/nexus-common/src/nexus_common/ubo_status.py, packages/nexus-common/tests/test_ubo_status.py, services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/unit/test_kyb_completeness.py, services/gateway/tests/integration/test_projects_api.py, services/agent/src/nexus_agent/service/runs.py, services/agent/src/nexus_agent/service/exports.py, services/agent/tests/integration/test_kyb_export_context.py, web/src/pages/kyb/index.tsx, web/src/pages/kyb/kyb.test.tsx]
+    refs: [planning/spec.md, planning/architecture.md, contracts/openapi.yaml]
+    description: |
+      创建 KYB 项目后，经项目运行权限检查启动现有异步工作流，创建成功但启动未确认时
+      保留项目并显示可重试提示。页面轮询处理状态并在完成后更新结果。
+      新一轮项目运行中、失败或取消后，不将较早的 UBO 计算显示或写入导出；
+      在失败运行结束后重新计算的结果可用。正在运行的项目不允许从页面手动重算。
+      本任务不替代实际供应商验收，也不实现 KYB 私有文件抽取。
+    acceptance:
+      - id: AC1
+        given: 有创建和运行权限的新 KYB 项目
+        when: 创建
+        then: 提交后发起后台运行，显示进度并在完成后更新结果
+      - id: AC2
+        given: 项目已创建但启动状态未确认
+        when: 打开项目
+        then: 项目保留、显示提示、可以安全重试，不能因重复创建而丢失入口
+      - id: AC3
+        given: 项目重新运行、失败或取消，旧受益人结果仍在数据库
+        when: 查看或生成底稿
+        then: 不把旧结果作为当前结论；失败后单独重算可恢复显示
+      - id: AC4
+        given: 无项目运行权限
+        when: 创建后尝试自动启动
+        then: 不派发后台运行，保留项目并显示启动未确认
+    edge_cases:
+      - 自动运行的启动响应丢失时，已有运行的并发保护拒绝重复派发
+      - 私有文件处理、真实供应商计费和端到端 UAT 仍需单独完成
+    tests: [packages/nexus-common/tests/test_ubo_status.py, services/gateway/tests/unit/test_kyb_completeness.py, services/gateway/tests/integration/test_projects_api.py, services/agent/tests/integration/test_kyb_export_context.py, services/agent/tests/integration/test_graph_flow.py, web/src/pages/kyb/kyb.test.tsx]
