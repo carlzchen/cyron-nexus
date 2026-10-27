@@ -10,13 +10,14 @@ import uuid
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from nexus_common.auth import Principal
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
-from nexus_common.models import Project, ProjectGroup, ProjectMember, UboResult
+from nexus_common.models import Entity, Project, ProjectGroup, ProjectMember, UboResult
 from nexus_contracts.generated.api import (
     KybProjectCreate,
     PathStep,
@@ -126,6 +127,65 @@ def _load_ubo(
     )
 
 
+def _ensure_issuer(session: Any, org_id: uuid.UUID, uscc: str, name: str, actor: str) -> uuid.UUID:
+    """Reuse a visible public entity, otherwise create/reuse an org-private subject.
+
+    A caller-provided company name is not a verified public source and must never be
+    copied into the shared entity domain. The scoped unique index resolves races.
+    """
+
+    def find() -> uuid.UUID | None:
+        return session.execute(
+            select(Entity.id)
+            .where(
+                Entity.uscc == uscc,
+                Entity.kind == "company",
+                Entity.is_deleted == 0,
+                or_(Entity.org_id.is_(None), Entity.org_id == org_id),
+            )
+            .order_by(Entity.org_id.is_(None).desc())
+            .limit(1)
+        ).scalar_one_or_none()
+
+    existing = find()
+    if existing is not None:
+        return existing
+    inserted = session.execute(
+        pg_insert(Entity)
+        .values(
+            org_id=org_id, kind="company", name=name, uscc=uscc, attrs={}, created_by=actor, updated_by=actor
+        )
+        .on_conflict_do_nothing()
+        .returning(Entity.id)
+    ).scalar_one_or_none()
+    if inserted is not None:
+        return inserted
+    existing = find()
+    if existing is None:
+        raise NexusError("UPSTREAM_UNAVAILABLE", "could not resolve KYB subject")
+    return existing
+
+
+def _repair_project_issuer(principal: Principal, project_id: uuid.UUID) -> uuid.UUID:
+    """Repair an older failed KYB project without creating a duplicate project."""
+    with session_scope(principal.org_id) as session:
+        project = session.execute(
+            select(Project).where(Project.id == project_id, Project.is_deleted == 0).with_for_update()
+        ).scalar_one_or_none()
+        if project is None or project.scenario != "kyb":
+            raise NexusError("PROJECT_NOT_FOUND", "project not found")
+        if project.issuer_entity_id is None:
+            if not project.issuer_key.startswith("kyb:"):
+                raise NexusError("VALIDATION_ERROR", "KYB project has no valid subject identifier")
+            uscc = project.issuer_key.removeprefix("kyb:")
+            project.issuer_entity_id = _ensure_issuer(
+                session, principal.org_id, uscc, project.title, _actor(principal)
+            )
+            project.completeness = "incomplete"
+            session.flush()
+        return project.issuer_entity_id
+
+
 def _existing_project(principal: Principal, issuer_key: str) -> uuid.UUID | None:
     with session_scope(principal.org_id) as session:
         return session.execute(
@@ -135,6 +195,20 @@ def _existing_project(principal: Principal, issuer_key: str) -> uuid.UUID | None
                 Project.is_deleted == 0,
             )
         ).scalar_one_or_none()
+
+
+def _project_exists_error(principal: Principal, existing: uuid.UUID) -> NexusError:
+    # The uniqueness conflict may concern another group; never disclose its project ID
+    # unless the caller can actually read that project.
+    try:
+        load_project_checked(existing, principal, "read")
+    except NexusError as exc:
+        if exc.code not in {"PROJECT_NOT_FOUND", "FORBIDDEN"}:
+            raise
+        return NexusError("PROJECT_EXISTS", "a KYB project for this USCC already exists")
+    return NexusError(
+        "PROJECT_EXISTS", "a KYB project for this USCC already exists", existing_project_id=str(existing)
+    )
 
 
 @router.post(
@@ -163,15 +237,14 @@ def create_kyb_project(
     issuer_key = f"kyb:{body.uscc}"
     existing = _existing_project(current, issuer_key)
     if existing is not None:
-        raise NexusError(
-            "PROJECT_EXISTS",
-            "a KYB project for this USCC already exists",
-            existing_project_id=str(existing),
-        )
+        raise _project_exists_error(current, existing)
 
     title = (body.title or body.company_name or body.uscc)[:200]
     try:
         with session_scope(current.org_id) as session:
+            issuer_entity_id = _ensure_issuer(
+                session, current.org_id, body.uscc, body.company_name or body.uscc, actor
+            )
             project = Project(
                 org_id=current.org_id,
                 group_id=group.id,
@@ -180,7 +253,9 @@ def create_kyb_project(
                 board=None,
                 external_ref=None,
                 issuer_key=issuer_key,
+                issuer_entity_id=issuer_entity_id,
                 title=title,
+                completeness="incomplete",
                 confidentiality="normal",
                 status="created",
                 created_by=actor,
@@ -204,11 +279,7 @@ def create_kyb_project(
         existing = _existing_project(current, issuer_key)
         if existing is None:  # pragma: no cover - unique violation implies a row
             raise
-        raise NexusError(
-            "PROJECT_EXISTS",
-            "a KYB project for this USCC already exists",
-            existing_project_id=str(existing),
-        ) from None
+        raise _project_exists_error(current, existing) from None
 
     write_audit(current, "kyb.project.create", "project", project_id, uscc=body.uscc)
     call_internal(
@@ -262,6 +333,7 @@ def compute_ubo(
 ) -> UboComputation:
     project = load_project_checked(project_id, current, "read")
     authorize_project(current, "run", project)
+    issuer_entity_id = _repair_project_issuer(current, project.id)
     result = call_internal(
         current,
         "rules",
@@ -272,7 +344,7 @@ def compute_ubo(
     if not isinstance(result, dict):  # pragma: no cover - contract violation upstream
         raise NexusError("UPSTREAM_UNAVAILABLE", "rules returned an invalid UBO result")
 
-    entity_id = result.get("entity_id") or project.issuer_entity_id
+    entity_id = result.get("entity_id") or issuer_entity_id
     if entity_id is None:
         raise NexusError("VALIDATION_ERROR", "the project has no issuer entity to traverse")
     with session_scope(current.org_id) as session:

@@ -1242,3 +1242,170 @@ def test_complete_review_as_analyst_member_is_self_review_forbidden(
     assert response.status_code == 409
     assert response.json()["code"] == "SELF_REVIEW_FORBIDDEN"
     assert route.call_count == 0
+
+
+def test_kyb_create_associates_subject_and_runs_real_ubo_with_incomplete_graph(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from nexus_common.config import get_settings
+    from nexus_contracts.generated.internal import UboRunRequest
+    from nexus_gateway.routers import kyb
+    from nexus_rules.routers import ubo as rules_ubo
+
+    seed = _seed(owner_engine)
+    uscc = "91110108777062155P"
+    graph_roots: list[str] = []
+
+    def call_rules(principal: Any, service: str, method: str, path: str, *, payload: Any) -> Any:
+        assert (service, method, path) == ("rules", "POST", "/internal/rules/ubo")
+        return rules_ubo.compute_ubo(UboRunRequest.model_validate(payload), principal).model_dump(mode="json")
+
+    def graph_response(request: httpx.Request) -> httpx.Response:
+        root = json.loads(request.content)["root_entity_id"]
+        graph_roots.append(root)
+        return httpx.Response(
+            200,
+            json={
+                "root_entity_id": root,
+                "owners": [],
+                "incomplete": True,
+                "cycles_truncated": False,
+                "layers": {},
+            },
+        )
+
+    monkeypatch.setattr(kyb, "call_internal", call_rules)
+    with respx.mock(assert_all_called=False) as router:
+        router.post(
+            url__regex=rf"{get_settings().graph_url.rstrip('/')}/internal/graph/projects/.*/ubo"
+        ).mock(side_effect=graph_response)
+        response = client.post(
+            "/api/v1/kyb/projects",
+            json={"uscc": uscc, "group_id": str(seed.group.id), "company_name": "机构输入的名称"},
+            headers=_creator_headers(seed),
+        )
+    assert response.status_code == 201, response.text
+    project_id = uuid.UUID(response.json()["id"])
+    assert response.json()["completeness"] == "incomplete"
+    with session_scope(seed.org.id) as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        assert project.issuer_entity_id is not None
+        from nexus_common.models import Entity
+
+        entity = session.get(Entity, project.issuer_entity_id)
+        assert entity is not None
+        assert entity.org_id == seed.org.id
+        assert entity.uscc == uscc
+        assert graph_roots == [str(entity.id)]
+    result = client.get(f"/api/v1/kyb/projects/{project_id}/ubo", headers=_creator_headers(seed))
+    assert result.status_code == 200
+    assert result.json()["incomplete"] is True
+    repeated = client.post(
+        "/api/v1/kyb/projects",
+        json={"uscc": uscc, "group_id": str(seed.group.id)},
+        headers=_creator_headers(seed),
+    )
+    assert repeated.status_code == 409
+    assert repeated.json()["existing_project_id"] == str(project_id)
+
+
+def test_kyb_compute_recovers_existing_missing_subject(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_gateway.routers import kyb
+
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        row = session.get(Project, seed.project.id)
+        assert row is not None
+        row.scenario = "kyb"
+        row.exchange = None
+        row.board = None
+        row.issuer_key = "kyb:91110108777062155P"
+        row.issuer_entity_id = None
+
+    def verify_subject(principal: Any, service: str, method: str, path: str, *, payload: Any) -> Any:
+        with session_scope(seed.org.id) as session:
+            project = session.get(Project, seed.project.id)
+            assert project is not None
+            assert project.issuer_entity_id is not None
+            return {"entity_id": str(project.issuer_entity_id), "incomplete": True, "layers": {}}
+
+    monkeypatch.setattr(kyb, "call_internal", verify_subject)
+    response = client.post(f"/api/v1/kyb/projects/{seed.project.id}/ubo", headers=_creator_headers(seed))
+    assert response.status_code == 200, response.text
+    assert response.json()["incomplete"] is True
+    with session_scope(seed.org.id) as session:
+        row = session.get(Project, seed.project.id)
+        assert row is not None
+        assert row.issuer_entity_id is not None
+        assert row.completeness == "incomplete"
+
+
+def test_kyb_subject_scopes_user_input_and_reuses_public_or_same_org(
+    owner_engine: Engine,
+) -> None:
+    from nexus_common.models import Entity
+    from nexus_gateway.routers.kyb import _ensure_issuer
+
+    seed = _seed(owner_engine)
+    other = _create_org(owner_engine, f"org-{uuid.uuid4().hex[:12]}")
+    uscc = "91110108777062155P"
+    with session_scope(other.id) as session:
+        other_id = _ensure_issuer(session, other.id, uscc, "另一机构的私有名称", "svc:test")
+    with session_scope(seed.org.id) as session:
+        ours_id = _ensure_issuer(session, seed.org.id, uscc, "本机构输入名称", "svc:test")
+        assert ours_id != other_id
+        assert _ensure_issuer(session, seed.org.id, uscc, "不同输入名称", "svc:test") == ours_id
+    with session_scope(None) as session:
+        assert session.get(Entity, ours_id) is None
+        assert session.get(Entity, other_id) is None
+        public = _add(session, Entity, kind="company", name="已验证公开名称", uscc=uscc, attrs={})
+        public_id = public.id
+    with session_scope(seed.org.id) as session:
+        assert _ensure_issuer(session, seed.org.id, uscc, "不可覆盖公开名称", "svc:test") == public_id
+        assert session.get(Entity, public_id).name == "已验证公开名称"
+
+
+def test_kyb_subject_concurrent_creation_is_idempotent(owner_engine: Engine) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from nexus_gateway.routers.kyb import _ensure_issuer
+
+    seed = _seed(owner_engine)
+    barrier = Barrier(2)
+
+    def create() -> uuid.UUID:
+        with session_scope(seed.org.id) as session:
+            barrier.wait(timeout=10)
+            return _ensure_issuer(session, seed.org.id, "91110108777062155P", "本机构主体", "svc:test")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: create(), range(2)))
+    assert results[0] == results[1]
+
+
+def test_kyb_duplicate_in_another_group_does_not_expose_project_id(
+    owner_engine: Engine, client: TestClient
+) -> None:
+    seed = _seed(owner_engine)
+    uscc = "91110108777062155P"
+    with session_scope(seed.org.id) as session:
+        project = session.get(Project, seed.other_project.id)
+        assert project is not None
+        project.scenario = "kyb"
+        project.exchange = None
+        project.board = None
+        project.issuer_key = f"kyb:{uscc}"
+    response = client.post(
+        "/api/v1/kyb/projects",
+        json={"uscc": uscc, "group_id": str(seed.group.id)},
+        headers=_creator_headers(seed),
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "PROJECT_EXISTS"
+    assert "existing_project_id" not in response.json()

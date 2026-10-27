@@ -3490,3 +3490,37 @@ tasks:
     edge_cases:
       - 私有主体不得查询外部接口
     tests: [services/registry/tests/integration/test_lookup.py]
+
+  - id: T109
+    title: KYB 主体关联及历史失败项目恢复（T103 的阶段修复）
+    wave: 21
+    complexity: 4
+    risk: high
+    depends_on: [T103, T108]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/integration/test_projects_api.py]
+    refs: [planning/data-model.md, planning/spec.md, contracts/openapi.yaml]
+    description: |
+      创建 KYB 项目时先关联公开可见主体，或按机构私有域安全创建主体；不得把用户输入名称提升为公开事实。
+      恢复历史缺失主体的项目时在授权后行锁修复；新增项目在未完成资料前标记 incomplete。
+      相同 USCC 并发创建安全，同机构其他组的重复项目不得泄露项目编号。
+      此阶段不宣称 T103 全部完成：公开主体搜索、股东递归发现、图构建与真实工商数据仍须贯通。
+    acceptance:
+      - id: AC1
+        given: 新 KYB 项目和合法主体
+        when: 创建并执行真实 UBO 规则，图数据不足
+        then: 主体关联成功且结果明确不完整
+      - id: AC2
+        given: 已存在缺失主体的失败项目
+        when: 授权用户重算
+        then: 修复主体并保留原项目
+      - id: AC3
+        given: 其他机构私有实体或不同项目组的重复项目
+        when: 解析主体或重复创建
+        then: 不复用私有实体，不泄露不可见项目编号
+      - id: AC4
+        given: 同机构并发创建同一主体
+        when: 解析主体
+        then: 返回同一个机构主体
+    edge_cases:
+      - 已有可见公开主体时复用，不覆盖公开名称
+    tests: [services/gateway/tests/integration/test_projects_api.py]
