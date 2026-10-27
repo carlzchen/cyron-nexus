@@ -3750,3 +3750,35 @@ tasks:
       - 机构配额耗尽、来源冲突、未识别股东、测试来源均保守处理
       - 自动端到端执行、单次运行费用预算及一般图谱旧边清理仍待实现
     tests: [services/registry/tests/integration/test_lookup.py, services/graph/tests/integration/test_kyb_registry_graph.py]
+
+  - id: T117
+    title: KYB 流水线识别场景并在构图后计算受益人
+    wave: 28
+    complexity: 5
+    risk: high
+    depends_on: [T115, T116]
+    owned_paths: [services/agent/src/nexus_agent/graph_flow.py, services/agent/tests/integration/test_graph_flow.py]
+    refs: [planning/spec.md, planning/architecture.md, contracts/tasks.yaml]
+    description: |
+      使用已有的可恢复项目运行框架区分 KYB 和交易所项目。KYB 不调用交易所文件采集，
+      不通过 IPO 的按名称主体解析替换用户指定的主体；工商补全完成后构图，调用专用 UBO 计算。
+      股东查询或 UBO 不完整时在项目状态中保留该状态。已有项目文件暂不进入交易所抽取链；
+      有文件时保守标为不完整，私有文档专用处理仍需单独接入和验收。
+      本任务未自动启动 KYB 项目，单次运行的供应商调用预算与页面进度提示仍待完成。
+    acceptance:
+      - id: AC1
+        given: 新建 KYB 项目没有交易所代码
+        when: 项目运行
+        then: 跳过交易所采集与 IPO 名称解析，按工商补全、构图、UBO 的顺序执行
+      - id: AC2
+        given: 工商股东链或 UBO 结果不完整
+        when: 工作流进入复核
+        then: 项目完整性保留为不完整
+      - id: AC3
+        given: KYB 项目附有文件或 UBO 服务返回错误结果
+        when: 项目运行
+        then: 不把文件送入交易所抽取链并标记不完整；错误结果不得视为成功
+    edge_cases:
+      - 私有文档处理、自动启动、供应商每次运行预算与真实环境验收仍未完成
+      - 测试使用模拟工作步骤和隔离数据库，不等同真实供应商端到端验收
+    tests: [services/agent/tests/integration/test_graph_flow.py]

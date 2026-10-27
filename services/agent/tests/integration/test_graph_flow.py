@@ -379,3 +379,109 @@ def test_worker_restart_resumes_from_checkpoint(seed: Any, monkeypatch: pytest.M
     assert steps.count("extract.extract_document") == 2
     assert seed.project_row(org_id, project_id).status == "reviewing"
     assert seed.run_row(org_id, project_id).status == "interrupted"
+
+
+def test_kyb_pipeline_skips_exchange_ingest_and_preserves_incomplete_registry(
+    seed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org_id = seed.org()
+    project_id = seed.project(org_id, scenario="kyb")
+    seed.run(org_id, project_id)
+    steps = FakeSteps(seed=seed, org_id=org_id, project_id=project_id, document_ids=[])
+
+    def kyb_steps(name: str, kwargs: dict[str, Any], timeout: int) -> dict[str, Any]:
+        result = steps(name, kwargs, timeout)
+        if name == "registry.enrich_project":
+            result.update(kyb_incomplete=True, kyb_reason="subject not verified")
+        return result
+
+    monkeypatch.setattr(graph_flow, "run_step", kyb_steps)
+    monkeypatch.setattr(
+        graph_flow, "run_rules_step", lambda state: {"status": "succeeded", "degraded_level": 0}
+    )
+    assert _run(org_id, project_id) == {"final_status": "reviewing", "interrupted": True}
+    assert steps.names() == ["registry.enrich_project", "graph.build_project"]
+    assert seed.project_row(org_id, project_id).completeness == "incomplete"
+
+
+def test_kyb_pipeline_marks_incomplete_ubo_result(seed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    org_id = seed.org()
+    project_id = seed.project(org_id, scenario="kyb")
+    seed.run(org_id, project_id)
+    steps = FakeSteps(seed=seed, org_id=org_id, project_id=project_id, document_ids=[])
+    _install(monkeypatch, steps, rules_result=lambda: {"status": "succeeded", "incomplete": True})
+    _run(org_id, project_id)
+    assert seed.project_row(org_id, project_id).completeness == "incomplete"
+
+
+def test_kyb_rules_call_ubo_after_graph(seed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import contextmanager
+
+    org_id = seed.org()
+    project_id = seed.project(org_id, scenario="kyb")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class Response:
+        status_code = 200
+
+        def json(self) -> dict[str, Any]:
+            return {"incomplete": True, "degraded_level": 0}
+
+    class Http:
+        def post(self, path: str, *, json: dict[str, Any]) -> Response:
+            calls.append((path, json))
+            return Response()
+
+    @contextmanager
+    def fake_client(name: str) -> Any:
+        assert name == "rules"
+        yield Http()
+
+    monkeypatch.setattr(graph_flow, "client", fake_client)
+    state: Any = {"org_id": str(org_id), "project_id": str(project_id), "actor": "svc:test"}
+    result = graph_flow.run_rules_step(state)
+    assert calls == [("/internal/rules/ubo", {"project_id": str(project_id), "persist": True})]
+    assert result["status"] == "succeeded"
+    assert result["incomplete"] is True
+
+
+def test_kyb_pipeline_does_not_process_linked_documents_as_exchange_files(
+    seed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org_id = seed.org()
+    project_id = seed.project(org_id, scenario="kyb")
+    seed.document(org_id, project_id)
+    seed.run(org_id, project_id)
+    steps = FakeSteps(seed=seed, org_id=org_id, project_id=project_id, document_ids=[])
+    _install(monkeypatch, steps)
+    _run(org_id, project_id)
+    assert steps.names() == ["registry.enrich_project", "graph.build_project"]
+    assert seed.project_row(org_id, project_id).completeness == "incomplete"
+
+
+def test_kyb_rules_rejects_invalid_upstream_result(seed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import contextmanager
+
+    from nexus_common.errors import NexusError
+
+    org_id = seed.org()
+    project_id = seed.project(org_id, scenario="kyb")
+
+    class Response:
+        status_code = 200
+
+        def json(self) -> dict[str, Any]:
+            return {"owners": []}
+
+    class Http:
+        def post(self, path: str, *, json: dict[str, Any]) -> Response:
+            return Response()
+
+    @contextmanager
+    def fake_client(name: str) -> Any:
+        yield Http()
+
+    monkeypatch.setattr(graph_flow, "client", fake_client)
+    state: Any = {"org_id": str(org_id), "project_id": str(project_id), "actor": "svc:test"}
+    with pytest.raises(NexusError):
+        graph_flow.run_rules_step(state)

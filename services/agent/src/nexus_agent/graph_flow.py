@@ -40,7 +40,7 @@ from nexus_common.db import session_scope
 from nexus_common.documents import superseded_in_project
 from nexus_common.errors import NexusError
 from nexus_common.http import client, outbound_principal
-from nexus_common.models import Project, ProjectRun
+from nexus_common.models import Project, ProjectDocument, ProjectRun
 from nexus_common.tasks import run_step
 
 TASK_VERSION = 1
@@ -425,7 +425,18 @@ def run_rules_step(state: AgentState) -> dict[str, Any]:
     )
     with client("rules") as http:
         with outbound_principal(encode_principal_header(principal)):
-            result = _post_rules(http, state, codes[0])
+            if scenario == "kyb":
+                response = http.post(
+                    "/internal/rules/ubo", json={"project_id": state["project_id"], "persist": True}
+                )
+                if response.status_code >= 400:
+                    raise NexusError("INTERNAL_ERROR", f"KYB UBO calculation returned {response.status_code}")
+                payload = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("incomplete"), bool):
+                    raise NexusError("LLM_OUTPUT_INVALID", "KYB UBO calculation returned an invalid result")
+                result = {**payload, "status": "succeeded"}
+            else:
+                result = _post_rules(http, state, codes[0])
             for code in codes[1:]:
                 try:
                     _post_rules(http, state, code)
@@ -443,10 +454,40 @@ def run_rules_step(state: AgentState) -> dict[str, Any]:
 # --------------------------------------------------------------------------- nodes
 
 
+def _project_scenario(state: AgentState) -> str:
+    with session_scope(_org(state)) as session:
+        return str(
+            session.execute(
+                select(Project.scenario).where(Project.id == _project(state), Project.is_deleted == 0)
+            ).scalar_one()
+        )
+
+
 def ingest_node(state: AgentState) -> dict[str, Any]:
     if not _before_node(state, "ingesting"):
         return _halt_cancelled(state)
     issues = list(state.get("issues", []))
+    if _project_scenario(state) == "kyb":
+        # KYB is not an exchange project. Do not send its private materials through
+        # the exchange prospectus pipeline; existing facts remain available to graph.
+        with session_scope(_org(state)) as session:
+            has_documents = (
+                session.execute(
+                    select(ProjectDocument.id)
+                    .where(ProjectDocument.project_id == _project(state), ProjectDocument.is_deleted == 0)
+                    .limit(1)
+                ).first()
+                is not None
+            )
+        if has_documents:
+            issues.append({"step": "ingest", "reason": "kyb_documents_require_separate_processing"})
+        return {
+            "document_ids": [],
+            "issues": issues,
+            "completeness": "incomplete"
+            if has_documents or state.get("completeness") == "incomplete"
+            else "complete",
+        }
     try:
         result = run_step(
             "ingest.collect_project",
@@ -572,13 +613,24 @@ def _single_step_node(
         result = run_step(task_name, _common_kwargs(state), STEP_TIMEOUT_S[task_name])
     except Exception as exc:
         return _halt_failed(state, step, exc, list(state.get("issues", [])))
-    return {"degrade": _record_degrade(state, step, result)}
+    update: dict[str, Any] = {"degrade": _record_degrade(state, step, result)}
+    if result.get("kyb_incomplete") is True:
+        update["completeness"] = "incomplete"
+        update["issues"] = [
+            *state.get("issues", []),
+            {"step": step, "reason": result.get("kyb_reason") or "kyb_registry_incomplete"},
+        ]
+    return update
 
 
 def resolve_node(state: AgentState) -> dict[str, Any]:
     # resolve has no project status of its own: it runs while the project is still extracting.
     if not _before_node(state, "extracting"):
         return _halt_cancelled(state)
+    if _project_scenario(state) == "kyb":
+        # The KYB issuer was explicitly selected by identifier; name-based IPO
+        # resolution must not replace it, especially when private evidence exists.
+        return {}
     try:
         result = run_step(
             "extract.resolve_project",
@@ -618,7 +670,11 @@ def rules_node(state: AgentState) -> dict[str, Any]:
     if result.get("status") != "succeeded":
         failure = RuntimeError("rules service reported status=failed")
         return _halt_failed(state, "rules", failure, list(state.get("issues", [])))
-    return {"degrade": _record_degrade(state, "rules", result)}
+    update: dict[str, Any] = {"degrade": _record_degrade(state, "rules", result)}
+    if result.get("incomplete") is True:
+        update["completeness"] = "incomplete"
+        update["issues"] = [*state.get("issues", []), {"step": "rules", "reason": "ubo_incomplete"}]
+    return update
 
 
 def review_node(state: AgentState) -> dict[str, Any]:
