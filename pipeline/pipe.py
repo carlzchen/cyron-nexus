@@ -742,7 +742,11 @@ def _out_of_balance(ctx: Ctx, tid: str) -> bool:
         tail = log.read_text(encoding="utf-8", errors="replace")[-20000:]
     except OSError:
         return False
-    return "Insufficient Balance" in tail
+    # Only real error events count: a worker may legitimately *write* the phrase (e.g. in docs it produces).
+    return any(
+        "Insufficient Balance" in line and ('"type":"error"' in line or '"is_error":true' in line)
+        for line in tail.splitlines()
+    )
 
 
 def work_until_green(ctx: Ctx, task: dict, wt: Path, first_message: str | None, rounds: int) -> Gate:
