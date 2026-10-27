@@ -531,3 +531,67 @@ def test_concurrent_build_conflicts(monkeypatch: pytest.MonkeyPatch) -> None:
         )
     assert caught.value.code == "PIPELINE_RUNNING"
     assert caught.value.status == 409
+
+
+def test_kyb_export_renders_real_owners_and_warns_about_unverified_completeness(
+    harness: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_service.degrade, "current_level", lambda *_: 0)
+    monkeypatch.setattr(export_service.degrade, "noted_level", lambda: 0)
+    run_id = uuid.uuid4()
+    owner = export_service.UboOwnerView(
+        person_name="受益人张三",
+        ratio="0.350000",
+        control_type="equity_25",
+        path=({"rel_type": "HOLDS", "edge_key": "a" * 64, "ratio": "0.35"},),
+        incomplete=True,
+    )
+    result = export_service.build_export(
+        _project(scenario="kyb"),
+        _export(),
+        TEMPLATES["kyb_ubo"],
+        context=export_service.BuildContext(ubo_owners=(owner,), ubo_rule_run_id=run_id),
+        repository=harness["repository"],
+        org_id=ORG_ID,
+        actor="user:reviewer",
+    )
+    items = {item["code"]: item for item in result.items}
+    assert items["ubo-owners"]["status"] == "generated"
+    assert items["ubo-conclusion"]["status"] == "manual_required"
+    assert items["ubo-fallback"]["status"] == "manual_required"
+    files = _zip_members(harness["uploaded"]["data"])
+    body = _docx_text(files[items["ubo-owners"]["object_key"]])
+    for expected in (
+        "受益人张三",
+        "35.000000%",
+        "持股达到阈值",
+        "HOLDS",
+        "待客户提供",
+        "不完整",
+        str(run_id),
+    ):
+        assert expected in body
+    assert "经核查未发现" not in body
+
+
+def test_kyb_export_with_no_owners_does_not_claim_no_findings(
+    harness: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_service.degrade, "current_level", lambda *_: 0)
+    monkeypatch.setattr(export_service.degrade, "noted_level", lambda: 0)
+    result = export_service.build_export(
+        _project(scenario="kyb"),
+        _export(),
+        TEMPLATES["kyb_ubo"],
+        context=export_service.BuildContext(),
+        repository=harness["repository"],
+        org_id=ORG_ID,
+        actor="user:reviewer",
+    )
+    items = {item["code"]: item for item in result.items}
+    assert all(
+        items[code]["status"] == "manual_required"
+        for code in ("ubo-owners", "ubo-fallback", "ubo-conclusion")
+    )
+    files = _zip_members(harness["uploaded"]["data"])
+    assert "经核查未发现" not in _docx_text(files["00_目录.docx"])

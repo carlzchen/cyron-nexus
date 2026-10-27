@@ -3524,3 +3524,33 @@ tasks:
     edge_cases:
       - 已有可见公开主体时复用，不覆盖公开名称
     tests: [services/gateway/tests/integration/test_projects_api.py]
+
+  - id: T110
+    title: KYB 底稿导出真实受益人及待核实结论
+    wave: 22
+    complexity: 4
+    risk: high
+    depends_on: [T109]
+    owned_paths: [services/agent/src/nexus_agent/service/exports.py, services/agent/tests/unit/test_exports.py, services/agent/tests/integration/test_kyb_export_context.py]
+    refs: [planning/spec.md, planning/data-model-m2m4.md, services/agent/src/nexus_agent/templates/kyb_ubo/mapping.yaml]
+    description: |
+      KYB 导出以前忽略 UBO 结果并可能使用通用未发现文字。按机构、项目、主体及最新成功规则运行加载受益人；
+      在 Word 表显示姓名、比例、控制方式、路径、不完整状态和待客户提供的证件号码。
+      缺少结果、来源或完整性依据时要求人工补充，不将空结果当成没有受益人。
+      本任务不宣称原始来源证据链、审批权限或 KYB 股权链已经全部完成。
+    acceptance:
+      - id: AC1
+        given: 最新成功运行包含受益人
+        when: 导出 KYB 底稿
+        then: Word 表包含实际记录、运行标识和需核实提示
+      - id: AC2
+        given: 没有有效计算记录或最新运行失败
+        when: 导出
+        then: 对应条目标记人工补充，不宣称未发现受益人
+      - id: AC3
+        given: 项目中其他主体的受益人记录
+        when: 导出发行主体
+        then: 不包含其他主体记录
+    edge_cases:
+      - 高级管理人员兜底需标注人工核实
+    tests: [services/agent/tests/unit/test_exports.py, services/agent/tests/integration/test_kyb_export_context.py]

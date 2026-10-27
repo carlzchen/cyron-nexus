@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Protocol
@@ -60,6 +61,7 @@ from nexus_common.models import (
     Review,
     RuleRun,
     RuleSet,
+    UboResult,
 )
 
 NOT_FOUND_TEXT = "经核查未发现"
@@ -191,9 +193,21 @@ class FactView:
 
 
 @dataclass(frozen=True)
+class UboOwnerView:
+    person_name: str
+    ratio: str
+    control_type: str
+    path: tuple[Mapping[str, Any], ...] = ()
+    incomplete: bool = True
+    missing_note: str | None = None
+
+
+@dataclass(frozen=True)
 class BuildContext:
     """Everything the renderer may use for one export."""
 
+    ubo_owners: tuple[UboOwnerView, ...] = ()
+    ubo_rule_run_id: uuid.UUID | None = None
     confirmed_flags: tuple[FlagView, ...] = ()
     dismissed_flags: tuple[FlagView, ...] = ()
     facts: tuple[FactView, ...] = ()
@@ -441,6 +455,8 @@ def build_export(
 
 
 def _build_item(item: Any, ctx: BuildContext, org_id: uuid.UUID) -> _Outcome:
+    if item.code.startswith("ubo-"):
+        return _build_ubo_item(item, ctx)
     required = REQUIRED_DATA.get(item.code)
     if required is not None and required[0] not in ctx.available:
         return _Outcome(status="manual_required", body="", reason=required[1])
@@ -697,6 +713,60 @@ def _degraded_level(project: Any, export: Any, ctx: BuildContext) -> int:
 # --------------------------------------------------------------------------- programmatic tables
 
 
+def _build_ubo_item(item: Any, ctx: BuildContext) -> _Outcome:
+    # Until run-level completeness and evidence are persisted, do not turn an empty
+    # projection into a finding that no beneficial owners exist.
+    if item.code == "ubo-owners" and ctx.ubo_owners and ctx.ubo_rule_run_id:
+        return _Outcome(
+            status="generated",
+            body=f"以下为规则运行 {ctx.ubo_rule_run_id} 的已保存受益人记录；数据来源、完整性和证件信息须人工核实。",
+            rows=_ubo_rows(ctx.ubo_owners),
+        )
+    if item.code == "ubo-fallback" and ctx.ubo_rule_run_id:
+        fallback = [owner for owner in ctx.ubo_owners if owner.control_type == "senior_management_fallback"]
+        if fallback:
+            return _Outcome(
+                status="generated",
+                body="存在高级管理人员兜底记录："
+                + "、".join(owner.person_name for owner in fallback)
+                + "；证件信息及适用性待人工核实。",
+            )
+    return _Outcome(
+        status="manual_required", body="", reason="受益人计算记录、数据来源或结论完整性需人工核实和补充"
+    )
+
+
+def _ubo_rows(owners: tuple[UboOwnerView, ...]) -> list[dict[str, str]]:
+    rows = []
+    for owner in owners:
+        path = " → ".join(
+            " / ".join(str(step.get(key)) for key in ("rel_type", "edge_key", "ratio") if step.get(key))
+            for step in owner.path
+        )
+        try:
+            ratio = f"{Decimal(owner.ratio) * 100:f}%"
+        except InvalidOperation:
+            ratio = "待核实"
+        controls = {
+            "equity_25": "持股达到阈值",
+            "voting_proxy": "表决权委托",
+            "concert_action": "一致行动",
+            "agreement_control": "协议控制",
+            "senior_management_fallback": "高级管理人员兜底",
+        }
+        rows.append(
+            {
+                "name": owner.person_name,
+                "ratio": ratio,
+                "control_type": controls.get(owner.control_type, owner.control_type),
+                "path": path or "待核实",
+                "id_number": "待客户提供",
+                "completeness": "不完整" if owner.incomplete else "待核实",
+            }
+        )
+    return rows
+
+
 def _table_rows(item: Any, ctx: BuildContext) -> list[dict[str, str]]:
     if item.table is None:
         return []
@@ -949,7 +1019,46 @@ class SqlExportRepository:
             if "confirmation" in kinds:
                 available.add(CONFIRMATIONS)
 
+            ubo_run = session.execute(
+                select(RuleRun)
+                .join(RuleSet, RuleRun.rule_set_id == RuleSet.id)
+                .where(RuleRun.project_id == project_id, RuleRun.is_deleted == 0, RuleSet.code == "kyb_ubo")
+                .order_by(RuleRun.started_at.desc(), RuleRun.id.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            ubo_rows: list[UboResult] = []
+            if (
+                project.scenario == "kyb"
+                and project.issuer_entity_id
+                and ubo_run
+                and ubo_run.status == "succeeded"
+            ):
+                ubo_rows = list(
+                    session.scalars(
+                        select(UboResult)
+                        .where(
+                            UboResult.org_id == org_id,
+                            UboResult.project_id == project_id,
+                            UboResult.entity_id == project.issuer_entity_id,
+                            UboResult.rule_run_id == ubo_run.id,
+                            UboResult.is_deleted == 0,
+                        )
+                        .order_by(UboResult.ratio.desc(), UboResult.person_name, UboResult.id)
+                    ).all()
+                )
             return BuildContext(
+                ubo_rule_run_id=ubo_run.id if ubo_rows and ubo_run else None,
+                ubo_owners=tuple(
+                    UboOwnerView(
+                        person_name=row.person_name,
+                        ratio=str(row.ratio),
+                        control_type=row.control_type,
+                        path=tuple(step for step in (row.path or []) if isinstance(step, dict)),
+                        incomplete=row.incomplete,
+                        missing_note=row.missing_note,
+                    )
+                    for row in ubo_rows
+                ),
                 confirmed_flags=tuple(
                     _flag_view(flag, reasons, names) for flag in flags if flag.review_status == "confirmed"
                 ),
