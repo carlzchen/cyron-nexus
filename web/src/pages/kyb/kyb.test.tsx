@@ -42,6 +42,12 @@ async function fillCreateForm(uscc: string) {
 }
 
 describe("KybPage", () => {
+  test("a saved circular ownership result remains marked approximate after reload", async () => {
+    server.use(uboPageHandler(makeUboPage([makeUboResult()], { cycles_truncated: true, incomplete: true })));
+    renderKybPage();
+    expect(await screen.findByTestId("kyb-cycles")).toHaveTextContent("存在交叉持股，比例为近似值");
+  });
+
   test("test_owner_table_sorted", async () => {
     // AC1: 2 owners at/above 25% plus 1 concert party; descending by ratio and
     // the control column uses Chinese copy, not the enum wire values.

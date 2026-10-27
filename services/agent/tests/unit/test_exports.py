@@ -550,7 +550,9 @@ def test_kyb_export_renders_real_owners_and_warns_about_unverified_completeness(
         _project(scenario="kyb"),
         _export(),
         TEMPLATES["kyb_ubo"],
-        context=export_service.BuildContext(ubo_owners=(owner,), ubo_rule_run_id=run_id),
+        context=export_service.BuildContext(
+            ubo_owners=(owner,), ubo_rule_run_id=run_id, ubo_cycles_truncated=True
+        ),
         repository=harness["repository"],
         org_id=ORG_ID,
         actor="user:reviewer",
@@ -568,6 +570,7 @@ def test_kyb_export_renders_real_owners_and_warns_about_unverified_completeness(
         "HOLDS",
         "待客户提供",
         "不完整",
+        "存在环形持股，比例为近似值",
         str(run_id),
     ):
         assert expected in body

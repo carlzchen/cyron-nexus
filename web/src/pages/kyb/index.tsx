@@ -279,7 +279,7 @@ function UboView({ projectId }: { projectId: string }) {
     [latest, pageQuery.data],
   );
   const incomplete = latest?.incomplete ?? pageQuery.data?.incomplete ?? false;
-  const cyclesTruncated = latest?.cycles_truncated ?? false;
+  const cyclesTruncated = latest?.cycles_truncated ?? pageQuery.data?.cycles_truncated ?? false;
   const layers = useMemo(() => missingLayers(items), [items]);
   const identified = useMemo(
     () =>
@@ -389,7 +389,7 @@ function UboView({ projectId }: { projectId: string }) {
       {validProject && pageQuery.isError && latest === null ? <ProblemAlert error={pageQuery.error} /> : null}
 
       {recompute.isError ? (
-        problemCode(recompute.error) === "PIPELINE_RUNNING" ? (
+        ["PIPELINE_RUNNING", "RULES_RERUNNING"].includes(problemCode(recompute.error) ?? "") ? (
           <Alert
             data-testid="kyb-recompute-running"
             type="warning"

@@ -11,7 +11,7 @@ import decimal
 import uuid
 
 from pgvector.sqlalchemy.vector import VECTOR
-from sqlalchemy import Boolean, CHAR, CheckConstraint, Computed, Date, DateTime, ForeignKeyConstraint, Index, Integer, LargeBinary, Numeric, PrimaryKeyConstraint, SmallInteger, Text, Uuid, desc, text
+from sqlalchemy import BigInteger, Boolean, CHAR, CheckConstraint, Computed, Date, DateTime, ForeignKeyConstraint, Index, Integer, LargeBinary, Numeric, PrimaryKeyConstraint, SmallInteger, Text, Uuid, desc, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -626,6 +626,7 @@ class Project(Base):
     degraded_level: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     completeness: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'complete'::text"))
     current_run_no: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    ubo_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text('0'))
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
@@ -1170,11 +1171,14 @@ class RuleRun(Base):
         CheckConstraint("graph_backend = ANY (ARRAY['neo4j'::text, 'pg_snapshot'::text])", name='rule_runs_graph_backend_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='rule_runs_is_deleted_check'),
         CheckConstraint("status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text])", name='rule_runs_status_check'),
+        CheckConstraint('ubo_revision > 0', name='rule_runs_ubo_revision_check'),
+        ForeignKeyConstraint(['ubo_entity_id'], ['public.entities.id'], ondelete='RESTRICT', name='rule_runs_ubo_entity_id_fkey'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='rule_runs_org_id_fkey'),
         ForeignKeyConstraint(['project_id'], ['public.projects.id'], ondelete='CASCADE', name='rule_runs_project_id_fkey'),
         ForeignKeyConstraint(['rule_set_id'], ['public.rule_sets.id'], ondelete='RESTRICT', name='rule_runs_rule_set_id_fkey'),
         PrimaryKeyConstraint('id', name='rule_runs_pkey'),
         Index('rule_runs_project_idx', 'project_id', 'started_at'),
+        Index('rule_runs_ubo_latest_idx', 'project_id', 'ubo_entity_id', desc('ubo_revision'), postgresql_where='(is_deleted = 0 AND ubo_revision IS NOT NULL)'),
         {'schema': 'public'}
     )
 
@@ -1193,6 +1197,11 @@ class RuleRun(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     is_deleted: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text('0'))
     finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    ubo_entity_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    ubo_revision: Mapped[Optional[int]] = mapped_column(BigInteger)
+    ubo_incomplete: Mapped[Optional[bool]] = mapped_column(Boolean)
+    ubo_cycles_truncated: Mapped[Optional[bool]] = mapped_column(Boolean)
+    ubo_layers: Mapped[Optional[Any]] = mapped_column(JSONB)
 
     org: Mapped['Org'] = relationship('Org', back_populates='rule_runs')
     project: Mapped['Project'] = relationship('Project', back_populates='rule_runs')

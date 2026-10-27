@@ -434,3 +434,106 @@ def test_unknown_rule_id_returns_validation_error(world: World) -> None:
 
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_concurrent_ubo_older_result_cannot_overwrite_newer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    from nexus_common.context import task_context
+    from nexus_common.errors import NexusError
+    from nexus_common.models import Project, RuleRun
+    from nexus_contracts.generated.internal import UboGraphResult, UboRunRequest
+    from nexus_rules.routers import ubo as ubo_router
+
+    entered, release = Event(), Event()
+    counter_lock = Lock()
+    calls = 0
+
+    def graph(self: Any, query: Any) -> UboGraphResult:
+        nonlocal calls
+        with counter_lock:
+            calls += 1
+            index = calls
+        if index == 1:
+            entered.set()
+            assert release.wait(timeout=15)
+        person = world.person_a if index == 1 else world.person_b
+        return UboGraphResult.model_validate(
+            {
+                "root_entity_id": str(world.issuer),
+                "owners": [_owner(person, "旧结果" if index == 1 else "新结果", "0.30")],
+                "incomplete": index == 2,
+                "cycles_truncated": False,
+                "layers": {"document": 1},
+            }
+        )
+
+    monkeypatch.setattr(ubo_router.HttpUboGraphPort, "compute_ubo", graph)
+    principal = Principal(
+        user_id=None,
+        org_id=world.org_id,
+        org_code="test",
+        roles=frozenset(),
+        group_codes=frozenset(),
+        actor="svc:test",
+    )
+
+    def run() -> Any:
+        with task_context(world.org_id, "svc:test"):
+            return ubo_router.compute_ubo(UboRunRequest(project_id=world.project_id, persist=True), principal)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        older = pool.submit(run)
+        assert entered.wait(timeout=15)
+        newer = pool.submit(run).result(timeout=15)
+        release.set()
+        with pytest.raises(NexusError) as exc:
+            older.result(timeout=15)
+    assert exc.value.code == "RULES_RERUNNING"
+    assert newer.incomplete is True
+    with session_scope(world.org_id) as session:
+        project = session.get(Project, world.project_id)
+        assert project is not None
+        assert project.ubo_revision == 2
+        runs = list(
+            session.scalars(
+                select(RuleRun)
+                .where(RuleRun.project_id == world.project_id, RuleRun.ubo_revision.is_not(None))
+                .order_by(RuleRun.ubo_revision)
+            ).all()
+        )
+        assert [run.status for run in runs] == ["failed", "succeeded"]
+        assert runs[1].ubo_incomplete is True
+        assert runs[1].ubo_layers == {"document": 1}
+    rows = world.ubo_rows()
+    assert len(rows) == 1
+    assert rows[0].person_entity_id == world.person_b
+    assert rows[0].person_name == "新结果"
+
+
+def test_ubo_incomplete_empty_result_persists_run_level_status(world: World, ubo_graph: UboGraph) -> None:
+    from nexus_common.models import RuleRun
+
+    ubo_graph.owners = []
+    ubo_graph.incomplete = True
+    # The seeded document facts are public; mutate them only in the platform session.
+    with session_scope(None) as session:
+        from nexus_common.models import Fact
+
+        facts = session.scalars(select(Fact).where(Fact.document_id == world.document_id)).all()
+        for fact in facts:
+            fact.is_deleted = 1
+    response = world.api.run(world.project_id)
+    assert response.status_code == 200
+    assert response.json()["incomplete"] is True
+    assert world.ubo_rows() == []
+    with session_scope(world.org_id) as session:
+        run = session.get(RuleRun, uuid.UUID(response.json()["rule_run_id"]))
+        assert run is not None
+        assert run.ubo_incomplete is True
+        assert run.ubo_entity_id == world.issuer
+        assert run.ubo_revision == 1
+        assert run.finished_at is not None

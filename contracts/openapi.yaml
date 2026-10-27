@@ -2758,6 +2758,7 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/UboResult" } }
         incomplete: { type: boolean }
         computed_at: { type: [string, "null"], format: date-time }
+        cycles_truncated: { type: [boolean, "null"], description: 存在环形持股时比例为近似值，未知时为 null }
 
     UboComputation:
       type: object

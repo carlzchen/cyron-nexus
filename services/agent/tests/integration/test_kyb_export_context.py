@@ -33,6 +33,9 @@ def test_kyb_export_loads_only_current_issuer_and_latest_successful_run(seed: An
             status="succeeded",
             graph_backend="neo4j",
             coverage=[],
+            ubo_entity_id=issuer,
+            ubo_revision=1,
+            ubo_incomplete=True,
             created_by="test",
             updated_by="test",
         )

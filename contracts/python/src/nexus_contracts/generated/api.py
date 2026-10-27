@@ -1344,6 +1344,9 @@ class UboResultPage(BaseModel):
     items: list[UboResult]
     incomplete: bool
     computed_at: AwareDatetime | None
+    cycles_truncated: bool | None = Field(
+        None, description="存在环形持股时比例为近似值，未知时为 null"
+    )
 
 
 class UboComputation(BaseModel):

@@ -2040,6 +2040,8 @@ export interface components {
             incomplete: boolean;
             /** Format: date-time */
             computed_at: string | null;
+            /** @description 存在环形持股时比例为近似值，未知时为 null */
+            cycles_truncated?: boolean | null;
         };
         UboComputation: {
             /** Format: uuid */

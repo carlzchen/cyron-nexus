@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from nexus_common.auth import Principal
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
-from nexus_common.models import Entity, Project, ProjectGroup, ProjectMember, UboResult
+from nexus_common.models import Entity, Project, ProjectGroup, ProjectMember, RuleRun, UboResult
 from nexus_contracts.generated.api import (
     KybProjectCreate,
     PathStep,
@@ -107,7 +107,11 @@ def _ubo_model(row: UboResult) -> UboResultOut:
 
 
 def _load_ubo(
-    session: Any, project_id: uuid.UUID, org_id: uuid.UUID, entity_id: uuid.UUID | None
+    session: Any,
+    project_id: uuid.UUID,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    rule_run_id: uuid.UUID | None = None,
 ) -> list[UboResult]:
     clauses: list[Any] = [
         UboResult.project_id == project_id,
@@ -116,6 +120,8 @@ def _load_ubo(
     ]
     if entity_id is not None:
         clauses.append(UboResult.entity_id == entity_id)
+    if rule_run_id is not None:
+        clauses.append(UboResult.rule_run_id == rule_run_id)
     return list(
         session.execute(
             select(UboResult)
@@ -297,6 +303,23 @@ def create_kyb_project(
         return _project_model(row)
 
 
+def _latest_ubo_run(
+    session: Any, org_id: uuid.UUID, project_id: uuid.UUID, entity_id: uuid.UUID
+) -> RuleRun | None:
+    return session.execute(
+        select(RuleRun)
+        .where(
+            RuleRun.org_id == org_id,
+            RuleRun.project_id == project_id,
+            RuleRun.ubo_entity_id == entity_id,
+            RuleRun.ubo_revision.is_not(None),
+            RuleRun.is_deleted == 0,
+        )
+        .order_by(RuleRun.ubo_revision.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
 @router.get(
     "/kyb/projects/{project_id}/ubo",
     response_model=UboResultPage,
@@ -309,16 +332,24 @@ def get_ubo_results(
     entity_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> UboResultPage:
     project = load_project_checked(project_id, current, "read")
+    target = entity_id or project.issuer_entity_id
     with session_scope(current.org_id) as session:
-        rows = _load_ubo(session, project.id, current.org_id, entity_id)
-        items = [_ubo_model(row) for row in rows]
-        computed_at = max((row.updated_at for row in rows), default=None)
-    return UboResultPage(
-        items=items,
-        # Until run-level completeness is persisted, an empty projection is unknown, not complete.
-        incomplete=not rows or any(row.incomplete for row in rows),
-        computed_at=computed_at,
-    )
+        if target is None:
+            return UboResultPage(items=[], incomplete=True, computed_at=None, cycles_truncated=None)
+        run = _latest_ubo_run(session, current.org_id, project.id, target)
+        # Historical runs without run-level state and failed/running recalculations
+        # cannot establish whether an earlier owner projection is still valid.
+        if run is None or run.status != "succeeded" or run.ubo_incomplete is None:
+            return UboResultPage(items=[], incomplete=True, computed_at=None, cycles_truncated=None)
+        rows = _load_ubo(session, project.id, current.org_id, target, run.id)
+        return UboResultPage(
+            items=[_ubo_model(row) for row in rows],
+            incomplete=bool(
+                run.ubo_incomplete or run.ubo_cycles_truncated or any(row.incomplete for row in rows)
+            ),
+            computed_at=run.finished_at,
+            cycles_truncated=bool(run.ubo_cycles_truncated),
+        )
 
 
 @router.post(

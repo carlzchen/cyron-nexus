@@ -3645,3 +3645,39 @@ tasks:
     edge_cases:
       - 无刷新令牌、错误端点、刷新失败和重复 401
     tests: [web/src/test/oidc-login.test.tsx]
+
+  - id: T114
+    title: 持久化 UBO 计算完整性并防止并发旧结果覆盖
+    wave: 26
+    complexity: 5
+    risk: high
+    depends_on: [T109, T110, T113]
+    owned_paths: [services/rules/src/nexus_rules/routers/ubo.py, services/rules/tests/integration/test_ubo_api.py, services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/unit/test_kyb_completeness.py, services/agent/src/nexus_agent/service/exports.py, services/agent/tests/integration/test_kyb_export_context.py, services/agent/tests/unit/test_exports.py, web/src/pages/kyb/index.tsx, web/src/pages/kyb/kyb.test.tsx]
+    refs: [planning/spec.md, planning/data-model-m2m4.md, contracts/openapi.yaml]
+    description: |
+      将每次 UBO 计算的主体、整体完整性、环形持股、数据层及持久化版本写入 rule_runs；
+      项目版本通过短事务行锁递增，在外部图计算之后比较版本，只允许最新持久化运行更新受益人。
+      查询与导出只读取目标主体最新的已持久化成功运行及其明细；失败、运行中和历史无状态记录视为不完整，需重算。
+      非持久化计算不改变项目当前结果或完整性；环形持股近似提示需在重新载入后保留。
+      增量数据库迁移 0004、ORM 模型与可选 cycles_truncated API 契约由规划者维护。
+    acceptance:
+      - id: AC1
+        given: 股权链不完整且没有受益人行
+        when: 计算后重新读取
+        then: 保存并返回不完整状态和计算时间，不伪称没有风险
+      - id: AC2
+        given: 两次并发重算且旧请求较晚返回
+        when: 保存结果
+        then: 旧请求不得覆盖新结果，返回明确冲突
+      - id: AC3
+        given: 最新持久化运行失败或尚在执行
+        when: 查看或导出
+        then: 不把旧明细当成当前结果
+      - id: AC4
+        given: 存在环形持股的已保存结果
+        when: 重新打开页面和导出底稿
+        then: 标记比例是近似值
+    edge_cases:
+      - 旧数据没有整体计算状态时保守标为不完整，授权用户重新计算即可更新
+      - 非持久化试算不覆盖已保存结果
+    tests: [services/rules/tests/integration/test_ubo_api.py, services/gateway/tests/unit/test_kyb_completeness.py, services/agent/tests/integration/test_kyb_export_context.py, services/agent/tests/unit/test_exports.py, web/src/pages/kyb/kyb.test.tsx]

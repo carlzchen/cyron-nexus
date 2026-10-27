@@ -14,11 +14,13 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends
 from loguru import logger
+from sqlalchemy import select
 
 from nexus_common.auth import Principal, encode_principal_header, internal_principal
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.http import client, outbound_principal
+from nexus_common.models import Project, RuleRun
 from nexus_contracts.generated.internal import (
     GraphBackend,
     UboGraphResult,
@@ -112,15 +114,23 @@ def compute_ubo(
     selected = _selected_rule_ids(rule_set, body.rule_ids)
 
     with session_scope(principal.org_id) as session:
-        rule_run_id = (
-            RuleRunRepo(session)
-            .start(
-                org_id=principal.org_id,
-                project_id=body.project_id,
-                rule_set_id=rule_set_id,
-            )
-            .id
+        locked_project = session.execute(
+            select(Project).where(Project.id == body.project_id, Project.is_deleted == 0).with_for_update()
+        ).scalar_one()
+        if body.entity_id is None and locked_project.issuer_entity_id != entity_id:
+            raise NexusError("RULES_RERUNNING", "project subject changed during UBO preparation")
+        run = RuleRunRepo(session).start(
+            org_id=principal.org_id,
+            project_id=body.project_id,
+            rule_set_id=rule_set_id,
         )
+        run.ubo_entity_id = entity_id
+        if body.persist is not False:
+            locked_project.ubo_revision += 1
+            run.ubo_revision = locked_project.ubo_revision
+        session.flush()
+        rule_run_id = run.id
+        revision = run.ubo_revision
 
     graph: HttpUboGraphPort | None = None
     try:
@@ -138,6 +148,20 @@ def compute_ubo(
                 degraded_level = result.degraded_level
                 backend_root = graph.backend.root
                 with session_scope(principal.org_id) as session:
+                    locked_project = session.execute(
+                        select(Project)
+                        .where(Project.id == body.project_id, Project.is_deleted == 0)
+                        .with_for_update()
+                    ).scalar_one()
+                    if revision is not None and locked_project.ubo_revision != revision:
+                        raise NexusError("RULES_RERUNNING", "a newer UBO computation superseded this run")
+                    run_row = session.get(RuleRun, rule_run_id)
+                    assert run_row is not None
+                    run_row.ubo_incomplete = result.incomplete
+                    run_row.ubo_cycles_truncated = result.cycles_truncated
+                    run_row.ubo_layers = dict(result.layers)
+                    if revision is not None and result.incomplete:
+                        locked_project.completeness = "incomplete"
                     if body.persist is not False:
                         UboResultRepo(session).sync(
                             org_id=principal.org_id,
@@ -165,6 +189,8 @@ def compute_ubo(
                 degraded_level=degraded_level,
                 coverage=[],
             )
+        if isinstance(exc, NexusError) and exc.code == "RULES_RERUNNING":
+            raise
         raise NexusError("UPSTREAM_UNAVAILABLE", f"{type(exc).__name__}: {exc}") from exc
 
     assert graph is not None  # the try block assigns it before any result is produced

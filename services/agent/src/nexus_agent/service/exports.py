@@ -208,6 +208,7 @@ class BuildContext:
 
     ubo_owners: tuple[UboOwnerView, ...] = ()
     ubo_rule_run_id: uuid.UUID | None = None
+    ubo_cycles_truncated: bool = False
     confirmed_flags: tuple[FlagView, ...] = ()
     dismissed_flags: tuple[FlagView, ...] = ()
     facts: tuple[FactView, ...] = ()
@@ -719,7 +720,10 @@ def _build_ubo_item(item: Any, ctx: BuildContext) -> _Outcome:
     if item.code == "ubo-owners" and ctx.ubo_owners and ctx.ubo_rule_run_id:
         return _Outcome(
             status="generated",
-            body=f"以下为规则运行 {ctx.ubo_rule_run_id} 的已保存受益人记录；数据来源、完整性和证件信息须人工核实。",
+            body=(
+                f"以下为规则运行 {ctx.ubo_rule_run_id} 的已保存受益人记录；数据来源、完整性和证件信息须人工核实。"
+                + ("存在环形持股，比例为近似值。" if ctx.ubo_cycles_truncated else "")
+            ),
             rows=_ubo_rows(ctx.ubo_owners),
         )
     if item.code == "ubo-fallback" and ctx.ubo_rule_run_id:
@@ -1022,8 +1026,14 @@ class SqlExportRepository:
             ubo_run = session.execute(
                 select(RuleRun)
                 .join(RuleSet, RuleRun.rule_set_id == RuleSet.id)
-                .where(RuleRun.project_id == project_id, RuleRun.is_deleted == 0, RuleSet.code == "kyb_ubo")
-                .order_by(RuleRun.started_at.desc(), RuleRun.id.desc())
+                .where(
+                    RuleRun.project_id == project_id,
+                    RuleRun.is_deleted == 0,
+                    RuleSet.code == "kyb_ubo",
+                    RuleRun.ubo_entity_id == project.issuer_entity_id,
+                    RuleRun.ubo_revision.is_not(None),
+                )
+                .order_by(RuleRun.ubo_revision.desc())
                 .limit(1)
             ).scalar_one_or_none()
             ubo_rows: list[UboResult] = []
@@ -1032,6 +1042,7 @@ class SqlExportRepository:
                 and project.issuer_entity_id
                 and ubo_run
                 and ubo_run.status == "succeeded"
+                and ubo_run.ubo_incomplete is not None
             ):
                 ubo_rows = list(
                     session.scalars(
@@ -1048,6 +1059,7 @@ class SqlExportRepository:
                 )
             return BuildContext(
                 ubo_rule_run_id=ubo_run.id if ubo_rows and ubo_run else None,
+                ubo_cycles_truncated=bool(ubo_run and ubo_run.ubo_cycles_truncated),
                 ubo_owners=tuple(
                     UboOwnerView(
                         person_name=row.person_name,
