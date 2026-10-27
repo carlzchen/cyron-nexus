@@ -31,6 +31,34 @@ function renderCandidatesPage(projectId: string = CANDIDATE_PROJECT_ID) {
 }
 
 describe("CandidatesPage", () => {
+  test("loads all pages within the API limit", async () => {
+    const items = Array.from({ length: 101 }, (_, i) => makeCandidate({ id: `candidate-${i}`, status: "pending", }));
+    const requests: string[] = [];
+    server.use(http.get("/api/v1/projects/:project_id/candidates", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const page = Number(params.get("page"));
+      const size = Number(params.get("size"));
+      requests.push(`${params.get("status")}:${page}:${size}`);
+      if (size > 100) return HttpResponse.json(makeProblem("VALIDATION_ERROR", 422, "size too large"), { status: 422 });
+      return HttpResponse.json({ items: items.slice((page - 1) * size, page * size), page, size, total: items.length });
+    }));
+    renderCandidatesPage();
+    expect(await screen.findByTestId("candidate-row-candidate-100")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "待处理" })); await waitFor(() => expect(requests).toContain("pending:2:100"));
+    expect(requests).toContain("null:2:100");
+  });
+
+  test("reports later page failure without showing partial results", async () => {
+    server.use(http.get("/api/v1/projects/:project_id/candidates", ({ request }) => {
+      const page = Number(new URL(request.url).searchParams.get("page"));
+      if (page === 2) return HttpResponse.json(makeProblem("VALIDATION_ERROR", 422, "分页失败"), { status: 422 });
+      return HttpResponse.json({ items: Array.from({ length: 100 }, (_, i) => makeCandidate({ id: `candidate-${i}` })), page: 1, size: 100, total: 101 });
+    }));
+    renderCandidatesPage();
+    expect(await screen.findByText(/分页失败/)).toBeInTheDocument();
+    expect(screen.queryByTestId("candidate-row-candidate-0")).not.toBeInTheDocument();
+  });
+
   test("lists candidates with kind, confidence, evidence and status", async () => {
     const candidate = makeCandidate();
     server.use(candidateListHandler([candidate]));

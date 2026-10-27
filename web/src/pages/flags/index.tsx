@@ -19,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert, StatusTag } from "@/components";
+import { loadAllPages } from "@/api/pagination";
 import {
   DISMISS_CATEGORIES,
   dismissCategoryLabel,
@@ -84,10 +85,12 @@ export default function FlagsPage() {
   const flagsQuery = useQuery({
     queryKey: ["flags", projectId],
     queryFn: async (): Promise<Schemas["FlagPage"]> =>
-      unwrap(
-        await api.GET("/projects/{project_id}/flags", {
-          params: { path: { project_id: projectId }, query: { page: 1, size: 200 } },
-        }),
+      loadAllPages(async (page, size) =>
+        unwrap(
+          await api.GET("/projects/{project_id}/flags", {
+            params: { path: { project_id: projectId }, query: { page, size } },
+          }),
+        ),
       ),
     enabled: validProject,
   });

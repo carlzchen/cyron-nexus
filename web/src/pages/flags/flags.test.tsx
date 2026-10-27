@@ -59,6 +59,34 @@ const PATH_STEPS: Schemas["PathStep"][] = [
 ];
 
 describe("FlagsPage", () => {
+  test("loads all pages within the API limit", async () => {
+    const items = Array.from({ length: 101 }, (_, i) => makeFlag({ id: `flag-${i}`, outcome: "data_insufficient", subject: null, object: null, }));
+    const requests: string[] = [];
+    server.use(http.get("/api/v1/projects/:project_id/flags", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const page = Number(params.get("page"));
+      const size = Number(params.get("size"));
+      requests.push(`${params.get("status")}:${page}:${size}`);
+      if (size > 100) return HttpResponse.json(makeProblem("VALIDATION_ERROR", 422, "size too large"), { status: 422 });
+      return HttpResponse.json({ items: items.slice((page - 1) * size, page * size), page, size, total: items.length });
+    }));
+    renderFlagsPage();
+    expect(await screen.findByTestId("flag-row-flag-100")).toBeInTheDocument();
+    expect(screen.getByTestId("batch-acknowledge")).toHaveTextContent("101");
+    expect(requests).toContain("null:2:100");
+  });
+
+  test("reports later page failure without showing partial results", async () => {
+    server.use(http.get("/api/v1/projects/:project_id/flags", ({ request }) => {
+      const page = Number(new URL(request.url).searchParams.get("page"));
+      if (page === 2) return HttpResponse.json(makeProblem("VALIDATION_ERROR", 422, "分页失败"), { status: 422 });
+      return HttpResponse.json({ items: Array.from({ length: 100 }, (_, i) => makeFlag({ id: `flag-${i}` })), page: 1, size: 100, total: 101 });
+    }));
+    renderFlagsPage();
+    expect(await screen.findByText(/分页失败/)).toBeInTheDocument();
+    expect(screen.queryByTestId("flags-hit-group")).not.toBeInTheDocument();
+  });
+
   test("AC1: groups hits and data_insufficient; data_insufficient never enters severity ordering", async () => {
     const medium = makeFlag({
       id: "f2111111-1111-4111-8111-111111111111",
