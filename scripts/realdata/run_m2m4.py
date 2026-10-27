@@ -896,10 +896,18 @@ def flow_public_project(runner: Runner, *, flow_id: str, exchange: str, query: s
         result = runner.api.get(f"/projects/{project_id}")
         return result.body if isinstance(result.body, dict) else {}
 
+    if start_result is not None and start_result.status_code == 202:
+        # Stage 1: after a cancel+restart the project briefly still shows the cancelled run's `partial`
+        # (terminal, and current_run_no already points at the new run). Wait until the new run is visibly
+        # running before waiting for a terminal state; give up after 5 minutes (e.g. everything cached).
+        poll_until(
+            fetch_project,
+            lambda body: str(body.get("status") or "") not in TERMINAL_PROJECT_STATUS,
+            timeout_s=300,
+            interval_s=5,
+        )
     final, attempts, completed = poll_until(
         fetch_project,
-        # Wait for *this* run: right after a cancel+restart the project still shows the cancelled run's
-        # `partial` for a moment, which is terminal but belongs to the previous run_no.
         lambda body: (
             str(body.get("status") or "") in TERMINAL_PROJECT_STATUS
             and int(body.get("current_run_no") or 0) >= started_run_no
