@@ -28,7 +28,12 @@ from nexus_contracts.generated.api import (
 )
 from nexus_contracts.generated.api import BankImport as BankImportOut
 from nexus_contracts.generated.api import BankTransaction as BankTransactionOut
-from nexus_gateway.deps import RequestIdJSONResponse, gateway_principal, validate_request_id
+from nexus_gateway.deps import (
+    RequestIdJSONResponse,
+    gateway_principal,
+    require_project_member,
+    validate_request_id,
+)
 from nexus_gateway.middleware import (
     call_internal,
     load_project_checked,
@@ -137,6 +142,7 @@ def list_bank_imports(
     current: Annotated[Principal, Depends(gateway_principal)],
 ) -> BankImportPage:
     project = load_project_checked(project_id, current, "read")
+    require_project_member(project, current)
     with session_scope(current.org_id) as session:
         rows = list(
             session.execute(
@@ -167,6 +173,7 @@ def get_bank_import(
     current: Annotated[Principal, Depends(gateway_principal)],
 ) -> BankImportOut:
     project = load_project_checked(project_id, current, "read")
+    require_project_member(project, current)
     with session_scope(current.org_id) as session:
         row = _load_import(session, project.id, current.org_id, import_id)
         return _import_model(session, row)
@@ -185,6 +192,7 @@ def confirm_bank_import(
     current: Annotated[Principal, Depends(gateway_principal)],
 ) -> BankImportOut:
     project = load_project_checked(project_id, current, "run")
+    require_project_member(project, current)
     if body.mapping_id is None and body.proposed_mapping is None:
         raise NexusError("INVALID_BANK_MAPPING", "mapping_id or proposed_mapping is required")
 
@@ -251,6 +259,7 @@ def list_bank_transactions(
     size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> BankTransactionPage:
     project = load_project_checked(project_id, current, "read")
+    require_project_member(project, current)
     clauses: list[Any] = [
         BankTransaction.project_id == project.id,
         BankTransaction.org_id == current.org_id,

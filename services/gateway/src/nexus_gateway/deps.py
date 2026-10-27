@@ -265,6 +265,23 @@ def load_project(project_id: uuid.UUID, principal: Principal, action: Action = "
         return project
 
 
+def is_project_member(project: Project, principal: Principal) -> bool:
+    """Membership is required in addition to project ABAC for private material."""
+    return (
+        principal.user_id is not None
+        and project.org_id == principal.org_id
+        and any(
+            member.user_id == principal.user_id and member.is_deleted == 0
+            for member in project.project_members
+        )
+    )
+
+
+def require_project_member(project: Project, principal: Principal) -> None:
+    if not is_project_member(project, principal):
+        raise NexusError("FORBIDDEN", "private material requires project membership")
+
+
 def _uuid_or_none(value: Any) -> uuid.UUID | None:
     try:
         return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))

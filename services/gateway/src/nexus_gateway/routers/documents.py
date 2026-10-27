@@ -35,10 +35,12 @@ from nexus_gateway.deps import (
     RateLimitState,
     RequestIdJSONResponse,
     gateway_principal,
+    is_project_member,
     load_in_project,
     load_project,
     rate_limited,
     rate_limited_response,
+    require_project_member,
     validate_request_id,
 )
 
@@ -213,6 +215,8 @@ def list_project_documents(
                 Document.id,
             )
         ).all()
+        if not is_project_member(project, current):
+            rows = [row for row in rows if not _is_private(row[0])]
         document_ids = [document.id for document, _ in rows]
         attention: dict[uuid.UUID, int] = {}
         if document_ids:
@@ -248,6 +252,8 @@ def get_page(
         return rate_limited_response(limit.retry_after)
     project = load_project(project_id, current, "read")
     document = load_in_project(project, "document", document_id)
+    if _is_private(document):
+        require_project_member(project, current)
     with session_scope(project.org_id) as session:
         page = _page_row(session, document.id, page_no)
         return _page_out(document, page, current)
@@ -270,6 +276,8 @@ def get_document_file(
         return rate_limited_response(limit.retry_after)
     project = load_project(project_id, current, "read")
     document = load_in_project(project, "document", document_id)
+    if _is_private(document):
+        require_project_member(project, current)
     if page is not None:
         with session_scope(project.org_id) as session:
             _page_row(session, document.id, page)

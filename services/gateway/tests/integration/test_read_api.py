@@ -33,6 +33,8 @@ from nexus_common.models import (
     Project,
     ProjectDocument,
     ProjectGroup,
+    ProjectMember,
+    User,
 )
 from nexus_contracts.generated.api import (
     EdgeEvidence,
@@ -382,6 +384,25 @@ def _get(seed: Seed, path: str, **kwargs: Any) -> Any:
         return client.get(path, headers={"Authorization": f"Bearer {_token(seed)}"}, **kwargs)
 
 
+def _get_as_member(seed: Seed, path: str) -> Any:
+    sub = f"member-{uuid.uuid4().hex}"
+    with session_scope(seed.org.id) as session:
+        user = _add(
+            session, User, org_id=seed.org.id, keycloak_sub=sub, display_name=sub, email=f"{sub}@dev.local"
+        )
+        _add(
+            session,
+            ProjectMember,
+            org_id=seed.org.id,
+            project_id=seed.project.id,
+            user_id=user.id,
+            member_role="analyst",
+        )
+    token = make_dev_token(sub=sub, org_code=seed.org.code, roles=["analyst"], groups=["g1"])
+    with _client() as client:
+        return client.get(path, headers={"Authorization": f"Bearer {token}"})
+
+
 @pytest.fixture
 def presign_spy(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     captured: dict[str, Any] = {}
@@ -399,7 +420,9 @@ def test_ac1_private_file_url_is_at_most_60s_and_is_audited(
 ) -> None:
     seed = _seed(owner_engine)
 
-    response = _get(seed, f"/api/v1/projects/{seed.project.id}/documents/{seed.private_doc.id}/file")
+    response = _get_as_member(
+        seed, f"/api/v1/projects/{seed.project.id}/documents/{seed.private_doc.id}/file"
+    )
 
     assert response.status_code == 200
     body = response.json()
@@ -435,7 +458,7 @@ def test_private_page_image_presign_is_at_most_60s_and_is_audited(
 ) -> None:
     seed = _seed(owner_engine)
 
-    response = _get(
+    response = _get_as_member(
         seed,
         f"/api/v1/projects/{seed.project.id}/documents/{seed.private_doc.id}/pages/1",
     )
@@ -577,7 +600,7 @@ def test_missing_page_returns_page_not_found(owner_engine: Engine) -> None:
 def test_list_documents_returns_contract_shape_and_attention_count(owner_engine: Engine) -> None:
     seed = _seed(owner_engine)
 
-    response = _get(seed, f"/api/v1/projects/{seed.project.id}/documents")
+    response = _get_as_member(seed, f"/api/v1/projects/{seed.project.id}/documents")
 
     assert response.status_code == 200
     items = {item["id"]: item for item in response.json()}
@@ -670,3 +693,39 @@ def test_graph_route_forwards_to_graph_service(owner_engine: Engine, monkeypatch
     assert edge_response.status_code == 200
     assert edge_response.json()["edge"]["edge_key"] == seed.edge.edge_key
     assert captured["edge_key"] == seed.edge.edge_key
+
+
+def test_private_document_requires_project_membership(
+    owner_engine: Engine, presign_spy: dict[str, Any]
+) -> None:
+    seed = _seed(owner_engine)
+    sub = f"membership-{uuid.uuid4().hex}"
+    token = make_dev_token(sub=sub, org_code=seed.org.code, roles=["analyst"], groups=["g1"])
+    headers = {"Authorization": f"Bearer {token}"}
+    base = f"/api/v1/projects/{seed.project.id}"
+    with _client() as client:
+        # Authentication creates the local user. Public project access does not require membership.
+        public = client.get(f"{base}/documents/{seed.public_doc.id}/file", headers=headers)
+        assert public.status_code == 200
+        presign_spy.clear()
+        denied = client.get(f"{base}/documents/{seed.private_doc.id}/file", headers=headers)
+        assert denied.status_code == 403
+        assert not presign_spy
+        listed = client.get(f"{base}/documents", headers=headers)
+        assert listed.status_code == 200
+        assert str(seed.public_doc.id) in {item["id"] for item in listed.json()}
+        assert str(seed.private_doc.id) not in {item["id"] for item in listed.json()}
+        with owner_engine.begin() as conn:
+            conn.execute(text("SELECT set_config('app.org_id', :org, true)"), {"org": str(seed.org.id)})
+            user_id = conn.execute(
+                text("SELECT id FROM users WHERE keycloak_sub = :sub"), {"sub": sub}
+            ).scalar_one()
+            conn.execute(
+                text(
+                    "INSERT INTO project_members (org_id, project_id, user_id, member_role, created_by, updated_by) VALUES (:org, :project, :user, 'analyst', 'test', 'test')"
+                ),
+                {"org": seed.org.id, "project": seed.project.id, "user": user_id},
+            )
+        allowed = client.get(f"{base}/documents/{seed.private_doc.id}/file", headers=headers)
+        assert allowed.status_code == 200
+        assert presign_spy["bucket"] == f"private-{seed.org.id}"

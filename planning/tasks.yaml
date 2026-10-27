@@ -3401,3 +3401,32 @@ tasks:
     edge_cases:
       - entity_id 过滤无结果时同样不能假称完整
     tests: [services/gateway/tests/unit/test_kyb_completeness.py]
+
+  - id: T106
+    title: 私有文档、上传和银行资料增加项目成员检查
+    wave: 18
+    complexity: 4
+    risk: high
+    depends_on: [T101]
+    owned_paths: [services/gateway/src/nexus_gateway/deps.py, services/gateway/src/nexus_gateway/routers/documents.py, services/gateway/src/nexus_gateway/routers/bank.py, services/gateway/src/nexus_gateway/routers/uploads.py, services/gateway/tests/unit/test_private_membership.py, services/gateway/tests/unit/test_m2m4_routes.py, services/gateway/tests/integration/test_read_api.py]
+    refs: [planning/spec.md, planning/architecture.md]
+    description: |
+      US-23 要求私有资料访问同时满足 ABAC 与项目成员资格。文档列表对非成员仅返回公开资料；
+      私有文档页面和文件、私有上传与银行接口在 ABAC 后检查有效成员。
+      不改变公开资料访问。本任务不代表已覆盖问答、图和导出等其他私有数据传播路径。
+    acceptance:
+      - id: AC1
+        given: 同机构同组但不是项目成员的用户
+        when: 访问私有文件、银行及上传接口
+        then: 拒绝访问且不签发私有下载链接
+      - id: AC2
+        given: 合法项目成员
+        when: 访问私有材料
+        then: 原有项目权限允许时正常访问
+      - id: AC3
+        given: 可访问公开项目但非成员的用户
+        when: 读取公开文档
+        then: 正常访问且列表不展示私有文档
+    edge_cases:
+      - 删除成员、无用户 ID、跨机构不可获取私有资料
+    tests: [services/gateway/tests/unit/test_private_membership.py]

@@ -29,7 +29,12 @@ from nexus_contracts.generated.api import (
     UploadedFile,
 )
 from nexus_contracts.generated.api import UploadBatch as UploadBatchOut
-from nexus_gateway.deps import RequestIdJSONResponse, gateway_principal, validate_request_id
+from nexus_gateway.deps import (
+    RequestIdJSONResponse,
+    gateway_principal,
+    require_project_member,
+    validate_request_id,
+)
 from nexus_gateway.middleware import (
     call_internal,
     load_project_checked,
@@ -178,6 +183,7 @@ def list_upload_batches(
     current: Annotated[Principal, Depends(gateway_principal)],
 ) -> UploadBatchPage:
     project = load_project_checked(project_id, current, "read")
+    require_project_member(project, current)
     with session_scope(current.org_id) as session:
         batches = list(
             session.execute(
@@ -225,6 +231,7 @@ async def upload_private_documents(
         raise NexusError("VALIDATION_ERROR", "at least one file is required")
 
     project = load_project_checked(project_id, current, "run")
+    require_project_member(project, current)
     settings = get_settings()
     if len(uploads) > settings.upload_max_files:
         raise NexusError("VALIDATION_ERROR", f"at most {settings.upload_max_files} files per batch")
@@ -307,6 +314,7 @@ def get_upload_batch(
     current: Annotated[Principal, Depends(gateway_principal)],
 ) -> UploadBatchOut:
     project = load_project_checked(project_id, current, "read")
+    require_project_member(project, current)
     with session_scope(current.org_id) as session:
         batch = session.execute(
             select(UploadBatch).where(

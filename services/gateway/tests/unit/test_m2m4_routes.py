@@ -152,7 +152,9 @@ def test_upload_too_large_413_leaves_no_object(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(
         uploads,
         "load_project_checked",
-        lambda *args, **kwargs: SimpleNamespace(id=PROJECT_ID, org_id=ORG_A),
+        lambda *args, **kwargs: SimpleNamespace(
+            id=PROJECT_ID, org_id=ORG_A, project_members=[SimpleNamespace(user_id=USER_A, is_deleted=0)]
+        ),
     )
     monkeypatch.setattr(
         uploads,
