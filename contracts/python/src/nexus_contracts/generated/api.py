@@ -1040,7 +1040,9 @@ class ExportManifest(BaseModel):
     degraded_level: int = Field(..., ge=0, le=4)
     items: list[ExportItem]
     files: list[ExportManifestEntry]
-    download_url: str = Field(..., description="预签名 URL（60 秒）")
+    download_url: str | None = Field(
+        ..., description="已批准且具备导出权限时提供 60 秒预签名 URL；否则为 null"
+    )
 
 
 class TemplateKind(

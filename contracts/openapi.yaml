@@ -2432,7 +2432,7 @@ components:
         degraded_level: { type: integer, minimum: 0, maximum: 4 }
         items: { type: array, items: { $ref: "#/components/schemas/ExportItem" } }
         files: { type: array, items: { $ref: "#/components/schemas/ExportManifestEntry" } }
-        download_url: { type: string, description: 预签名 URL（60 秒） }
+        download_url: { type: [string, "null"], description: "已批准且具备导出权限时提供 60 秒预签名 URL；否则为 null" }
 
     TemplateKind:
       type: string

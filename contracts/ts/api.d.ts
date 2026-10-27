@@ -1735,8 +1735,8 @@ export interface components {
             degraded_level: number;
             items: components["schemas"]["ExportItem"][];
             files: components["schemas"]["ExportManifestEntry"][];
-            /** @description 预签名 URL（60 秒） */
-            download_url: string;
+            /** @description 已批准且具备导出权限时提供 60 秒预签名 URL；否则为 null */
+            download_url: string | null;
         };
         /** @enum {string} */
         TemplateKind: "sac_ipo" | "cicpa_1323" | "kyb_ubo" | "generic_dd" | "custom";

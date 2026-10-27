@@ -352,3 +352,40 @@ def test_approve_export_requires_listed_reviewer(owner_engine: Engine, client: T
             )
         ).scalar_one()
         assert review.reviewer_id == seed.reviewer.id
+
+
+def test_export_manifest_only_signs_after_approval_for_listed_reviewer(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_gateway.routers import exports
+
+    seed = _seed(owner_engine)
+    signed: list[str] = []
+
+    def presign(bucket: str, key: str, **kwargs: Any) -> str:
+        signed.append(key)
+        return "https://example.test/approved.zip"
+
+    monkeypatch.setattr(exports.storage, "presigned_get", presign)
+    path = f"/api/v1/projects/{seed.project.id}/exports/{seed.export.id}/manifest"
+    reviewer = _headers(seed, seed.reviewer, roles=["reviewer"])
+    analyst = _headers(seed, seed.analyst, roles=["analyst"], groups=["g1"])
+    for headers in (reviewer, analyst):
+        draft = client.get(path, headers=headers)
+        assert draft.status_code == 200
+        assert draft.json()["download_url"] is None
+    assert not signed
+    approved = client.post(
+        f"/api/v1/projects/{seed.project.id}/exports/{seed.export.id}:approve",
+        json={"reason": "核对完成"},
+        headers=reviewer,
+    )
+    assert approved.status_code == 200
+    denied = client.get(path, headers=analyst)
+    assert denied.status_code == 200
+    assert denied.json()["download_url"] is None
+    assert not signed
+    allowed = client.get(path, headers=reviewer)
+    assert allowed.status_code == 200
+    assert allowed.json()["download_url"] == "https://example.test/approved.zip"
+    assert len(signed) == 1

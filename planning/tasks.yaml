@@ -3554,3 +3554,32 @@ tasks:
     edge_cases:
       - 高级管理人员兜底需标注人工核实
     tests: [services/agent/tests/unit/test_exports.py, services/agent/tests/integration/test_kyb_export_context.py]
+
+  - id: T111
+    title: 底稿批准后仅授权项目复核人下载
+    wave: 23
+    complexity: 4
+    risk: high
+    depends_on: [T110]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/exports.py, services/gateway/tests/integration/test_ops_api.py, web/src/pages/exports/index.tsx, web/src/pages/exports/exports.test.tsx]
+    refs: [planning/spec.md, contracts/openapi.yaml]
+    description: |
+      按需求 P4 限制正式底稿包：manifest 仍可查看，只有状态 approved 且通过项目导出复核权限的用户可得到短期签名链接。
+      契约将 download_url 改为必填但可空，并同步 Python 和 TypeScript 生成类型；无链接时前端解释并禁用下载，批准后刷新。
+      目前 manifest 只提供元数据，审批前底稿具体内容预览仍需单独实现，不能宣称完整审批体验已完成。
+    acceptance:
+      - id: AC1
+        given: 底稿尚未批准
+        when: 用户查看 manifest
+        then: 不签发正式底稿下载链接
+      - id: AC2
+        given: 底稿已批准
+        when: 已列名的授权复核人请求 manifest
+        then: 返回短期下载链接并记录审计
+      - id: AC3
+        given: 已批准底稿和可读项目的非复核人
+        when: 请求 manifest
+        then: 不签发下载链接，前端说明权限要求
+    edge_cases:
+      - 四眼原则及跨机构项目隔离维持不变
+    tests: [services/gateway/tests/integration/test_ops_api.py, web/src/pages/exports/exports.test.tsx]

@@ -555,13 +555,15 @@ function ManifestCard({
 
           <div data-testid="manifest-download">
             <Space wrap>
-              <Button type="primary" data-testid="manifest-download-button" onClick={() => void download()}>
+              <Button type="primary" data-testid="manifest-download-button" disabled={!manifest.download_url} onClick={() => void download()}>
                 下载底稿包
               </Button>
               <Typography.Text type="secondary" data-testid="manifest-download-countdown">
-                {remaining === null
-                  ? "下载地址准备中"
-                  : remaining > 0
+                {!manifest.download_url
+                  ? "正式底稿需批准后由项目复核人下载"
+                  : remaining === null
+                    ? "下载地址准备中"
+                    : remaining > 0
                     ? `下载地址剩余 ${remaining} 秒`
                     : "下载地址已过期，点击下载将重新获取"}
               </Typography.Text>
@@ -683,6 +685,7 @@ function ApproveExportModal({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["exports", projectId] }),
         queryClient.invalidateQueries({ queryKey: ["export", projectId, exportRecord.id] }),
+        queryClient.invalidateQueries({ queryKey: ["export-manifest", projectId, exportRecord.id] }),
       ]);
       onClose();
     },

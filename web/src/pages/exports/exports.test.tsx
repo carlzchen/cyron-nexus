@@ -50,6 +50,15 @@ afterEach(() => {
 });
 
 describe("ExportsPage", () => {
+  test("a manifest without download permission explains why the download is unavailable", async () => {
+    const record = makeExport({ id: "d5000000-0000-4000-8000-000000000002", status: "awaiting_approval" });
+    server.use(exportListHandler([record]), exportDetailHandler(record), exportManifestHandler(makeManifest({ download_url: null })));
+    renderExportsPage();
+    await openDetail(record);
+    expect(await screen.findByTestId("manifest-download-button")).toBeDisabled();
+    expect(screen.getByTestId("manifest-download-countdown")).toHaveTextContent("正式底稿需批准后由项目复核人下载");
+  });
+
   test("AC1: lists exports newest first, with status tags and approve only on awaiting_approval", async () => {
     const pending = makeExport({
       id: "d3000000-0000-4000-8000-000000000001",

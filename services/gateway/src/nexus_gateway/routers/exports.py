@@ -37,6 +37,7 @@ from nexus_contracts.generated.api import (
     ReasonBody,
 )
 from nexus_contracts.generated.api import ExportItem as ExportItemOut
+from nexus_gateway.authz import authorize
 from nexus_gateway.deps import RequestIdJSONResponse, gateway_principal, validate_request_id
 from nexus_gateway.middleware import (
     authorize_project,
@@ -367,11 +368,17 @@ def get_export_manifest(
             if isinstance(entry, dict)
         ]
         generated_at = manifest.get("generated_at") or row.updated_at
-        download_url = storage.presigned_get(
-            storage.exports_bucket(current.org_id),
-            row.object_key,
-            ttl=DOWNLOAD_TTL,
-        )
+        download_url = None
+        if row.status == "approved":
+            try:
+                authorize(current, "export_approve", project)
+            except NexusError as exc:
+                if exc.code not in {"FORBIDDEN", "PROJECT_NOT_FOUND", "SELF_REVIEW_FORBIDDEN"}:
+                    raise
+            else:
+                download_url = storage.presigned_get(
+                    storage.exports_bucket(current.org_id), row.object_key, ttl=DOWNLOAD_TTL
+                )
         model = ExportManifest(
             manifest_sha256=row.manifest_sha256,
             generated_at=generated_at,
@@ -389,7 +396,8 @@ def get_export_manifest(
             files=files,
             download_url=download_url,
         )
-    write_audit(current, "export.manifest.presign", "export", export_id)
+    if download_url is not None:
+        write_audit(current, "export.manifest.presign", "export", export_id)
     return model
 
 
