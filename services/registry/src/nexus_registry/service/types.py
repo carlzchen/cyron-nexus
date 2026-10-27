@@ -48,6 +48,7 @@ class EntityView:
     name: str
     uscc: str | None
     attrs: dict[str, Any] = field(default_factory=dict)
+    lei: str | None = None
 
     @property
     def is_private(self) -> bool:

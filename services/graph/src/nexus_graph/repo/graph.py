@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -113,14 +113,35 @@ def registry_facts_for_entities(session: Session, entity_ids: Iterable[uuid.UUID
     ids = list(dict.fromkeys(entity_ids))
     if not ids:
         return []
-    return list(
-        session.scalars(
-            select(RegistryFact).where(
-                RegistryFact.entity_id.in_(ids),
-                RegistryFact.is_deleted == 0,
-            )
-        ).all()
+    # Registry refreshes preserve history; build the graph only from the newest
+    # unexpired batch of each fact kind, including every row in that batch.
+    latest = (
+        select(
+            RegistryFact.entity_id.label("entity_id"),
+            RegistryFact.fact_kind.label("fact_kind"),
+            func.max(RegistryFact.queried_at).label("queried_at"),
+        )
+        .where(
+            RegistryFact.entity_id.in_(ids),
+            RegistryFact.is_deleted == 0,
+            RegistryFact.valid_until > func.now(),
+        )
+        .group_by(RegistryFact.entity_id, RegistryFact.fact_kind)
+        .subquery()
     )
+    stmt = (
+        select(RegistryFact)
+        .join(
+            latest,
+            and_(
+                RegistryFact.entity_id == latest.c.entity_id,
+                RegistryFact.fact_kind == latest.c.fact_kind,
+                RegistryFact.queried_at == latest.c.queried_at,
+            ),
+        )
+        .where(RegistryFact.is_deleted == 0, RegistryFact.valid_until > func.now())
+    )
+    return list(session.scalars(stmt).all())
 
 
 def registry_mentions(registry: RegistryFact) -> list[tuple[str, str | None]]:

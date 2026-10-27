@@ -6,9 +6,10 @@ import uuid
 from pathlib import Path
 
 from nexus_registry.providers.akshare import AkshareProvider
-from nexus_registry.providers.base import NotImplementedProvider, Provider
+from nexus_registry.providers.base import Provider
 from nexus_registry.providers.document import DocumentProvider
 from nexus_registry.providers.fixture import FixtureProvider
+from nexus_registry.providers.gleif import GleifProvider
 from nexus_registry.providers.qcc import QccProvider
 
 
@@ -19,7 +20,7 @@ def build_providers(
     return [
         QccProvider(org_id=org_id),
         AkshareProvider(org_id=org_id),
-        NotImplementedProvider("gleif"),
+        GleifProvider(),
         DocumentProvider(),
         FixtureProvider(fixture_dir),
     ]

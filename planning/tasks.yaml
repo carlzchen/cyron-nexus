@@ -3460,3 +3460,33 @@ tasks:
     edge_cases:
       - 每个机构配额按请求机构计算而不是共用 public 标识
     tests: [services/registry/tests/integration/test_lookup.py]
+
+  - id: T108
+    title: 接通 GLEIF 并完整缓存直接及最终母公司
+    wave: 20
+    complexity: 4
+    risk: high
+    depends_on: [T107]
+    owned_paths: [services/registry/src/nexus_registry/providers/__init__.py, services/registry/src/nexus_registry/providers/gleif.py, services/registry/src/nexus_registry/service/lookup.py, services/registry/src/nexus_registry/service/store.py, services/registry/src/nexus_registry/service/types.py, services/registry/tests/integration/test_lookup.py, services/graph/src/nexus_graph/repo/graph.py]
+    refs: [contracts/internal.yaml, contracts/types/registry.schema.json, planning/spec.md]
+    description: |
+      GLEIF 对同一主体可返回直接和最终母公司两条 parent 事实，按同一批次保存并完整读取缓存。
+      任一母公司查询失败时不能把部分结果作为完整结果缓存；保留错误和回退链。
+      图谱只读取每个主体、事实类型的最新有效批次，不能把历史母公司混入新结果。
+      与其他供应商保持缓存、组织隔离和私有实体不出网；测试仅使用模拟供应商及临时数据库。
+    acceptance:
+      - id: AC1
+        given: 供应商返回直接和最终母公司
+        when: 默认链查询与缓存命中
+        then: 两次都完整返回两条事实
+      - id: AC2
+        given: 原有缓存且强制刷新返回新的结果集
+        when: 后续查询
+        then: 仅读取新一批结果，不混入旧的母公司
+      - id: AC3
+        given: 部分母公司接口失败
+        when: 查询
+        then: 不缓存部分结果并返回错误原因
+    edge_cases:
+      - 私有主体不得查询外部接口
+    tests: [services/registry/tests/integration/test_lookup.py]

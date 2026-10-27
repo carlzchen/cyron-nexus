@@ -30,7 +30,7 @@ from nexus_common.models import (
 from nexus_registry.app import app
 from nexus_registry.providers import build_providers
 from nexus_registry.providers.akshare import AkshareProvider
-from nexus_registry.providers.gleif import ProviderResult, RegistryFactDraft
+from nexus_registry.providers.gleif import GleifProvider, ProviderResult, RegistryFactDraft
 from nexus_registry.providers.qcc import QccProvider
 from nexus_registry.providers.tianyancha import TianyanchaProvider
 from nexus_registry.service.lookup import lookup as lookup_service
@@ -45,6 +45,7 @@ def no_external_provider_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TianyanchaProvider, "available", lambda self: False)
     monkeypatch.setattr(QccProvider, "available", lambda self: False)
     monkeypatch.setattr(AkshareProvider, "available", lambda self: False)
+    monkeypatch.setattr(GleifProvider, "available", lambda self: False)
 
 
 class EntityRepo(Repository[Entity]):
@@ -295,7 +296,7 @@ def test_ac2_disabled_providers_are_reported(api: TestClient, org_id: uuid.UUID)
     skips = _skips(result)
     assert skips["qcc_mcp"] == "disabled"
     assert skips["akshare"] == "disabled"
-    assert skips["gleif"] == "not_implemented"
+    assert skips["gleif"] == "disabled"
     assert result["results"] == []
 
 
@@ -537,3 +538,81 @@ def test_default_chain_does_not_call_external_providers_for_private_entity(
     result = lookup_service(entity_id=entity_id, fact_kinds=["basic"], org_id=org_id, actor="svc:test")
     skips = {item.provider.root: item.reason for item in result.skipped}
     assert skips["qcc_mcp"] == skips["akshare"] == "private_entity"
+
+
+def test_default_gleif_chain_preserves_parent_batch_and_replaces_cache(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entity_id = _public_entity(f"GLEIF-chain-{uuid.uuid4().hex}", lei="5493001KJTIIGC8Y1R12")
+    calls: list[int] = []
+    monkeypatch.setattr(GleifProvider, "available", lambda self: True)
+
+    def fake_lookup(self: GleifProvider, entity: EntityView, kinds: Any) -> ProviderResult:
+        calls.append(1)
+        assert entity.lei == "5493001KJTIIGC8Y1R12"
+        now = datetime.now(UTC)
+        parents = (
+            [("direct", "直接母公司"), ("ultimate", "最终母公司")]
+            if len(calls) == 1
+            else [("direct", "新母公司")]
+        )
+        return ProviderResult(
+            [
+                RegistryFactDraft(
+                    fact_kind="parent",
+                    payload={"parent_name": name, "relation": relation},
+                    queried_at=now,
+                    valid_until=now + timedelta(days=30),
+                    provider="gleif",
+                )
+                for relation, name in parents
+            ]
+        )
+
+    monkeypatch.setattr(GleifProvider, "lookup", fake_lookup)
+    first = lookup_service(entity_id=entity_id, fact_kinds=["parent"], org_id=org_id, actor="svc:test")
+    cached = lookup_service(entity_id=entity_id, fact_kinds=["parent"], org_id=org_id, actor="svc:test")
+    assert {r.payload["relation"] for r in first.results} == {"direct", "ultimate"}
+    assert {r.payload["relation"] for r in cached.results} == {"direct", "ultimate"}
+    assert all(r.from_cache for r in cached.results)
+    assert len(calls) == 1
+    refreshed = lookup_service(
+        entity_id=entity_id, fact_kinds=["parent"], org_id=org_id, actor="svc:test", force_refresh=True
+    )
+    assert [r.payload["parent_name"] for r in refreshed.results] == ["新母公司"]
+    cached_again = lookup_service(entity_id=entity_id, fact_kinds=["parent"], org_id=org_id, actor="svc:test")
+    assert [r.payload["parent_name"] for r in cached_again.results] == ["新母公司"]
+    assert len(calls) == 2
+    # Graph consumers must not revive historical parents after a refresh.
+    from nexus_graph.repo.graph import registry_facts_for_entities
+
+    with session_scope(None) as session:
+        graph_facts = registry_facts_for_entities(session, [entity_id])
+        assert [fact.payload["parent_name"] for fact in graph_facts] == ["新母公司"]
+
+
+def test_default_gleif_partial_parent_error_is_not_cached(
+    org_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entity_id = _public_entity(f"GLEIF-error-{uuid.uuid4().hex}")
+    calls: list[int] = []
+    monkeypatch.setattr(GleifProvider, "available", lambda self: True)
+
+    def fake_lookup(self: GleifProvider, entity: EntityView, kinds: Any) -> ProviderResult:
+        calls.append(1)
+        now = datetime.now(UTC)
+        draft = RegistryFactDraft(
+            fact_kind="parent",
+            payload={"parent_name": "直接母公司", "relation": "direct"},
+            queried_at=now,
+            valid_until=now + timedelta(days=30),
+            provider="gleif",
+        )
+        return ProviderResult([draft], skipped=[Skipped(provider="gleif", reason="error")])
+
+    monkeypatch.setattr(GleifProvider, "lookup", fake_lookup)
+    for _ in range(2):
+        result = lookup_service(entity_id=entity_id, fact_kinds=["parent"], org_id=org_id, actor="svc:test")
+        assert not result.results
+        assert {item.provider.root: item.reason for item in result.skipped}["gleif"] == "error"
+    assert len(calls) == 2

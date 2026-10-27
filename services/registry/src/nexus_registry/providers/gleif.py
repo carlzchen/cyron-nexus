@@ -324,6 +324,7 @@ class GleifProvider:
 
     def __init__(self, client: httpx.Client | None = None) -> None:
         self._client = client
+        self._pending: list[Skipped] = []
 
     @property
     def client(self) -> httpx.Client:
@@ -351,6 +352,20 @@ class GleifProvider:
             if draft.fact_kind == fact_kind:
                 return draft.payload
         return None
+
+    def fetch_many(
+        self, *, entity: EntityView, fact_kind: FactKind, session: Session
+    ) -> list[dict[str, Any]]:
+        result = self.lookup(entity, {fact_kind})
+        self._pending = result.skipped
+        # A failed direct or ultimate lookup must not be cached as a complete parent set.
+        if any(skip.reason in {"error", "rate_limited", "circuit_open"} for skip in result.skipped):
+            return []
+        return [draft.payload for draft in result if draft.fact_kind == fact_kind]
+
+    def drain_skipped(self) -> list[Skipped]:
+        pending, self._pending = self._pending, []
+        return pending
 
     # -- Public API ----------------------------------------------------------------------
 
@@ -602,6 +617,8 @@ def normalize_name_key(value: str) -> str:
 
 
 def _entity_lei(entity: EntityView) -> str | None:
+    if entity.lei and entity.lei.strip():
+        return entity.lei.strip().upper()
     for key, value in (entity.attrs or {}).items():
         if str(key).lower() in {"lei", "gleif_lei"} and isinstance(value, str) and value.strip():
             return value.strip().upper()

@@ -37,6 +37,7 @@ def entity_view(entity: Entity) -> EntityView:
         kind=entity.kind,
         name=entity.name,
         uscc=entity.uscc,
+        lei=entity.lei,
         attrs=dict(entity.attrs or {}),
     )
 
@@ -67,6 +68,26 @@ class RegistryStore:
         )
         return self.session.execute(stmt).scalar_one_or_none()
 
+    def cached_many(self, entity_id: uuid.UUID, fact_kind: FactKind, now: datetime) -> list[RegistryFact]:
+        latest = self.cached(entity_id, fact_kind, now)
+        if latest is None:
+            return []
+        if fact_kind != "parent" or latest.provider != "gleif":
+            return [latest]
+        stmt = (
+            select(RegistryFact)
+            .where(
+                RegistryFact.entity_id == entity_id,
+                RegistryFact.fact_kind == fact_kind,
+                RegistryFact.provider == latest.provider,
+                RegistryFact.queried_at == latest.queried_at,
+                RegistryFact.valid_until > now,
+                RegistryFact.is_deleted == 0,
+            )
+            .order_by(RegistryFact.created_at, RegistryFact.id)
+        )
+        return list(self.session.execute(stmt).scalars().all())
+
     def write(
         self,
         *,
@@ -75,9 +96,10 @@ class RegistryStore:
         fact_kind: FactKind,
         payload: dict[str, Any],
         actor: str,
+        queried_at: datetime | None = None,
     ) -> RegistryFact:
         validate_payload(fact_kind, payload)
-        queried_at = datetime.now(UTC)
+        queried_at = queried_at or datetime.now(UTC)
         return self._repo.add(
             org_id=entity.org_id,
             entity_id=entity.id,

@@ -26,7 +26,7 @@ from nexus_contracts.generated.internal import (
 )
 from nexus_registry.providers import Provider, build_providers
 from nexus_registry.providers.tianyancha import TianyanchaProvider
-from nexus_registry.service.store import RegistryStore, load_entity
+from nexus_registry.service.store import RegistryStore, load_entity, validate_payload
 from nexus_registry.service.types import (
     PROVIDER_ORDER,
     EntityView,
@@ -128,24 +128,31 @@ def lookup(
     with session_scope(scope_org) as session:
         store = RegistryStore(session)
         for kind in kinds:
-            cached = None if force_refresh else store.cached(entity.id, kind, now)
-            if cached is not None:
-                results.append(_cached_out(cached, kind))
+            cached = [] if force_refresh else store.cached_many(entity.id, kind, now)
+            if cached:
+                results.extend(_cached_out(row, kind) for row in cached)
                 continue
 
-            payload, provider = _fetch(
+            payloads, provider = _fetch(
                 chain, entity, kind, session, skip_set, skipped, environment, project_id
             )
-            if payload is None or provider is None:
+            if not payloads or provider is None:
                 continue
             try:
-                row = store.write(
-                    entity=entity,
-                    provider=provider,
-                    fact_kind=kind,
-                    payload=payload,
-                    actor=actor,
-                )
+                # Validate the whole response before writing any of its rows.
+                for payload in payloads:
+                    validate_payload(kind, payload)
+                queried_at = datetime.now(UTC)
+                for payload in payloads:
+                    row = store.write(
+                        entity=entity,
+                        provider=provider,
+                        fact_kind=kind,
+                        payload=payload,
+                        actor=actor,
+                        queried_at=queried_at,
+                    )
+                    results.append(_fresh_out(row.id, provider, kind, payload, row.queried_at))
             except jsonschema.ValidationError as exc:
                 logger.warning(
                     "registry: {provider} returned an invalid {kind} payload for {entity}: {error}",
@@ -156,7 +163,6 @@ def lookup(
                 )
                 skipped.setdefault(provider, "error")
                 continue
-            results.append(_fresh_out(row.id, provider, kind, payload, row.queried_at))
 
     return RegistryLookupResult(
         entity_id=entity.id,
@@ -201,7 +207,7 @@ def _fetch(
     skipped: dict[ProviderName, SkipReason],
     env: str,
     project_id: uuid.UUID | None,
-) -> tuple[dict[str, Any] | None, ProviderName | None]:
+) -> tuple[list[dict[str, Any]], ProviderName | None]:
     for provider in chain:
         name: ProviderName = provider.name
         if name in skip_set:
@@ -212,7 +218,12 @@ def _fetch(
             skipped.setdefault(name, reason)
             continue
         try:
-            payload = provider.fetch(entity=entity, fact_kind=kind, session=session)
+            fetch_many = getattr(provider, "fetch_many", None)
+            if fetch_many is None:
+                payload = provider.fetch(entity=entity, fact_kind=kind, session=session)
+                payloads = [payload] if payload else []
+            else:
+                payloads = fetch_many(entity=entity, fact_kind=kind, session=session)
         except TransientError as exc:
             logger.warning(
                 "registry: provider {provider} failed for {kind} (project {project}): {error}",
@@ -225,15 +236,15 @@ def _fetch(
             degrade.note(2, f"registry:{name}")
             continue
         provider_skips = _drain_skips(provider)
-        if payload:
-            return payload, name
+        if payloads:
+            return payloads, name
         # A provider that skipped without raising (quota exhausted, …) still tells the caller
         # why; the chain then moves on to the next layer. Provider-internal reasons that the
         # contract does not define (e.g. Tianyancha's ``plan_required``) stay inside the provider.
         for skip in provider_skips:
             if skip.reason in _CONTRACT_SKIP_REASONS:
                 skipped.setdefault(name, skip.reason)
-    return None, None
+    return [], None
 
 
 def _unique_kinds(fact_kinds: Iterable[str]) -> list[FactKind]:
