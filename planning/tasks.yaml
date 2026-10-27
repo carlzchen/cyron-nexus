@@ -3205,3 +3205,38 @@ tasks:
     edge_cases:
       - 文档里引用的环境变量名必须和 pipe.py 一致（测试抽查 ANTHROPIC_BASE_URL、CLAUDE_CONFIG_DIR）
     tests: [tests/docs/test_workers_doc.py]
+
+  - id: T100
+    title: 天眼查 MCP 工商数据 provider（免费权益可用部分 + VIP 优雅降级）
+    wave: 12
+    complexity: 5
+    risk: medium
+    depends_on: [T95]
+    owned_paths: [services/registry/src/nexus_registry/providers/tianyancha.py, services/registry/src/nexus_registry/service/lookup.py, services/registry/tests/unit/test_tianyancha.py, services/registry/tests/integration/test_lookup_tianyancha.py]
+    refs: [services/registry/src/nexus_registry/providers/qcc.py, services/registry/src/nexus_registry/providers/base.py, services/registry/tests/fixtures/tianyancha/, contracts/internal.yaml, contracts/types/registry.schema.json, db/migrations/0003_tianyancha.up.sql, packages/nexus-common/src/nexus_common/config.py]
+    description: |
+      新 provider `tianyancha_mcp`（契约枚举、迁移 0003、config 的 tianyancha_api_key / tianyancha_mcp_url / tianyancha_daily_quota / tianyancha_rate_per_min 已由规划者加好）。
+      照 providers/qcc.py 的结构写（MCP streamable HTTP：initialize → notifications/initialized → tools/call，带 Mcp-Session-Id；key 放 `Authorization` 头，key 为空时不带该头——托管端点（如 ModelScope）的 URL 本身就是凭证）。
+      **真实响应样本在 services/registry/tests/fixtures/tianyancha/real_*.json（不许修改），返回是 Markdown 表格，解析它**：
+      - search_companies（按名称 / 统一社会信用代码锚定，取候选表 id 作为 company_id）
+      - call_tool + tool_name=get_company_registration_info（company_id 必填）→ 统一社会信用代码、企业名称、法定代表人、注册资本、登记状态、成立日期、企业类型 → 按 contracts/types/registry.schema.json 生成 registry facts（provider=tianyancha_mcp）
+      - VIP/SVIP 工具（get_shareholder_info、get_beneficial_owners、get_actual_controller、get_company_people 等）照样实现调用，但 HTTP 403 且 body 里 error=insufficient_entitlement 时：不报错、不重试、不计熔断失败，记一条 skip_reason=plan_required（带 requiredPlan），并且同一进程内对该工具后续调用直接跳过（权益缓存 1 小时）。
+      - 计入 provider_quota_days（provider=tianyancha_mcp）和每分钟限速；熔断器名 tianyancha_mcp。
+      lookup.py：链路改为 cache → tianyancha_mcp → qcc_mcp → akshare → gleif → document → fixture；私有实体（org_id 非空）同 qcc_mcp 一样不外查。
+    acceptance:
+      - id: AC1
+        given: "real_search_companies.json + real_registration_info.json（respx）"
+        when: "lookup 北京颖泰嘉和生物科技股份有限公司"
+        then: "得到统一社会信用代码 91110108777062155P、法定代表人 陈伯阳 等 registry facts，provider=tianyancha_mcp"
+      - id: AC2
+        given: "real_shareholder_info_vip_required.json（403 insufficient_entitlement）"
+        when: "查询股东"
+        then: "skip_reason=plan_required，不抛异常，熔断器未计失败，同进程再次查询不发请求"
+      - id: AC3
+        given: "tianyancha_api_key 为空、URL 为托管端点"
+        when: "调用"
+        then: "请求不带 Authorization 头"
+    edge_cases:
+      - 私有实体不外查
+      - 配额用尽时跳过并记录原因，链路继续下一个 provider
+    tests: [services/registry/tests/unit/test_tianyancha.py, services/registry/tests/integration/test_lookup_tianyancha.py]

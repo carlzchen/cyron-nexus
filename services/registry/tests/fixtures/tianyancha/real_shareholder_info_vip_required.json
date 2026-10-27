@@ -1,0 +1,22 @@
+{
+ "request": {
+  "tool": "call_tool",
+  "arguments": {
+   "company_id": "635185367",
+   "company_name": "北京颖泰嘉和生物科技股份有限公司",
+   "tool_name": "get_shareholder_info",
+   "arguments": {}
+  }
+ },
+ "http_status": 403,
+ "response": {
+  "currentPlan": "free",
+  "error": "insufficient_entitlement",
+  "error_description": "data entitlement and package unavailable",
+  "message": "data entitlement and package unavailable",
+  "requiredPlan": "vip",
+  "tools": null,
+  "upgradeUrl": "https://www.tianyancha.com/ai",
+  "usageUrl": "https://www.tianyancha.com/ai/profile?tab=usage"
+ }
+}

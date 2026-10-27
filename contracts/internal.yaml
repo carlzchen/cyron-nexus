@@ -548,7 +548,7 @@ components:
 
     RegistryProvider:
       type: string
-      enum: [qcc_mcp, akshare, gleif, document, fixture]
+      enum: [qcc_mcp, tianyancha_mcp, akshare, gleif, document, fixture]
 
     RegistryLookupRequest:
       type: object

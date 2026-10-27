@@ -22,7 +22,7 @@ TASK_NAMES: dict[str, str] = {
 }
 
 BREAKER_NAMES: tuple[str, ...] = (
-    "deepseek", "vllm", "neo4j", "model_server", "mineru", "qcc_mcp", "sse", "szse", "bse", "hkex",
+    "deepseek", "vllm", "neo4j", "model_server", "mineru", "qcc_mcp", "tianyancha_mcp", "sse", "szse", "bse", "hkex",
     # M2–M4 dependencies: OPA policy, Nacos config, akshare market data, GLEIF registry.
     "opa", "nacos", "akshare", "gleif",
 )

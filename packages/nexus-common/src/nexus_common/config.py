@@ -94,6 +94,12 @@ class Settings(BaseSettings):
 
     # external data providers
     qcc_api_key: SecretStr = SecretStr("")
+    #: Tianyancha MCP (official https://mcp.tianyancha.com/mcp with Authorization key, or a hosted endpoint such
+    #: as ModelScope whose URL is itself the credential -> keep it in .env). Free plan: registration data only.
+    tianyancha_api_key: SecretStr = SecretStr("")
+    tianyancha_mcp_url: str = "https://mcp.tianyancha.com/mcp"
+    tianyancha_daily_quota: int = 200
+    tianyancha_rate_per_min: int = Field(default=20, ge=1)
     qcc_daily_quota: int = 500
     qcc_rate_per_min: int = Field(default=20, ge=1)
     akshare_enabled: bool = True

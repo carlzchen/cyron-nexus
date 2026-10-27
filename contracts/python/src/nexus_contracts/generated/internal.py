@@ -35,9 +35,13 @@ class RegistryFactKind(
 
 
 class RegistryProvider(
-    RootModel[Literal["qcc_mcp", "akshare", "gleif", "document", "fixture"]]
+    RootModel[
+        Literal["qcc_mcp", "tianyancha_mcp", "akshare", "gleif", "document", "fixture"]
+    ]
 ):
-    root: Literal["qcc_mcp", "akshare", "gleif", "document", "fixture"]
+    root: Literal[
+        "qcc_mcp", "tianyancha_mcp", "akshare", "gleif", "document", "fixture"
+    ]
 
 
 class RegistryLookupRequest(BaseModel):
@@ -774,9 +778,21 @@ class EdgeStrength(RootModel[Literal["strong", "weak"]]):
 
 
 class Provider(
-    RootModel[Literal["document", "qcc_mcp", "akshare", "gleif", "fixture", "review"]]
+    RootModel[
+        Literal[
+            "document",
+            "qcc_mcp",
+            "tianyancha_mcp",
+            "akshare",
+            "gleif",
+            "fixture",
+            "review",
+        ]
+    ]
 ):
-    root: Literal["document", "qcc_mcp", "akshare", "gleif", "fixture", "review"]
+    root: Literal[
+        "document", "qcc_mcp", "tianyancha_mcp", "akshare", "gleif", "fixture", "review"
+    ]
 
 
 class GraphBackend(RootModel[Literal["neo4j", "pg_snapshot"]]):
@@ -1562,6 +1578,7 @@ class FaultInjectionCreate(BaseModel):
         "model_server",
         "mineru",
         "qcc_mcp",
+        "tianyancha_mcp",
         "akshare",
         "gleif",
         "sse",

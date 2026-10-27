@@ -1457,7 +1457,7 @@ export interface components {
         /** @enum {string} */
         EdgeStrength: "strong" | "weak";
         /** @enum {string} */
-        Provider: "document" | "qcc_mcp" | "akshare" | "gleif" | "fixture" | "review";
+        Provider: "document" | "qcc_mcp" | "tianyancha_mcp" | "akshare" | "gleif" | "fixture" | "review";
         /** @enum {string} */
         GraphBackend: "neo4j" | "pg_snapshot";
         GraphNode: {
@@ -2182,7 +2182,7 @@ export interface components {
         };
         FaultInjectionCreate: {
             /** @enum {string} */
-            component: "deepseek" | "vllm" | "neo4j" | "model_server" | "mineru" | "qcc_mcp" | "akshare" | "gleif" | "sse" | "szse" | "bse" | "hkex";
+            component: "deepseek" | "vllm" | "neo4j" | "model_server" | "mineru" | "qcc_mcp" | "tianyancha_mcp" | "akshare" | "gleif" | "sse" | "szse" | "bse" | "hkex";
             /** @enum {string} */
             mode: "off" | "timeout" | "error" | "circuit_open" | "slow";
             duration_s: number;

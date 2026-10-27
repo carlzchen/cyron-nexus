@@ -2108,7 +2108,7 @@ components:
 
     Provider:
       type: string
-      enum: [document, qcc_mcp, akshare, gleif, fixture, review]
+      enum: [document, qcc_mcp, tianyancha_mcp, akshare, gleif, fixture, review]
 
     GraphBackend:
       type: string
@@ -2901,7 +2901,7 @@ components:
       additionalProperties: false
       required: [component, mode, duration_s]
       properties:
-        component: { type: string, enum: [deepseek, vllm, neo4j, model_server, mineru, qcc_mcp, akshare, gleif, sse, szse, bse, hkex] }
+        component: { type: string, enum: [deepseek, vllm, neo4j, model_server, mineru, qcc_mcp, tianyancha_mcp, akshare, gleif, sse, szse, bse, hkex] }
         mode: { type: string, enum: [off, timeout, error, circuit_open, slow] }
         duration_s: { type: integer, minimum: 1, maximum: 3600 }
         params: { type: object, additionalProperties: true }
