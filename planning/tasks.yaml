@@ -3615,3 +3615,33 @@ tasks:
       - 提示图像未显示和预览文本截断
       - 资源无论读取成功失败都须释放
     tests: [packages/nexus-common/tests/unit/test_storage_bounded.py, services/gateway/tests/unit/test_export_preview.py, services/gateway/tests/integration/test_ops_api.py, web/src/pages/exports/exports.test.tsx]
+
+  - id: T113
+    title: 企业登录访问令牌安全续期
+    wave: 25
+    complexity: 4
+    risk: high
+    depends_on: [T102]
+    owned_paths: [web/src/api/oidc.ts, web/src/api/client.ts, web/src/test/oidc-login.test.tsx]
+    refs: [planning/spec.md, deploy/compose/keycloak/nexus-realm.json]
+    description: |
+      实现 US-13 AC2：保存 OIDC 刷新令牌于当前浏览器标签会话，访问令牌临近过期时刷新；
+      401 时单次并发刷新并仅自动重放 GET/HEAD，写入请求不得自动重放，刷新失败清理并返回登录。
+      严格验证端点来源及返回类型，支持刷新令牌轮换；退出或切换账号后旧请求不得恢复或清除新会话。
+      缺少刷新令牌时维持安全失效行为，不把令牌写入 URL 或日志。
+    acceptance:
+      - id: AC1
+        given: 即将过期的登录会话和多个并发读取请求
+        when: 调用接口
+        then: 只刷新一次并使用新访问令牌，正确保存轮换后的刷新令牌
+      - id: AC2
+        given: 访问令牌返回 401
+        when: 刷新成功或失败
+        then: 成功时读取请求重试一次，失败时清理登录状态
+      - id: AC3
+        given: 401 的写请求或刷新期间退出、切换账号
+        when: 处理响应
+        then: 写请求不自动重放，旧请求不能恢复或清除新账号会话
+    edge_cases:
+      - 无刷新令牌、错误端点、刷新失败和重复 401
+    tests: [web/src/test/oidc-login.test.tsx]

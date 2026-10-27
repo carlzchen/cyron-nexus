@@ -4,7 +4,7 @@ const PENDING = "nexus.oidc.pending";
 const SESSION = "nexus.oidc.session";
 const LOGIN_TTL = 5 * 60_000;
 export type OidcSession = {
-  accessToken: string; idToken: string; expiresAt: number;
+  accessToken: string; idToken: string; expiresAt: number; refreshToken?: string;
   issuer: string; clientId: string; logoutEndpoint: string;
 };
 type Config = { issuer: string; clientId: string; redirectUri: string };
@@ -122,7 +122,9 @@ export async function completeOidcLogin(search: string): Promise<OidcSession> {
       || typeof tokens.expires_in !== "number" || !Number.isFinite(tokens.expires_in) || tokens.expires_in <= 0) throw new Error();
     const idExpiry = await validateIdToken(tokens.id_token, t, d);
     return { accessToken: tokens.access_token, idToken: tokens.id_token, issuer: c.issuer, clientId: c.clientId,
-      expiresAt: Math.min(idExpiry, Date.now() + tokens.expires_in * 1000), logoutEndpoint: d.end_session_endpoint ?? "" };
+      expiresAt: Math.min(idExpiry, Date.now() + tokens.expires_in * 1000),
+      refreshToken: typeof tokens.refresh_token === "string" && tokens.refresh_token ? tokens.refresh_token : undefined,
+      logoutEndpoint: d.end_session_endpoint ?? "" };
   } catch { throw new Error("登录未完成或验证失败，请返回登录页重试。"); }
 }
 export function saveOidcSession(session: OidcSession): void {
@@ -135,11 +137,49 @@ export function readOidcSession(): OidcSession | null {
     if (!raw) return null;
     const s: OidcSession = JSON.parse(raw), c = config();
     if (!s.accessToken || !s.idToken || s.issuer !== c.issuer || s.clientId !== c.clientId
-      || !Number.isFinite(s.expiresAt) || s.expiresAt <= Date.now()) throw new Error();
+      || (s.refreshToken !== undefined && (typeof s.refreshToken !== "string" || !s.refreshToken))
+      || !Number.isFinite(s.expiresAt) || (s.expiresAt <= Date.now() && !s.refreshToken)) throw new Error();
     return s;
   } catch { clearOidcSession(); return null; }
 }
-export function clearOidcSession(): void { sessionStorage.removeItem(SESSION); sessionStorage.removeItem(PENDING); }
+let sessionGeneration = 0;
+let refreshInFlight: Promise<OidcSession | null> | null = null;
+
+/** Single-flight refresh; never resurrect a session after logout or a new login. */
+export function refreshOidcSession(): Promise<OidcSession | null> {
+  if (refreshInFlight) return refreshInFlight;
+  const current = readOidcSession();
+  if (!current?.refreshToken) return Promise.resolve(null);
+  const generation = sessionGeneration;
+  const promise = (async () => {
+    try {
+      const c = config();
+      const d = await discover(c);
+      const tokens = await json(d.token_endpoint, {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "refresh_token", client_id: c.clientId, refresh_token: current.refreshToken! }),
+      });
+      if (typeof tokens.access_token !== "string" || !tokens.access_token
+        || typeof tokens.token_type !== "string" || tokens.token_type.toLowerCase() !== "bearer"
+        || typeof tokens.expires_in !== "number" || !Number.isFinite(tokens.expires_in) || tokens.expires_in <= 0
+        || (tokens.refresh_token !== undefined && (typeof tokens.refresh_token !== "string" || !tokens.refresh_token))) throw new Error();
+      const stored = readOidcSession();
+      if (generation !== sessionGeneration || !stored || stored.refreshToken !== current.refreshToken || stored.accessToken !== current.accessToken) return null;
+      const updated: OidcSession = { ...current, accessToken: tokens.access_token,
+        refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : current.refreshToken,
+        expiresAt: Date.now() + tokens.expires_in * 1000 };
+      saveOidcSession(updated);
+      return updated;
+    } catch {
+      if (generation === sessionGeneration) clearOidcSession();
+      return null;
+    }
+  })();
+  refreshInFlight = promise;
+  void promise.finally(() => { if (refreshInFlight === promise) refreshInFlight = null; });
+  return promise;
+}
+export function clearOidcSession(): void { sessionGeneration++; refreshInFlight = null; sessionStorage.removeItem(SESSION); sessionStorage.removeItem(PENDING); }
 export function submitOidcLogout(session: OidcSession): void {
   clearOidcSession(); sessionStorage.removeItem(PENDING); localStorage.removeItem("nexus.token");
   if (!session.logoutEndpoint || trustedUrl(session.logoutEndpoint).origin !== trustedUrl(session.issuer).origin) {

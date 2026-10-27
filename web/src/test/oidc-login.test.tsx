@@ -8,7 +8,7 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
 import { AppRoutes } from "@/App";
 import { api, auth } from "@/api/client";
-import { completeOidcLogin, prepareOidcLogin, readOidcSession, saveOidcSession, submitOidcLogout } from "@/api/oidc";
+import { clearOidcSession, completeOidcLogin, prepareOidcLogin, readOidcSession, refreshOidcSession, saveOidcSession, submitOidcLogout } from "@/api/oidc";
 import { server } from "./msw/server";
 const issuer="https://identity.example/realms/nexus", clientId="nexus-web";
 let pair: webcrypto.CryptoKeyPair, jwk:JsonWebKey, url:URL;
@@ -106,4 +106,63 @@ test("duplicate callback code or state is rejected",async()=>{
 test("non-loopback HTTP identity configuration is rejected",async()=>{
  vi.stubEnv("VITE_OIDC_ISSUER","http://identity.example/realms/nexus");
  await expect(prepareOidcLogin()).rejects.toThrow();
+});
+
+
+test("expired session refreshes once for concurrent API reads and rotates the refresh token", async () => {
+ await begin(); const session=await completeOidcLogin(callback());
+ saveOidcSession({...session,refreshToken:"refresh-1",expiresAt:Date.now()-1});
+ let refreshCalls=0; const seen:string[]=[];
+ server.use(http.post(`${issuer}/token`,async ({request})=>{
+  const form=new URLSearchParams(await request.text()); expect(form.get("grant_type")).toBe("refresh_token"); expect(form.get("refresh_token")).toBe("refresh-1");
+  refreshCalls++; return HttpResponse.json({access_token:"access-2",refresh_token:"refresh-2",token_type:"Bearer",expires_in:300});
+ }), http.get("/api/v1/me",({request})=>{seen.push(request.headers.get("Authorization") ?? "");return HttpResponse.json({user_id:"u"});}));
+ const results=await Promise.all([api.GET("/me"),api.GET("/me"),api.GET("/me")]);
+ expect(results.every(x=>x.response.status===200)).toBe(true);expect(refreshCalls).toBe(1);
+ expect(seen).toEqual(["Bearer access-2","Bearer access-2","Bearer access-2"]);expect(readOidcSession()?.refreshToken).toBe("refresh-2");
+});
+
+test("401 refreshes and retries a safe read", async () => {
+ await begin();const session=await completeOidcLogin(callback());saveOidcSession({...session,refreshToken:"refresh-1"});
+ let reads=0,refreshes=0;
+ server.use(http.post(`${issuer}/token`,()=>{refreshes++;return HttpResponse.json({access_token:"access-2",refresh_token:"refresh-2",token_type:"Bearer",expires_in:300});}),
+ http.get("/api/v1/me",({request})=>{reads++;return request.headers.get("Authorization")==="Bearer access-2"?HttpResponse.json({user_id:"u"}):HttpResponse.json({code:"TOKEN_EXPIRED"},{status:401});}));
+ const result=await api.GET("/me");expect(result.response.status).toBe(200);expect(reads).toBe(2);expect(refreshes).toBe(1);
+});
+
+test("401 never automatically replays a mutation", async () => {
+ await begin();const session=await completeOidcLogin(callback());saveOidcSession({...session,refreshToken:"refresh-1"});
+ let writes=0;
+ server.use(http.post(`${issuer}/token`,()=>HttpResponse.json({access_token:"access-2",token_type:"Bearer",expires_in:300})),
+ http.post("/api/v1/kyb/projects",()=>{writes++;return HttpResponse.json({code:"TOKEN_EXPIRED"},{status:401});}));
+ const result=await api.POST("/kyb/projects",{body:{uscc:"91110108777062155P",group_id:"00000000-0000-4000-8000-000000000001"}});
+ expect(result.response.status).toBe(401);expect(writes).toBe(1);expect(readOidcSession()?.accessToken).toBe("access-2");
+});
+
+test("refresh failure clears the session", async () => {
+ await begin();const session=await completeOidcLogin(callback());saveOidcSession({...session,refreshToken:"bad",expiresAt:Date.now()-1});
+ server.use(http.post(`${issuer}/token`,()=>HttpResponse.json({error:"invalid_grant"},{status:400})));
+ expect(await refreshOidcSession()).toBeNull();expect(readOidcSession()).toBeNull();
+});
+
+test("logout during refresh cannot restore the old session", async () => {
+ await begin();const session=await completeOidcLogin(callback());saveOidcSession({...session,refreshToken:"refresh-1"});
+ let release!:()=>void;let started!:()=>void;const ready=new Promise<void>(resolve=>{started=resolve});const gate=new Promise<void>(resolve=>{release=resolve});
+ server.use(http.post(`${issuer}/token`,async()=>{started();await gate;return HttpResponse.json({access_token:"access-2",refresh_token:"refresh-2",token_type:"Bearer",expires_in:300});}));
+ const pending=refreshOidcSession();await ready;clearOidcSession();release();expect(await pending).toBeNull();expect(readOidcSession()).toBeNull();
+});
+
+test("authorization code exchange retains the issued refresh token", async () => {
+ await begin();
+ server.use(http.post(`${issuer}/token`,async()=>HttpResponse.json({access_token:"access-token",id_token:await signed(),refresh_token:"issued-refresh",token_type:"Bearer",expires_in:300})));
+ const session=await completeOidcLogin(callback());expect(session.refreshToken).toBe("issued-refresh");
+ saveOidcSession(session);expect(readOidcSession()?.refreshToken).toBe("issued-refresh");
+});
+
+test("a stale 401 after account switch cannot clear or replay using the new session", async () => {
+ await begin();const session=await completeOidcLogin(callback());saveOidcSession({...session,refreshToken:"old-refresh"});
+ let release!:()=>void;let started!:()=>void;const ready=new Promise<void>(resolve=>{started=resolve});const gate=new Promise<void>(resolve=>{release=resolve});let callsToMe=0;
+ server.use(http.get("/api/v1/me",async()=>{callsToMe++;started();await gate;return HttpResponse.json({code:"TOKEN_EXPIRED"},{status:401});}));
+ const request=api.GET("/me");await ready;clearOidcSession();saveOidcSession({...session,idToken:"new-identity",accessToken:"new-account",refreshToken:"new-refresh"});release();
+ expect((await request).response.status).toBe(401);expect(callsToMe).toBe(1);expect(readOidcSession()?.accessToken).toBe("new-account");
 });

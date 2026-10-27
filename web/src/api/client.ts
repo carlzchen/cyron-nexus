@@ -1,5 +1,5 @@
 /** Typed API client (planner-owned). Types come from contracts/ts/api.d.ts (make contracts). */
-import { clearOidcSession, isOidcMode, readOidcSession, saveOidcSession, type OidcSession } from "./oidc";
+import { clearOidcSession, isOidcMode, readOidcSession, refreshOidcSession, saveOidcSession, type OidcSession } from "./oidc";
 import createClient, { type Middleware } from "openapi-fetch";
 import type { components, paths } from "@contracts/api";
 
@@ -13,17 +13,51 @@ export const auth = {
   clear: (): void => { localStorage.removeItem(TOKEN_KEY); clearOidcSession(); },
 };
 
+const requestIdentities = new WeakMap<Request, string>();
 const authMiddleware: Middleware = {
-  onRequest({ request }) {
+  async onRequest({ request }) {
+    if (isOidcMode()) {
+      const session = readOidcSession();
+      if (session?.refreshToken && session.expiresAt <= Date.now() + 30_000) {
+        const refreshed = await refreshOidcSession();
+        if (!refreshed) {
+          const active = readOidcSession();
+          if (active && (active.idToken !== session.idToken || active.accessToken !== session.accessToken)) throw new Error("登录状态已变更，请重试。");
+          auth.clear();
+          if (!location.pathname.startsWith("/login")) location.assign("/login");
+          return request;
+        }
+      }
+    }
     const t = auth.get();
+    const identity = isOidcMode() ? readOidcSession()?.idToken : undefined;
+    if (identity) requestIdentities.set(request, identity);
     if (t) request.headers.set("Authorization", `Bearer ${t}`);
     return request;
   },
-  onResponse({ response }) {
-    if (response.status === 401) {
-      auth.clear();
-      if (!location.pathname.startsWith("/login")) location.assign("/login");
+  async onResponse({ response, request }) {
+    if (response.status !== 401) return response;
+    if (isOidcMode()) {
+      const rejected = request.headers.get("Authorization");
+      const current = readOidcSession();
+      if (current && requestIdentities.get(request) !== current.idToken) return response;
+      const refreshed = current && `Bearer ${current.accessToken}` !== rejected
+        ? current : await refreshOidcSession();
+      if (refreshed) {
+        // Automatically replay only safe reads. A mutation may have been processed
+        // by an intermediary before a 401 and must be retried explicitly by the user.
+        if (request.method === "GET" || request.method === "HEAD") {
+          const retry = new Request(request, { headers: new Headers(request.headers) });
+          retry.headers.set("Authorization", `Bearer ${refreshed.accessToken}`);
+          const result = await fetch(retry);
+          if (result.status !== 401) return result;
+        } else return response;
+      }
     }
+    const active = isOidcMode() ? readOidcSession() : null;
+    if (active && `Bearer ${active.accessToken}` !== request.headers.get("Authorization")) return response;
+    auth.clear();
+    if (!location.pathname.startsWith("/login")) location.assign("/login");
     return response;
   },
 };
