@@ -3884,3 +3884,35 @@ tasks:
       - 单元和隔离测试不能证明本地 OCR 模型、队列和真实私有数据完整端到端可用
       - DOCX 与图片上传的解析路径仍需单独验证，不将其当作已完成
     tests: [services/vault/tests/unit/test_private_dispatch.py, services/vault/tests/integration/test_batch_status.py, services/parse_worker/tests/unit/test_ocr.py, services/parse_worker/tests/unit/test_ocr_chain_fallback.py, services/extract_worker/tests/unit/test_extract_private.py]
+
+  - id: T121
+    title: 按解析和抽取任务的实际状态显示私有上传批次
+    wave: 29
+    complexity: 5
+    risk: high
+    depends_on: [T120]
+    owned_paths: [packages/nexus-common/src/nexus_common/upload_status.py, packages/nexus-common/src/nexus_common/celery_app.py, packages/nexus-common/tests/test_upload_status_callbacks.py, services/vault/src/nexus_vault/service/uploads.py, services/vault/tests/integration/test_batch_status.py, services/gateway/src/nexus_gateway/routers/uploads.py]
+    refs: [planning/spec.md, planning/architecture.md, contracts/openapi.yaml]
+    description: |
+      合同、走访和函证的批次状态不再只取决于 vault 导入：需等待解析和私有抽取任务。
+      未开始或进行中显示处理中，解析或抽取失败显示失败，重试时恢复处理中，全部完成显示已导入。
+      并发任务回调在行锁内刷新，读取 API 时再次根据任务计算，避免回调丢失后显示旧状态。
+      银行流水和仅归档的其他资料保留其原导入语义。旧批次缺少下游任务证据时保守显示处理中。
+      未覆盖队列任务在创建状态记录前丢失、重复文件批次归属、抽取完成后规则刷新或真实队列验收。
+    acceptance:
+      - id: AC1
+        given: 私有合同导入已完成但解析或抽取尚未完成
+        when: 查询批次
+        then: 显示处理中，不宣称已导入
+      - id: AC2
+        given: 解析或抽取失败并重试
+        when: 查询批次
+        then: 依次显示失败、处理中，成功后显示已导入
+      - id: AC3
+        given: 并发任务回调或回调丢失
+        when: 刷新或读取批次
+        then: 按已提交的任务状态给出一致结果
+    edge_cases:
+      - 所有文件结束后才判定混合批次失败，银行流水确认仍由原流程控制
+      - 私有文件抽取完成后规则刷新、重复文件归属及真实消息队列端到端测试仍待实现
+    tests: [services/vault/tests/integration/test_batch_status.py, packages/nexus-common/tests/test_upload_status_callbacks.py, packages/nexus-common/tests/integration/test_planner_task_failure.py, services/gateway/tests/unit/test_private_membership.py]

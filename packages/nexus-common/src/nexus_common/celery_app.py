@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 from celery import Celery, Task, signals
 from kombu import Exchange, Queue
+from loguru import logger
 
 from nexus_common.config import get_settings
 from nexus_common.errors import NexusError, TransientError
@@ -108,8 +109,23 @@ class NexusTask(Task):
             countdown = min(300, 10 * 2**self.request.retries)
             raise self.retry(exc=exc, countdown=countdown, max_retries=max_retries) from exc
 
+    def _refresh_upload(self, kwargs: Any) -> None:
+        if self.name not in {"parse.parse_document", "extract.extract_private_document"}:
+            return
+        try:
+            from nexus_common.upload_status import refresh_upload_status
+
+            refresh_upload_status(uuid.UUID(str(kwargs["org_id"])), uuid.UUID(str(kwargs["document_id"])))
+        except Exception as exc:
+            # Status is also derived when the upload is read; this callback is best effort.
+            logger.warning("could not refresh upload status: {}", type(exc).__name__)
+
+    def on_success(self, retval: Any, task_id: str, args: Any, kwargs: Any) -> None:
+        self._refresh_upload(kwargs or {})
+
     def on_failure(self, exc: BaseException, task_id: str, args: Any, kwargs: Any, einfo: Any) -> None:
         mark_task_failed(task_id, (kwargs or {}).get("org_id"), exc, dead=isinstance(exc, TransientError))
+        self._refresh_upload(kwargs or {})
 
 
 app = Celery("nexus", broker=_s.broker_url, backend=_s.redis_url, task_cls=NexusTask)

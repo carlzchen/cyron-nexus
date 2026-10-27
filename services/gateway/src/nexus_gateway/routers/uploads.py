@@ -21,6 +21,7 @@ from nexus_common.config import get_settings
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.models import Document, UploadBatch
+from nexus_common.upload_status import effective_upload_status
 from nexus_contracts.generated.api import (
     DocType,
     ParseStatus,
@@ -127,7 +128,7 @@ def _batch_model(session: Any, batch: UploadBatch) -> UploadBatchOut:
     return UploadBatchOut(
         id=batch.id,
         project_id=batch.project_id,
-        status=_status(batch.status),
+        status=_status(effective_upload_status(session, batch)),
         note=batch.note,
         file_count=int(batch.file_count),
         files=[_file_model(document) for document in documents],

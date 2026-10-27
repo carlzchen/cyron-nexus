@@ -270,3 +270,73 @@ def test_mixed_batch_is_failed_only_after_every_file_is_terminal(
     batch = seed.batch_row(org, batch_id)
     assert batch is not None
     assert batch.status == "failed"
+
+
+def test_private_batch_waits_for_parse_and_extract_and_tracks_retry(
+    seed: Any, make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_common.context import task_context
+    from nexus_common.models import PipelineTask
+    from nexus_common.upload_status import effective_upload_status, refresh_upload_status
+
+    _capture_dispatch(monkeypatch)
+    _capture_rerun(monkeypatch)
+    monkeypatch.setattr(vault_tasks, "ensure_local_model_available", lambda **kwargs: None)
+    monkeypatch.setattr(dispatch, "dispatch_private_extraction", lambda **kwargs: "extract-id")
+    org, project = seed.org(), None
+    project = seed.project(org)
+    user = seed.user(org)
+    body = _upload(
+        make_client(org, user_id=user),
+        project,
+        [_file(seed.storage, org, "uploads/private-test.pdf", b"%PDF test", "contract", "合同.pdf")],
+    )
+    batch_id = uuid.UUID(body["batch_id"])
+    doc_id = uuid.UUID(body["files"][0]["document_id"])
+    vault_tasks.import_document.apply(kwargs=_task_kwargs(org, project, doc_id, "contract")).get()
+    assert seed.batch_row(org, batch_id).status == "processing"
+    with task_context(org, "svc:test"), session_scope(org) as session:
+        document = session.get(Document, doc_id)
+        assert document is not None
+        document.parse_status = "parsed"
+        task = PipelineTask(
+            org_id=org,
+            project_id=project,
+            document_id=doc_id,
+            run_no=1,
+            step="extract",
+            task_key=f"{project}:extract_private:{doc_id}:v1",
+            status="failed",
+            created_by="svc:test",
+            updated_by="svc:test",
+        )
+        session.add(task)
+    refresh_upload_status(org, doc_id)
+    assert seed.batch_row(org, batch_id).status == "failed"
+    with task_context(org, "svc:test"), session_scope(org) as session:
+        task = session.scalar(
+            select(PipelineTask).where(PipelineTask.task_key == f"{project}:extract_private:{doc_id}:v1")
+        )
+        assert task is not None
+        task.status = "running"
+    refresh_upload_status(org, doc_id)
+    assert seed.batch_row(org, batch_id).status == "processing"
+    with task_context(org, "svc:test"), session_scope(org) as session:
+        task = session.scalar(
+            select(PipelineTask).where(PipelineTask.task_key == f"{project}:extract_private:{doc_id}:v1")
+        )
+        assert task is not None
+        task.status = "succeeded"
+    # The API projection must be correct even if a worker callback was lost.
+    with session_scope(org) as session:
+        from nexus_common.models import UploadBatch
+
+        batch = session.get(UploadBatch, batch_id)
+        assert batch is not None
+        assert batch.status == "processing"
+        assert effective_upload_status(session, batch) == "imported"
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(lambda _: refresh_upload_status(org, doc_id), range(8)))
+    assert seed.batch_row(org, batch_id).status == "imported"

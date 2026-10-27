@@ -24,7 +24,8 @@ from nexus_common.context import trace_id_var
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.http import client, outbound_principal
-from nexus_common.models import Document, OrgSetting, PipelineTask, ProjectDocument
+from nexus_common.models import Document, OrgSetting, ProjectDocument
+from nexus_common.upload_status import refresh_upload_status
 from nexus_contracts.generated.internal import (
     UploadBatchRequest,
     UploadBatchResult,
@@ -40,8 +41,6 @@ from nexus_vault.repo import (
 from nexus_vault.service import dispatch, objects
 
 DEFAULT_RETENTION_DAYS = 365
-#: ``pipeline_tasks.step`` of the vault import task (contracts/tasks.yaml).
-TASK_STEP = "vault_import"
 #: Statuses that mean the import of one document will not change any more (tasks.yaml: succeeded/failed/dead).
 TERMINAL_TASK_STATUSES = frozenset({"succeeded", "failed", "dead"})
 
@@ -175,62 +174,9 @@ def create_upload_batch(req: UploadBatchRequest, *, org_id: uuid.UUID, actor: st
     return UploadBatchResult(batch_id=batch_id, project_id=project_id, files=files, task_ids=task_ids)
 
 
-def _latest_task_statuses(session: Session, document_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-    """Latest ``vault_import`` pipeline task status for each document of a batch."""
-    rows = session.execute(
-        select(PipelineTask.document_id, PipelineTask.status)
-        .where(
-            PipelineTask.step == TASK_STEP,
-            PipelineTask.is_deleted == 0,
-            PipelineTask.document_id.in_(document_ids),
-        )
-        .order_by(PipelineTask.created_at)
-    ).all()
-    latest: dict[uuid.UUID, str] = {}
-    for document_id, status in rows:
-        if document_id is not None:
-            latest[document_id] = status
-    return latest
-
-
 def refresh_batch_status(org_id: uuid.UUID, document_id: uuid.UUID) -> None:
-    """Recompute ``upload_batches.status`` from the vault import tasks of its documents.
-
-    ``open -> processing -> imported / failed`` (contracts/tasks.yaml). The batch only becomes terminal
-    when **every** document has a terminal task (succeeded/failed/dead): ``imported`` when all succeeded,
-    ``failed`` when at least one failed or went dead. Must be called *after* ``finish()``/``fail()``,
-    otherwise the task row still says ``running`` (F3).
-    """
-    with session_scope(org_id) as session:
-        document = DocumentRepo(session).get(document_id)
-        if document is None or document.upload_batch_id is None:
-            return
-        batch = UploadBatchRepo(session).get(document.upload_batch_id)
-        if batch is None:
-            return
-        batch_documents = list(
-            session.execute(
-                select(Document.id).where(
-                    Document.upload_batch_id == batch.id,
-                    Document.is_deleted == 0,
-                )
-            ).scalars()
-        )
-        if not batch_documents:
-            return
-        statuses = _latest_task_statuses(session, batch_documents)
-        if any(statuses.get(item) not in TERMINAL_TASK_STATUSES for item in batch_documents):
-            new_status = "processing"
-        elif all(statuses.get(item) == "succeeded" for item in batch_documents):
-            new_status = "imported"
-        else:
-            new_status = "failed"
-        if batch.status in {"imported", "failed"} and new_status == "processing":
-            # Never move a terminal batch back while a retried task is running.
-            return
-        if batch.status != new_status:
-            batch.status = new_status
-            batch.updated_by = "svc:vault"
+    """Refresh the full upload state, including downstream private processing."""
+    refresh_upload_status(org_id, document_id)
 
 
 def mark_batch_failed(org_id: uuid.UUID, document_id: uuid.UUID, error: str) -> None:
