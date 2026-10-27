@@ -132,6 +132,19 @@ def get_object(bucket: str, key: str) -> bytes:
         response.release_conn()
 
 
+def get_object_bounded(bucket: str, key: str, max_bytes: int) -> bytes:
+    """Read at most max_bytes from object storage, including when metadata is inaccurate."""
+    response = _client().get_object(bucket, key)
+    try:
+        data = response.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError("object exceeds allowed size")
+        return data
+    finally:
+        response.close()
+        response.release_conn()
+
+
 def exists(bucket: str, key: str) -> bool:
     try:
         _client().stat_object(bucket, key)

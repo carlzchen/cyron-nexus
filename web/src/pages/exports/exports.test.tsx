@@ -50,6 +50,18 @@ afterEach(() => {
 });
 
 describe("ExportsPage", () => {
+  test("reviewers can inspect a generated draft item before approval", async () => {
+    const record = makeExport({ id: "d5000000-0000-4000-8000-000000000003", status: "awaiting_approval" });
+    const item = makeItem({ code: "5-12-1-1", status: "generated" });
+    server.use(meHandler(["reviewer"]), projectMembersHandler([reviewerMember]), exportListHandler([record]), exportDetailHandler(record), exportManifestHandler(makeManifest({ items: [item], download_url: null })), http.get("/api/v1/projects/:project_id/exports/:export_id/items/:code/preview", () => HttpResponse.json({ code: item.code, title: "草稿项目", text: "待核查的内容", truncated: false, images_omitted: true })));
+    renderExportsPage();
+    const user = await openDetail(record);
+    await user.click(await screen.findByTestId("preview-item-5-12-1-1"));
+    expect(await screen.findByTestId("export-preview-content")).toHaveTextContent("待核查的内容");
+    expect(screen.getByText("原文件包含图像，本预览不显示图像。")).toBeInTheDocument();
+    expect(screen.getByTestId("manifest-download-button")).toBeDisabled();
+  });
+
   test("a manifest without download permission explains why the download is unavailable", async () => {
     const record = makeExport({ id: "d5000000-0000-4000-8000-000000000002", status: "awaiting_approval" });
     server.use(exportListHandler([record]), exportDetailHandler(record), exportManifestHandler(makeManifest({ download_url: null })));

@@ -3583,3 +3583,35 @@ tasks:
     edge_cases:
       - 四眼原则及跨机构项目隔离维持不变
     tests: [services/gateway/tests/integration/test_ops_api.py, web/src/pages/exports/exports.test.tsx]
+
+  - id: T112
+    title: 项目复核人查看底稿草稿文本
+    wave: 24
+    complexity: 5
+    risk: high
+    depends_on: [T111]
+    owned_paths: [packages/nexus-common/src/nexus_common/storage.py, packages/nexus-common/tests/unit/test_storage_bounded.py, services/gateway/src/nexus_gateway/export_preview.py, services/gateway/src/nexus_gateway/routers/exports.py, services/gateway/tests/unit/test_export_preview.py, services/gateway/tests/integration/test_ops_api.py, web/src/pages/exports/index.tsx, web/src/pages/exports/exports.test.tsx]
+    refs: [planning/spec.md, contracts/openapi.yaml]
+    description: |
+      T111 禁止批准前正式包下载后，项目复核人需能够在批准前查看生成的底稿内容。
+      提供逐项目只读文本预览，仅允许通过项目导出复核权限的复核人访问，并记录审计。
+      校验文件摘要、限制存储读取与解压大小、拒绝危险 XML；支持生成的 DOCX 和单工作表 XLSX。
+      前端明确标注草稿，说明版式和图片未展示，截断时提示；这不是完整视觉预览。
+      契约、生成类型及网关安全 XML 依赖由规划者同步。
+    acceptance:
+      - id: AC1
+        given: 待审批底稿和项目名单内独立复核人
+        when: 查看生成项目的草稿
+        then: 可见文本和表格数据并写入审计，正式包仍不可下载
+      - id: AC2
+        given: 可访问项目的非复核人
+        when: 请求预览
+        then: 返回 403 且不读取底稿文件
+      - id: AC3
+        given: 文件摘要不匹配、过大或含危险 XML
+        when: 请求预览
+        then: 拒绝处理而不展示篡改内容
+    edge_cases:
+      - 提示图像未显示和预览文本截断
+      - 资源无论读取成功失败都须释放
+    tests: [packages/nexus-common/tests/unit/test_storage_bounded.py, services/gateway/tests/unit/test_export_preview.py, services/gateway/tests/integration/test_ops_api.py, web/src/pages/exports/exports.test.tsx]

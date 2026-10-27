@@ -389,3 +389,53 @@ def test_export_manifest_only_signs_after_approval_for_listed_reviewer(
     assert allowed.status_code == 200
     assert allowed.json()["download_url"] == "https://example.test/approved.zip"
     assert len(signed) == 1
+
+
+def test_export_preview_requires_reviewer_and_reads_verified_draft(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from docx import Document
+
+    from nexus_common.models import ExportItem
+    from nexus_gateway.routers import exports
+
+    seed = _seed(owner_engine)
+    doc = Document()
+    doc.add_paragraph("请核查的草稿事实")
+    payload = BytesIO()
+    doc.save(payload)
+    archive = BytesIO()
+    with ZipFile(archive, "w") as zipped:
+        zipped.writestr("item.docx", payload.getvalue())
+    with session_scope(seed.org.id) as session:
+        _add(
+            session,
+            ExportItem,
+            org_id=seed.org.id,
+            export_id=seed.export.id,
+            code="5-1",
+            title="测试底稿",
+            status="generated",
+            sort_order=1,
+            object_key="item.docx",
+            sha256=hashlib.sha256(payload.getvalue()).hexdigest(),
+        )
+    monkeypatch.setattr(exports.storage, "get_object_bounded", lambda *args: archive.getvalue())
+    path = f"/api/v1/projects/{seed.project.id}/exports/{seed.export.id}/items/5-1/preview"
+    analyst = client.get(path, headers=_headers(seed, seed.analyst, roles=["analyst"], groups=["g1"]))
+    assert analyst.status_code == 403
+    reviewer = client.get(path, headers=_headers(seed, seed.reviewer, roles=["reviewer"]))
+    assert reviewer.status_code == 200, reviewer.text
+    assert "请核查的草稿事实" in reviewer.json()["text"]
+    assert reviewer.json()["truncated"] is False
+    with session_scope(seed.org.id) as session:
+        audit = session.execute(
+            select(AuditLog).where(
+                AuditLog.action == "export.item.preview", AuditLog.target_id == str(seed.export.id)
+            )
+        ).scalar_one()
+        assert audit.result == "ok"

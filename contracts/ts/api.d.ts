@@ -645,6 +645,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/exports/{export_id}/items/{code}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+                code: string;
+            };
+            cookie?: never;
+        };
+        /** 项目复核人查看生成底稿的草稿文本，图像不包含在文本中 */
+        get: operations["previewExportItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/templates": {
         parameters: {
             query?: never;
@@ -1721,6 +1742,13 @@ export interface components {
             path: string;
             sha256: string;
             bytes: number;
+        };
+        ExportItemPreview: {
+            code: string;
+            title: string;
+            text: string;
+            truncated: boolean;
+            images_omitted: boolean;
         };
         ExportManifest: {
             manifest_sha256: string;
@@ -3573,6 +3601,33 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    previewExportItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                export_id: string;
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 草稿预览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportItemPreview"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ProjectNotFound"];
+            422: components["responses"]["ValidationError"];
         };
     };
     listTemplates: {

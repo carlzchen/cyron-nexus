@@ -2021,11 +2021,15 @@ name = "nexus-gateway"
 version = "0.1.0"
 source = { editable = "services/gateway" }
 dependencies = [
+    { name = "defusedxml" },
     { name = "nexus-common" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "nexus-common", editable = "packages/nexus-common" }]
+requires-dist = [
+    { name = "defusedxml", specifier = ">=0.7.1" },
+    { name = "nexus-common", editable = "packages/nexus-common" },
+]
 
 [[package]]
 name = "nexus-graph"

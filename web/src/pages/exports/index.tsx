@@ -438,7 +438,7 @@ function ExportDetailDrawer({
         ) : null}
 
         {detailQuery.isSuccess ? (
-          <ManifestCard projectId={projectId} manifestQuery={manifestQuery} />
+          <ManifestCard projectId={projectId} exportId={exportId} canPreview={canApprove} manifestQuery={manifestQuery} />
         ) : null}
       </Space>
     </Drawer>
@@ -447,11 +447,25 @@ function ExportDetailDrawer({
 
 function ManifestCard({
   projectId,
+  exportId,
+  canPreview,
   manifestQuery,
 }: {
   projectId: string;
+  exportId: string;
+  canPreview: boolean;
   manifestQuery: UseQueryResult<Schemas["ExportManifest"], Error>;
 }) {
+  const [previewCode, setPreviewCode] = useState<string | null>(null);
+  const previewQuery = useQuery({
+    queryKey: ["export-item-preview", projectId, exportId, previewCode],
+    queryFn: async (): Promise<Schemas["ExportItemPreview"]> =>
+      unwrap(await api.GET("/projects/{project_id}/exports/{export_id}/items/{code}/preview", {
+        params: { path: { project_id: projectId, export_id: exportId, code: previewCode ?? "" } },
+      })),
+    enabled: previewCode !== null,
+    retry: false,
+  });
   const [verification, setVerification] = useState<
     { checked: number; mismatched: number; at: number } | null
   >(null);
@@ -516,6 +530,15 @@ function ManifestCard({
       },
     },
     {
+      title: "草稿预览",
+      key: "preview",
+      render: (_value, item) => canPreview && item.status === "generated" ? (
+        <Button size="small" data-testid={`preview-item-${item.code}`} onClick={() => setPreviewCode(item.code)}>
+          查看文本
+        </Button>
+      ) : null,
+    },
+    {
       title: "原因 / 位置",
       key: "reason",
       render: (_value, item) => (
@@ -533,6 +556,19 @@ function ManifestCard({
       ) : null}
 
       <ProblemAlert error={manifestQuery.error} />
+      <Modal open={previewCode !== null} onCancel={() => setPreviewCode(null)} footer={null} title="待批准底稿：文本预览" width={800}>
+        <Alert type="info" showIcon message="这是待复核的文本预览，版式和图像可能未展示；不能作为正式底稿。" />
+        {previewQuery.isFetching ? <Spin /> : null}
+        <ProblemAlert error={previewQuery.error} />
+        {previewQuery.data ? (
+          <div data-testid="export-preview-content">
+            <Typography.Title level={5}>{previewQuery.data.title}</Typography.Title>
+            {previewQuery.data.truncated ? <Alert type="warning" message="内容过长，预览已截断。" /> : null}
+            {previewQuery.data.images_omitted ? <Alert type="warning" message="原文件包含图像，本预览不显示图像。" /> : null}
+            <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{previewQuery.data.text}</Typography.Paragraph>
+          </div>
+        ) : null}
+      </Modal>
 
       {manifest ? (
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>

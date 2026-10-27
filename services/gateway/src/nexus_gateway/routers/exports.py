@@ -29,6 +29,7 @@ from nexus_common.models import (
 from nexus_contracts.generated.api import Export as ExportOut
 from nexus_contracts.generated.api import (
     ExportCreate,
+    ExportItemPreview,
     ExportItemStatus,
     ExportManifest,
     ExportManifestEntry,
@@ -39,6 +40,7 @@ from nexus_contracts.generated.api import (
 from nexus_contracts.generated.api import ExportItem as ExportItemOut
 from nexus_gateway.authz import authorize
 from nexus_gateway.deps import RequestIdJSONResponse, gateway_principal, validate_request_id
+from nexus_gateway.export_preview import MAX_ARCHIVE, preview_item
 from nexus_gateway.middleware import (
     authorize_project,
     call_internal,
@@ -399,6 +401,46 @@ def get_export_manifest(
     if download_url is not None:
         write_audit(current, "export.manifest.presign", "export", export_id)
     return model
+
+
+@router.get(
+    "/projects/{project_id}/exports/{export_id}/items/{code}/preview",
+    response_model=ExportItemPreview,
+    response_class=RequestIdJSONResponse,
+    operation_id="previewExportItem",
+)
+def preview_export_item(
+    project_id: uuid.UUID,
+    export_id: uuid.UUID,
+    code: str,
+    current: Annotated[Principal, Depends(gateway_principal)],
+) -> ExportItemPreview:
+    project = load_project_checked(project_id, current, "read")
+    authorize_project(current, "export_approve", project, target_type="export", target_id=export_id)
+    with session_scope(current.org_id) as session:
+        export = _load_export(session, project, export_id)
+        if export.status not in _READY_STATUSES or not export.object_key:
+            raise NexusError("EXPORT_NOT_READY", "export is not ready")
+        item = session.execute(
+            select(ExportItem).where(
+                ExportItem.export_id == export.id,
+                ExportItem.org_id == current.org_id,
+                ExportItem.code == code,
+                ExportItem.is_deleted == 0,
+            )
+        ).scalar_one_or_none()
+        if item is None or item.status != "generated" or not item.object_key or not item.sha256:
+            raise NexusError("VALIDATION_ERROR", "generated export item is unavailable")
+        key, title, digest, archive_key = item.object_key, item.title, item.sha256, export.object_key
+    try:
+        archive = storage.get_object_bounded(storage.exports_bucket(current.org_id), archive_key, MAX_ARCHIVE)
+    except ValueError as exc:
+        raise NexusError("VALIDATION_ERROR", "export archive too large to preview") from exc
+    text, truncated, images_omitted = preview_item(archive, key, digest)
+    write_audit(current, "export.item.preview", "export", export_id, item_code=code)
+    return ExportItemPreview(
+        code=code, title=title, text=text, truncated=truncated, images_omitted=images_omitted
+    )
 
 
 __all__ = ["router"]

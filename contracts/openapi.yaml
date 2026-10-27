@@ -845,6 +845,25 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
+  /projects/{project_id}/exports/{export_id}/items/{code}/preview:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectId" }
+      - { name: export_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: code, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 120 } }
+    get:
+      tags: [exports]
+      operationId: previewExportItem
+      summary: 项目复核人查看生成底稿的草稿文本，图像不包含在文本中
+      responses:
+        "200":
+          description: 草稿预览
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportItemPreview" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   # ------------------------------------------------------------------ M2 机构自定义模板（US-11）
   /templates:
     get:
@@ -2419,6 +2438,16 @@ components:
         path: { type: string }
         sha256: { type: string }
         bytes: { type: integer }
+
+    ExportItemPreview:
+      type: object
+      required: [code, title, text, truncated, images_omitted]
+      properties:
+        code: { type: string }
+        title: { type: string }
+        text: { type: string }
+        truncated: { type: boolean }
+        images_omitted: { type: boolean }
 
     ExportManifest:
       type: object

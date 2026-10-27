@@ -1029,6 +1029,14 @@ class ExportManifestEntry(BaseModel):
     bytes: int
 
 
+class ExportItemPreview(BaseModel):
+    code: str
+    title: str
+    text: str
+    truncated: bool
+    images_omitted: bool
+
+
 class ExportManifest(BaseModel):
     manifest_sha256: str
     generated_at: AwareDatetime
