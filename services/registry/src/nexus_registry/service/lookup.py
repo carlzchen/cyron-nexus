@@ -1,4 +1,4 @@
-"""Registry lookup pipeline: cache → qcc_mcp → akshare → gleif → document → fixture (spec 10.2)."""
+"""Registry lookup pipeline: cache → tianyancha_mcp → qcc_mcp → akshare → gleif → document → fixture."""
 
 from __future__ import annotations
 
@@ -25,18 +25,57 @@ from nexus_contracts.generated.internal import (
     SkippedProvider,
 )
 from nexus_registry.providers import Provider, build_providers
+from nexus_registry.providers.tianyancha import TianyanchaProvider
 from nexus_registry.service.store import RegistryStore, load_entity
 from nexus_registry.service.types import (
     PROVIDER_ORDER,
     EntityView,
     FactKind,
     ProviderName,
+    Skipped,
     SkipReason,
 )
 
 
 class _ProjectRepository(Repository[Project]):
     model = Project
+
+
+#: Reasons the contract ``SkippedProvider`` enum accepts. Provider-internal reasons (e.g. the
+#: Tianyancha entitlement skip ``plan_required``) stay inside the provider and are not serialised.
+_CONTRACT_SKIP_REASONS: frozenset[str] = frozenset(
+    {
+        "disabled",
+        "not_applicable",
+        "quota_exhausted",
+        "circuit_open",
+        "rate_limited",
+        "error",
+        "not_implemented",
+        "private_entity",
+    }
+)
+
+
+def _default_chain(env: str) -> list[Provider]:
+    """Chain after the cache: Tianyancha first (free registration data), then the M1 layers."""
+    return [TianyanchaProvider(), *build_providers(env=env)]
+
+
+def _provider_sort_key(name: ProviderName) -> int:
+    """Contract order, with providers newer than ``PROVIDER_ORDER`` placed first."""
+    try:
+        return PROVIDER_ORDER.index(name)
+    except ValueError:
+        return -1
+
+
+def _drain_skips(provider: Provider) -> list[Skipped]:
+    """Skips recorded by an optional ``drain_skipped`` hook (the plain protocol has none)."""
+    drain = getattr(provider, "drain_skipped", None)
+    if drain is None:
+        return []
+    return list(drain())
 
 
 def lookup(
@@ -61,7 +100,7 @@ def lookup(
     kinds = _unique_kinds(fact_kinds)
     skip_set = frozenset(skip_providers)
     environment = env or get_settings().env
-    chain = list(providers) if providers is not None else build_providers(env=environment)
+    chain = list(providers) if providers is not None else _default_chain(environment)
 
     with session_scope(org_id) as session:
         project: Project | None = None
@@ -127,7 +166,7 @@ def lookup(
                 provider=RegistryProvider.model_validate(name),
                 reason=reason,
             )
-            for name, reason in sorted(skipped.items(), key=lambda item: PROVIDER_ORDER.index(item[0]))
+            for name, reason in sorted(skipped.items(), key=lambda item: _provider_sort_key(item[0]))
         ],
         degraded_level=degrade.noted_level(),
     )
@@ -185,8 +224,15 @@ def _fetch(
             skipped.setdefault(name, "error")
             degrade.note(2, f"registry:{name}")
             continue
+        provider_skips = _drain_skips(provider)
         if payload:
             return payload, name
+        # A provider that skipped without raising (quota exhausted, …) still tells the caller
+        # why; the chain then moves on to the next layer. Provider-internal reasons that the
+        # contract does not define (e.g. Tianyancha's ``plan_required``) stay inside the provider.
+        for skip in provider_skips:
+            if skip.reason in _CONTRACT_SKIP_REASONS:
+                skipped.setdefault(name, skip.reason)
     return None, None
 
 
