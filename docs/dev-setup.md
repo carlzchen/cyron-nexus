@@ -62,3 +62,19 @@ Docker Desktop → Settings → Resources → Memory 设为 **8 GB**（本机 16
 宿主机上的 model_server（bge-m3 + reranker，fp16 约 2.3 GB）、MinerU、vLLM 不要同时开。
 
 parse-worker 用 `-c 1 --max-memory-per-child`；即使被 OOM 杀掉，quorum 队列的 `x-delivery-limit=3` 会让同一份文件最多重投 3 次，然后进死信，不会卡死队列。
+
+## macOS 上 localhost 导致 MinIO 集成测试超时
+
+如果 `test_presigned_get_on_private_bucket_is_capped_at_60_seconds` 在读取签名链接时超时，而同一服务用 `127.0.0.1` 可以访问，可让 testcontainers 返回明确的 IPv4 主机地址：
+
+```bash
+TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1 make ci
+```
+
+该设置保留测试容器的随机端口、原始断言和私有链接的 60 秒上限，不连接开发栈的固定端口。2026-10-27 本机复验：`localhost` 健康检查超时，`127.0.0.1` 返回 200；指定 IPv4 后 MinIO 测试 12/12 通过。
+
+本机未安装 `opa` CLI 时，pytest 会跳过 Rego 策略套件。可以使用已安装的 OPA 镜像单独补跑（在仓库根目录执行）：
+
+```bash
+docker run --rm --network none -v "$PWD/deploy/opa:/policies:ro" openpolicyagent/opa:1.0.0 test /policies
+```
