@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     minio_access_key: str = "nexus"
     minio_secret_key: SecretStr = SecretStr("nexus-minio")
     minio_secure: bool = False
+    #: Host:port that browsers reach MinIO at. Presigned URLs are signed for this host (the signature covers
+    #: it), so inside containers it must differ from minio_endpoint (minio:9000). Empty = minio_endpoint.
+    minio_public_endpoint: str = ""
 
     # service URLs (architecture.md section 3)
     gateway_url: str = "http://localhost:8000"

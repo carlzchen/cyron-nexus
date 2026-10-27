@@ -17,3 +17,21 @@ def test_repo_constraint_file_yields_only_cypher_statements() -> None:
         statements = cypher_statements(f.read_text(encoding="utf-8"))
         assert statements
         assert all(stmt.split()[0] in {"CREATE", "DROP"} for stmt in statements), f
+
+
+def test_presigned_urls_use_the_public_endpoint(monkeypatch) -> None:
+    """Final review: presigned URLs pointed at the container-internal minio:9000."""
+    from datetime import timedelta
+
+    from nexus_common import storage
+    from nexus_common.config import get_settings
+
+    monkeypatch.setenv("NEXUS_MINIO_ENDPOINT", "minio:9000")
+    monkeypatch.setenv("NEXUS_MINIO_PUBLIC_ENDPOINT", "127.0.0.1:9000")
+    get_settings.cache_clear()
+    try:
+        url = storage.presigned_get("docs-public", "a/b.pdf", ttl=timedelta(minutes=1))
+    finally:
+        get_settings.cache_clear()
+    assert url.startswith("http://127.0.0.1:9000/docs-public/a/b.pdf?")
+    assert "X-Amz-Signature=" in url

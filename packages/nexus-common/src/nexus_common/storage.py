@@ -148,4 +148,32 @@ def presigned_get(bucket: str, key: str, ttl: timedelta = timedelta(minutes=10))
         raise ValueError("ttl must be positive")
     if _is_private(bucket):
         ttl = min(ttl, PRIVATE_PRESIGN_TTL_CAP)
-    return _client().presigned_get_object(bucket, key, expires=ttl)
+    return _presign_client().presigned_get_object(bucket, key, expires=ttl)
+
+
+_presign_cache: tuple[tuple[str, str, bool], Minio] | None = None
+
+
+def _presign_client() -> Minio:
+    """Client used only for signing URLs handed to browsers (final review: URLs pointed at minio:9000).
+
+    Signing is local (no request is sent); region is fixed so the client never calls the public host.
+    """
+    global _presign_cache
+    settings = get_settings()
+    endpoint = settings.minio_public_endpoint or settings.minio_endpoint
+    if endpoint == settings.minio_endpoint:
+        return _client()
+    cache_key = (endpoint, settings.minio_access_key, settings.minio_secure)
+    if _presign_cache is None or _presign_cache[0] != cache_key:
+        _presign_cache = (
+            cache_key,
+            Minio(
+                endpoint,
+                access_key=settings.minio_access_key,
+                secret_key=settings.minio_secret_key.get_secret_value(),
+                secure=settings.minio_secure,
+                region="us-east-1",
+            ),
+        )
+    return _presign_cache[1]
