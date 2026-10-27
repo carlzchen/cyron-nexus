@@ -244,7 +244,8 @@ def get_ubo_results(
         computed_at = max((row.updated_at for row in rows), default=None)
     return UboResultPage(
         items=items,
-        incomplete=any(row.incomplete for row in rows),
+        # Until run-level completeness is persisted, an empty projection is unknown, not complete.
+        incomplete=not rows or any(row.incomplete for row in rows),
         computed_at=computed_at,
     )
 

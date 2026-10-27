@@ -3376,3 +3376,28 @@ tasks:
     edge_cases:
       - 空结果、分页数据变化及项目切换不得导致无限循环
     tests: [web/src/pages/flags/flags.test.tsx, web/src/pages/candidates/candidates.test.tsx]
+
+  - id: T105
+    title: KYB 安全修复：空受益人结果不得误报为完整
+    wave: 17
+    complexity: 2
+    risk: high
+    depends_on: [T103]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/unit/test_kyb_completeness.py]
+    refs: [planning/spec.md, planning/data-model-m2m4.md, contracts/openapi.yaml]
+    description: |
+      当前 GET UBO 仅从受益人行推算 incomplete；没有任何行时误返回 false。
+      在完整计算元数据可靠持久化之前，对无行的结果保守标记 incomplete=true，不能伪造受益人。
+      保留已有行的完整与不足状态，并标明此修复不能证明 KYB 全链已完成。
+    acceptance:
+      - id: AC1
+        given: 无受益人持久化行，包括尚未计算或缺失股权资料
+        when: 查询 UBO 结果
+        then: 返回空列表并明确 incomplete=true
+      - id: AC2
+        given: 存在完整或不完整的受益人行
+        when: 查询 UBO 结果
+        then: 仍按持久化行的状态返回结果
+    edge_cases:
+      - entity_id 过滤无结果时同样不能假称完整
+    tests: [services/gateway/tests/unit/test_kyb_completeness.py]
