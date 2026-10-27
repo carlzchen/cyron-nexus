@@ -78,3 +78,22 @@ TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1 make ci
 ```bash
 docker run --rm --network none -v "$PWD/deploy/opa:/policies:ro" openpolicyagent/opa:1.0.0 test /policies
 ```
+
+
+## 企业账号登录的本地 UAT（T102）
+
+在已有 core 开发栈上，显式应用已验证的身份服务覆盖配置：
+
+```bash
+docker compose --env-file .env -f deploy/compose/docker-compose.yml -f deploy/compose/uat-auth.compose.yml --profile auth up -d --no-deps keycloak
+# 等待 http://127.0.0.1:8080/realms/nexus/.well-known/openid-configuration 返回 200
+docker compose --env-file .env -f deploy/compose/docker-compose.yml -f deploy/compose/uat-auth.compose.yml --profile core up -d --no-deps gateway web
+```
+
+访问 http://127.0.0.1:5173/login，点击企业账号登录。预置本地身份由 deploy/compose/keycloak/nexus-realm.json 定义：analyst-broker-a、admin-bank-b、platform-admin；仅供本机开发，不用于生产。对应 broker-a/g1、bank-b/g2、platform 机构需要先存在。现有 scripts/demo/seed.py 的固定 demo-analyst/demo-reviewer 身份不能直接复用到另一机构，会触发 RLS；不要绕过 RLS 或移动原有用户。
+
+web 使用 VITE_AUTH_MODE=oidc、VITE_OIDC_ISSUER、VITE_OIDC_CLIENT_ID；gateway 使用 NEXUS_AUTH_MODE=oidc。只改前端模式并不会配置后端。生产构建缺少身份配置时应提示配置问题；开发调试入口仅在 dev 模式提供。
+
+令牌不放进 URL；回调中的 code 立即清理，state/verifier 单次使用，ID token 校验签名/issuer/audience/nonce/expiry，并经网关 /me 验证机构身份。访问令牌仅在当前标签页 sessionStorage 中保存，不保存 refresh token；过期后重新认证，不实现静默刷新。退出同时清理本地状态并向 Keycloak POST 退出。
+
+Keycloak 此处使用开发模式，原有 realm 导入与容器可写层存储方式未改成生产持久化方案。生产身份服务、凭据、TLS 与持久化部署需要单独上线验收。

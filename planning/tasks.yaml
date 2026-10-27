@@ -3310,3 +3310,40 @@ tasks:
       - callback 重放、授权被取消、未配置 issuer 时不能登录
       - 登出与 401 清理登录状态，不泄露 token
     tests: [web/src/test/oidc-login.test.tsx]
+
+  - id: T103
+    title: UAT 修复：KYB 创建时关联主体实体，再执行工商补全与 UBO
+    wave: 15
+    complexity: 5
+    risk: medium
+    depends_on: [T102]
+    owned_paths: [services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/integration/test_kyb_create_flow.py]
+    refs: [contracts/openapi.yaml, contracts/internal.yaml, services/rules/src/nexus_rules/routers/ubo.py, services/registry/src/nexus_registry/service/lookup.py, planning/data-model.md]
+    description: |
+      2026-10-27 浏览器真实 UAT：analyst-broker-a 在 /kyb 创建 USCC=91110108777062155P 的
+      UAT-20261027-KYB 项目，返回 VALIDATION_ERROR: project has no issuer entity; run entity resolution first。
+      根因：gateway create_kyb_project 写 Project 时没有 issuer_entity_id，却在提交后直接调用 rules/ubo。
+      按既有 USCC 归一化、Repository/session_scope 与机构隔离约定，安全复用/创建公司实体并关联项目主体，
+      再走契约现有的工商补全、图构建/UBO 流程；不能用空 UBO 返回或吞掉错误伪装成功。
+      无股权数据/付费权益不足时必须明确标记 incomplete，不能把“无数据”写成“没有受益所有人”。
+      修复创建失败后留下半成品的问题：重复提交不得再生成项目；已有同机构失败项目允许明确恢复或重算。
+      不修改契约、迁移或 RLS；不泄露其他机构私有实体。跨模块契约不足时先报告规划者，不绕过。
+      测试需要真实数据库与 gateway/rules 相关调用链，外部工商接口回放 fixture；
+      不能 mock 掉 UBO 的发行主体前置校验来让创建测试通过。
+    acceptance:
+      - id: AC1
+        given: 新的合法 USCC 与属于当前用户的项目组
+        when: 创建 KYB 项目并计算 UBO
+        then: 主体已关联、调用链不再报缺少发行主体，输出来自实际数据或明确 incomplete
+      - id: AC2
+        given: 已有同机构的 KYB 项目或此前失败的半成品
+        when: 重复创建或恢复计算
+        then: 不产生重复项目，返回可见的已有项目或可执行的恢复结果
+      - id: AC3
+        given: 其他机构私有实体或不可见项目
+        when: 创建与计算
+        then: 机构隔离生效，不能复用或泄露私有数据
+    edge_cases:
+      - 无工商 key、配额耗尽、VIP 权益不足不能被当成完整 UBO 结论
+      - 并发创建同一 USCC、相同 USCC 已有公开实体时安全复用
+    tests: [services/gateway/tests/integration/test_kyb_create_flow.py]

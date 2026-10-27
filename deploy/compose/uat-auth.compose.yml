@@ -1,0 +1,17 @@
+# Local UAT overlay. Contains public settings only; passwords remain in the repo-root .env.
+# Apply after docker-compose.yml. Start keycloak first, then gateway/web with --no-deps.
+services:
+  keycloak:
+    # The base 384MiB limit OOMs during the first Quarkus augmentation on this Mac.
+    mem_limit: 1g
+    environment:
+      JAVA_OPTS_APPEND: '-Xms64m -Xmx384m -XX:MaxMetaspaceSize=192m'
+      KC_HOSTNAME: http://127.0.0.1:8080
+  gateway:
+    environment:
+      NEXUS_AUTH_MODE: oidc
+  web:
+    environment:
+      VITE_AUTH_MODE: oidc
+      VITE_OIDC_ISSUER: http://127.0.0.1:8080/realms/nexus
+      VITE_OIDC_CLIENT_ID: nexus-web
