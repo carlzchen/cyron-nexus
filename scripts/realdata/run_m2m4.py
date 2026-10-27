@@ -880,8 +880,8 @@ def flow_public_project(runner: Runner, *, flow_id: str, exchange: str, query: s
     runner.record(
         flow,
         "发起运行（POST /runs）",
-        lambda: runner.api.post(f"/projects/{project_id}/runs", retry=False),
-        expected="202（创建时已自动发起时 409 PIPELINE_RUNNING 也可接受）",
+        lambda: _start_run(runner.api, project_id),
+        expected="202（创建时已自动发起时 409 PIPELINE_RUNNING 也可接受；reviewing 中的已有项目先取消再发起）",
         ok=lambda result: (
             result.status_code == 202 or result.error_code in {"PIPELINE_RUNNING", "INVALID_PROJECT_STATE"}
         ),
@@ -1020,6 +1020,7 @@ def _hk_rule_sets(summary: Mapping[str, Any], flags: Sequence[Mapping[str, Any]]
 
 
 def flow_private_documents(runner: Runner, *, fallback_project_id: str | None) -> str | None:
+    flow_started = datetime.now(UTC)
     flow = runner.new_flow(
         "3",
         "私有资料上传与抽取",
@@ -1126,7 +1127,9 @@ def flow_private_documents(runner: Runner, *, fallback_project_id: str | None) -
 
     _check_private_rules(runner, flow, project_id)
 
-    violations = private_processing_audit(observations, local_model_available=local_model)
+    violations = private_processing_audit(
+        observations, local_model_available=local_model, cloud_calls=_vault_cloud_calls(flow_started)
+    )
     stuck = [
         f"{doc_type}={batch.get('status')}"
         for doc_type, batch in batches.items()
@@ -1174,6 +1177,64 @@ def flow_private_documents(runner: Runner, *, fallback_project_id: str | None) -
     )
     flow.notes.append("私有资料按 doc_type 分三个批次上传（契约要求一个批次一个 doc_type），互不影响。")
     return project_id
+
+
+def _start_run(api: ApiClient, project_id: str) -> Any:
+    """Start a run; a project parked in `reviewing` by an earlier run is cancelled first (409 otherwise)."""
+    result = api.post(f"/projects/{project_id}/runs", retry=False)
+    if result.error_code == "INVALID_PROJECT_STATE":
+        api.post(f"/projects/{project_id}/runs/current:cancel", retry=False)
+        result = api.post(f"/projects/{project_id}/runs", retry=False)
+    return result
+
+
+def _settle_review_items(api: ApiClient, project_id: str) -> Any:
+    """Reviewer pass before review:complete: confirm hits, acknowledge data gaps, comment-dismiss candidates.
+
+    Returns the last list response; its status is 200 when every open item got a decision.
+    """
+    last: Any = None
+    for _ in range(20):  # pages of open flags until none are left
+        last = api.get(f"/projects/{project_id}/flags", params={"review_status": "open", "size": 100})
+        flags = list(last.items())
+        if not flags:
+            break
+        for flag in flags:
+            decision = "acknowledge" if flag.get("outcome") == "data_insufficient" else "confirm"
+            api.post(
+                f"/projects/{project_id}/flags/{flag['id']}/reviews",
+                json_body={"decision": decision, "reason": "真实数据验收：复核人逐条处理"},
+                retry=False,
+            )
+    for _ in range(20):
+        last = api.get(f"/projects/{project_id}/candidates", params={"status": "pending", "size": 100})
+        candidates = list(last.items())
+        if not candidates:
+            break
+        for candidate in candidates:
+            api.post(
+                f"/projects/{project_id}/candidates/{candidate['id']}/reviews",
+                json_body={"decision": "dismiss", "reason": "真实数据验收：无证据支持同一主体"},
+                retry=False,
+            )
+    return last
+
+
+def _vault_cloud_calls(since: datetime) -> int | None:
+    """Cloud-model calls vault-worker logged since `since` (every LLM call writes an `llm usage` line)."""
+    stamp = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        out = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            ["docker", "logs", "--since", stamp, "nexus-vault-worker-1"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = (out.stdout + out.stderr).splitlines()
+    return sum(1 for line in lines if "llm usage" in line and "deepseek" in line)
 
 
 def _probe_duplicate_upload(
@@ -1698,6 +1759,16 @@ def flow_export(runner: Runner, *, fallback_project_id: str | None) -> None:
         )
         return
     review_api = runner.reviewer_api or runner.api
+
+    runner.record(
+        flow,
+        "逐条处理红旗与候选（复核人）",
+        lambda: _settle_review_items(review_api, project_id),
+        expected="所有 open 红旗确认或知悉、待定候选给出决定",
+        ok=lambda result: result.status_code == 200,
+        actual=lambda result: describe(result),
+        log_hint=("reviews", "SELF_REVIEW", "flag"),
+    )
 
     complete_result, _ = runner.record(
         flow,

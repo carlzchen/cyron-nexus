@@ -318,14 +318,19 @@ def rule_coverage(summary: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def private_processing_audit(
-    observations: Sequence[Mapping[str, Any]], *, local_model_available: bool = True
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    local_model_available: bool = True,
+    cloud_calls: int | None = None,
 ) -> list[str]:
     """Flag private documents that were (or may have been) sent to a cloud model.
 
     Each observation carries ``doc_type``, ``route`` (``local``/``cloud``/``failed``/``unknown``),
     ``succeeded`` and optionally ``error_code``.  Per the task's edge case, *any* cloud route for a
     private document is a data-security failure, whether or not the call returned successfully; a
-    success that cannot be attributed to the local model while vLLM is down is equally a violation.
+    success that cannot be attributed to the local model while vLLM is down is equally a violation —
+    unless ``cloud_calls`` (cloud-model ``llm usage`` lines logged by vault-worker during the flow) proves
+    there was no cloud call at all (e.g. a deduplicated upload that needed no LLM).
     """
     violations: list[str] = []
     for observation in observations:
@@ -333,8 +338,15 @@ def private_processing_audit(
         route = str(observation.get("route") or "unknown").lower()
         if route == "cloud":
             violations.append(f"{doc_type}: 私有资料发往云端模型（route=cloud）")
-        elif route == "unknown" and observation.get("succeeded") is True and not local_model_available:
+        elif (
+            route == "unknown"
+            and observation.get("succeeded") is True
+            and not local_model_available
+            and cloud_calls != 0
+        ):
             violations.append(f"{doc_type}: 本地模型不可用时仍抽取成功，无法证明未走云端")
+    if cloud_calls:
+        violations.append(f"vault-worker 在本流程中调用了云端模型 {cloud_calls} 次")
     return violations
 
 
