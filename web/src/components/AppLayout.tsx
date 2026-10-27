@@ -3,6 +3,7 @@ import { Button, Layout, Menu, Skeleton, Space, Typography } from "antd";
 import type { MenuProps } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
+import { isOidcMode, readOidcSession, submitOidcLogout } from "@/api/oidc";
 import { auth } from "@/api/client";
 import { useMe } from "@/api/hooks";
 
@@ -66,8 +67,10 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   ];
 
   const logout = () => {
+    const session = isOidcMode() ? readOidcSession() : null;
     auth.clear();
     queryClient.clear();
+    if (session) { submitOidcLogout(session); return; }
     navigate("/login", { replace: true });
   };
 

@@ -1,4 +1,5 @@
 /** Typed API client (planner-owned). Types come from contracts/ts/api.d.ts (make contracts). */
+import { clearOidcSession, isOidcMode, readOidcSession, saveOidcSession, type OidcSession } from "./oidc";
 import createClient, { type Middleware } from "openapi-fetch";
 import type { components, paths } from "@contracts/api";
 
@@ -6,9 +7,10 @@ export type Schemas = components["schemas"];
 
 const TOKEN_KEY = "nexus.token";
 export const auth = {
-  get: (): string | null => localStorage.getItem(TOKEN_KEY),
+  get: (): string | null => isOidcMode() ? (readOidcSession()?.accessToken ?? null) : localStorage.getItem(TOKEN_KEY),
   set: (t: string): void => localStorage.setItem(TOKEN_KEY, t),
-  clear: (): void => localStorage.removeItem(TOKEN_KEY),
+  setOidc: (s: OidcSession): void => saveOidcSession(s),
+  clear: (): void => { localStorage.removeItem(TOKEN_KEY); clearOidcSession(); },
 };
 
 const authMiddleware: Middleware = {

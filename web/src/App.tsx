@@ -11,6 +11,7 @@ import DocumentsPage from "@/pages/documents";
 import FactsPage from "@/pages/facts";
 import FlagsPage from "@/pages/flags";
 import GraphPage from "@/pages/graph";
+import LoginCallbackPage from "@/pages/login/callback";
 import LoginPage from "@/pages/login";
 import ProjectOverviewPage from "@/pages/project-overview";
 import BankPage from "@/pages/bank";
@@ -47,6 +48,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/login/callback" element={<LoginCallbackPage />} />
       <Route path="/projects" element={<ProtectedLayout />}>
         <Route index element={<ProjectsPage />} />
       </Route>
