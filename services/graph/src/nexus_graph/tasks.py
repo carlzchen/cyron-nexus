@@ -43,9 +43,10 @@ def _inputs_digest(org_id: uuid.UUID, project_id: uuid.UUID) -> str:
         entity_ids = repo.project_entity_ids(session, project, facts=facts)
         registry = repo.registry_facts_for_entities(session, entity_ids)
         parts = [f"issuer:{project.issuer_entity_id or ''}"]
-        parts.extend(f"fact:{fact.id}" for fact in facts)
-        parts.extend(f"registry:{fact.id}" for fact in registry)
-        parts.extend(f"entity:{entity_id}" for entity_id in entity_ids)
+        parts.extend(f"fact:{fact.id}:{fact.updated_at.isoformat()}" for fact in facts)
+        parts.extend(f"registry:{fact.id}:{fact.updated_at.isoformat()}" for fact in registry)
+        entities = repo.entities_by_ids(session, entity_ids)
+        parts.extend(f"entity:{entity.id}:{entity.updated_at.isoformat()}" for entity in entities.values())
     return hashlib.sha256("|".join(sorted(parts)).encode("utf-8")).hexdigest()[:16]
 
 

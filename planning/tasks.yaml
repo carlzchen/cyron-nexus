@@ -4103,3 +4103,23 @@ tasks:
     edge_cases:
       - 受益人图谱重建、并发资料版本锁及私有资料完整恢复路径仍需完成
     tests: [services/agent/tests/integration/test_runs_api.py, services/agent/tests/unit/test_kyb_rerun_ubo.py]
+
+  - id: T129
+    title: 图谱缓存识别已有事实和实体修订
+    wave: 30
+    complexity: 2
+    risk: high
+    depends_on: [T123]
+    owned_paths: [services/graph/src/nexus_graph/tasks.py, services/graph/tests/integration/test_graph_input_digest.py]
+    refs: [planning/architecture.md, planning/uat-checklist.md]
+    description: |
+      图谱输入摘要包含活动事实、工商资料和实体的更新时间，使同一记录修订后不会复用旧的构建任务。
+      未更改的输入保持稳定；此摘要不是跨事务并发版本锁。
+    acceptance:
+      - id: AC1
+        given: 已存在图谱构建任务及其输入事实
+        when: 修改事实、相关实体或工商资料
+        then: 输入摘要变化，后续构建不命中旧任务缓存
+    edge_cases:
+      - 同时提交的资料变动仍需版本和锁保护；完整重算链路尚未完成
+    tests: [services/graph/tests/integration/test_graph_input_digest.py]
