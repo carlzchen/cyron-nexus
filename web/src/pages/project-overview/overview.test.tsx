@@ -100,6 +100,17 @@ describe("project overview", () => {
     expect(screen.getByTestId("cancel-run")).toBeInTheDocument();
   });
 
+  test("new project with a dispatched run cannot be started twice", async () => {
+    server.use(
+      projectDetailHandler({ ...projectRunning, status: "created", current_run_no: 1, status_reason: null }),
+      emptyTasksHandler, historyHandler, membersHandler, orgUsersHandler,
+    );
+    renderOverview();
+    await screen.findByText("甲科技股份有限公司");
+    expect(screen.getByTestId("start-run")).toBeDisabled();
+    expect(screen.getByText("项目正在自动处理，无需重复发起运行")).toBeInTheDocument();
+  });
+
   test("edge: complete review is visible only to reviewers", async () => {
     server.use(...baseHandlers("complete"));
     const { unmount } = renderOverview();

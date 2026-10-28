@@ -198,6 +198,10 @@ export default function ProjectOverviewPage() {
     queryFn: async (): Promise<Schemas["ProjectDetail"]> =>
       unwrap(await api.GET("/projects/{project_id}", { params: { path: { project_id: id } } })),
     enabled: id.length > 0,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data && (ACTIVE_STATUSES.has(data.status) || data.status === "created") ? 3000 : false;
+    },
   });
 
   const incomplete = project.data?.completeness === "incomplete";
@@ -365,7 +369,10 @@ export default function ProjectOverviewPage() {
     },
   ];
 
-  const running = project.data ? ACTIVE_STATUSES.has(project.data.status) : false;
+  const running = project.data ? (
+    ACTIVE_STATUSES.has(project.data.status) ||
+    (project.data.status === "created" && project.data.current_run_no > 0 && !project.data.status_reason)
+  ) : false;
   const isReviewer = me.data?.roles.includes("reviewer") ?? false;
   const completeError = problemOf(completeReview.error);
   const openFlagsRemain = completeError.code === "OPEN_FLAGS_REMAIN";
@@ -422,6 +429,7 @@ export default function ProjectOverviewPage() {
           }
         >
           <ProblemAlert error={startRun.error ?? cancelRun.error} />
+          {running ? <Alert type="info" showIcon message="项目正在自动处理，无需重复发起运行" style={{ marginBottom: 16 }} /> : null}
           {project.data ? (
             <>
               <Descriptions size="small" column={3}>
