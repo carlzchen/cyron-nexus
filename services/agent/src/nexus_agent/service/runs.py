@@ -22,7 +22,7 @@ from nexus_common import projects
 from nexus_common.auth import Principal, encode_principal_header
 from nexus_common.context import task_context, trace_id_var
 from nexus_common.db import session_scope
-from nexus_common.errors import NexusError
+from nexus_common.errors import NexusError, TransientError
 from nexus_common.http import client, outbound_principal
 from nexus_common.models import (
     Document,
@@ -421,13 +421,16 @@ def refresh_private_kyb(principal: Principal, project_id: uuid.UUID, run_no: int
         project = session.get(Project, project_id)
         if project is None or project.is_deleted:
             raise NexusError("PROJECT_NOT_FOUND", "project not found")
-        if project.scenario != "kyb" or project.status != "reviewing":
-            raise NexusError("INVALID_PROJECT_STATE", "项目尚未进入 KYB 复核阶段")
+        if project.scenario != "kyb":
+            raise NexusError("INVALID_PROJECT_STATE", "项目不是 KYB 项目")
+        if project.status != "reviewing":
+            raise TransientError("项目尚未进入 KYB 复核阶段，稍后重试")
         if not private_documents_ready(session, project_id):
-            raise NexusError("INVALID_PROJECT_STATE", "私有资料尚未全部处理完成")
+            raise TransientError("私有资料尚未全部处理完成，稍后重试")
+        run_no = max(int(project.current_run_no), 1)
     with task_context(org_id, principal.actor, trace_id=trace_id, project_id=project_id):
         if not projects.transition(project_id, "reviewing", "ruling"):
-            raise NexusError("RULES_RERUNNING", "项目正在重算")
+            raise TransientError("项目正在重算，稍后重试")
         try:
             kwargs = {
                 "org_id": str(org_id), "actor": principal.actor, "project_id": str(project_id),

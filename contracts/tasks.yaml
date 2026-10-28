@@ -213,10 +213,10 @@ tasks:
       properties:
         status: { type: string, enum: [refreshed] }
     timeout_s: 5400
-    max_retries: 2
+    max_retries: 30
     behavior: |
       私有抽取完成后异步执行，按实体识别、图谱、KYB 规则、受益人、私有规则的顺序重算。
-      保留待核对标记；并发版本与标记解除仍需单独保证。
+      资料未就绪或项目正运行时按指数退避重试，最多 30 次；保留待核对标记。
 
   agent.resume_project:
     service: agent

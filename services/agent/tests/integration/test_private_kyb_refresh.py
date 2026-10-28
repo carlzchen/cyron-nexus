@@ -61,3 +61,21 @@ def test_refresh_orders_steps_and_retains_review_marker(seed: Any, monkeypatch: 
         assert row is not None
         assert row.status == "reviewing"
         assert row.status_reason == PENDING_PRIVATE_REVIEW
+
+
+@pytest.mark.parametrize("waiting_on", ["project", "documents"])
+def test_refresh_waits_for_project_and_documents(seed: Any, monkeypatch: pytest.MonkeyPatch, waiting_on: str) -> None:
+    from nexus_common.errors import TransientError
+
+    org = seed.org()
+    status = "created" if waiting_on == "project" else "reviewing"
+    project = seed.project(org, scenario="kyb", status=status)
+    monkeypatch.setattr(runs, "private_documents_ready", lambda *args: False)
+    monkeypatch.setattr(runs, "run_step", lambda *args: pytest.fail("must wait before starting steps"))
+    principal = Principal(user_id=None, org_id=org, org_code="", actor="svc:test")
+    with pytest.raises(TransientError):
+        runs.refresh_private_kyb(principal, project, 1, "trace")
+    with session_scope(org) as session:
+        row = session.get(Project, project)
+        assert row is not None
+        assert row.status == status
