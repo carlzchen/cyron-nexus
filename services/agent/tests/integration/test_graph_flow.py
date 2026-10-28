@@ -455,7 +455,7 @@ def test_kyb_pipeline_does_not_process_linked_documents_as_exchange_files(
     steps = FakeSteps(seed=seed, org_id=org_id, project_id=project_id, document_ids=[])
     _install(monkeypatch, steps)
     _run(org_id, project_id)
-    assert steps.names() == ["registry.enrich_project", "graph.build_project"]
+    assert steps.names() == ["extract.resolve_project", "registry.enrich_project", "graph.build_project"]
     assert seed.project_row(org_id, project_id).completeness == "incomplete"
 
 

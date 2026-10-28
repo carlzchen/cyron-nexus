@@ -3950,3 +3950,35 @@ tasks:
       - 时间戳检查覆盖当前链接、文件、抽取及事实更新；软删除后的历史链接与并发快照仍需补充验证
       - 不等同真实私有模型和完整 KYB 流程 UAT 通过
     tests: [services/extract_worker/tests/unit/test_private_refresh.py, services/extract_worker/tests/integration/test_private_refresh.py, services/vault/tests/integration/test_batch_status.py, services/agent/tests/integration/test_kyb_export_context.py, services/gateway/tests/unit/test_kyb_completeness.py, web/src/pages/kyb/kyb.test.tsx]
+
+  - id: T123
+    title: KYB 私有事实消解时保持已指定主体
+    wave: 30
+    complexity: 4
+    risk: high
+    depends_on: [T120, T122]
+    owned_paths: [services/extract_worker/src/nexus_extract_worker/tasks.py, services/extract_worker/tests/integration/test_resolve_task.py, services/agent/src/nexus_agent/graph_flow.py, services/agent/tests/integration/test_graph_flow.py]
+    refs: [planning/spec.md, planning/data-model.md, contracts/tasks.yaml]
+    description: |
+      带有已关联资料的 KYB 工作流执行实体消解，回填既有事实的主体与客体；
+      KYB 项目的主体由统一代码及已有主体绑定决定，消解时不能使用项目名称替换该主体。
+      未关联资料时不执行无意义的消解；项目缺少主体时保守报错。
+      本项不宣称上传抽取任务和工作流已同步，不清除私有资料待核对提示，
+      后台重试、完整图谱重建及受益人重算仍需单独实现。
+    acceptance:
+      - id: AC1
+        given: 私有合同对方名称与项目标题相同但不是指定主体
+        when: 执行 KYB 实体消解
+        then: 回填私有事实实体但不替换指定主体，私有名称不写入公开实体域
+      - id: AC2
+        given: KYB 项目没有已关联文件
+        when: 工作流执行
+        then: 跳过实体消解，不影响工商补全和构图
+      - id: AC3
+        given: 已关联文件和私有事实
+        when: 工作流执行
+        then: 在工商补全和构图前运行实体消解，仍保留不完整提示
+    edge_cases:
+      - 抽取中的资料不能当作已完成；实体消解完成不等于图谱、规则和 UBO 已验收
+      - 私有材料触发的自动全链路重算、并发版本校验与待核对解除仍未完成
+    tests: [services/extract_worker/tests/integration/test_resolve_task.py, services/agent/tests/integration/test_graph_flow.py]

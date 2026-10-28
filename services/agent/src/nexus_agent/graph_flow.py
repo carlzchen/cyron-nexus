@@ -628,9 +628,17 @@ def resolve_node(state: AgentState) -> dict[str, Any]:
     if not _before_node(state, "extracting"):
         return _halt_cancelled(state)
     if _project_scenario(state) == "kyb":
-        # The KYB issuer was explicitly selected by identifier; name-based IPO
-        # resolution must not replace it, especially when private evidence exists.
-        return {}
+        with session_scope(_org(state)) as session:
+            has_documents = (
+                session.execute(
+                    select(ProjectDocument.id)
+                    .where(ProjectDocument.project_id == _project(state), ProjectDocument.is_deleted == 0)
+                    .limit(1)
+                ).first()
+                is not None
+            )
+        if not has_documents:
+            return {}
     try:
         result = run_step(
             "extract.resolve_project",

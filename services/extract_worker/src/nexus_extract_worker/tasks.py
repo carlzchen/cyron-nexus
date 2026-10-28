@@ -454,6 +454,9 @@ def _resolve_project(*, org_id: uuid.UUID, actor: str, project_id: uuid.UUID, ru
         project_title = project.title
         issuer_key = project.issuer_key
         previous_issuer = project.issuer_entity_id
+        preserve_issuer = project.scenario == "kyb"
+        if preserve_issuer and previous_issuer is None:
+            raise NexusError("VALIDATION_ERROR", "KYB project has no verified subject")
 
     digest = resolution_repo.facts_digest(facts)
     task_key = f"{project_id}:resolve:{digest}:v{TASK_VERSION}"
@@ -473,6 +476,7 @@ def _resolve_project(*, org_id: uuid.UUID, actor: str, project_id: uuid.UUID, ru
         project_title=project_title,
         issuer_key=issuer_key,
         previous_issuer=previous_issuer,
+        preserve_issuer=preserve_issuer,
         facts=facts,
         existing=existing,
         alias_map=alias_map,
@@ -488,6 +492,7 @@ def _persist_resolution(
     project_title: str,
     issuer_key: str,
     previous_issuer: uuid.UUID | None,
+    preserve_issuer: bool,
     facts: list[Fact],
     existing: list[Any],
     alias_map: dict[str, str],
@@ -547,18 +552,19 @@ def _persist_resolution(
         entity_ids=entity_ids,
         org_id=org_id,
     )
-    issuer_id, issuer_created = _ensure_issuer(
-        resolution,
-        entity_ids=entity_ids,
-        project_title=project_title,
-        previous_issuer=previous_issuer,
-        org_id=org_id,
-    )
-    if issuer_created:
-        entities_created += 1
-    if issuer_id is not None:
-        with session_scope(org_id) as session:
-            resolution_repo.set_project_issuer(session, project_id=project_id, entity_id=issuer_id)
+    if not preserve_issuer:
+        issuer_id, issuer_created = _ensure_issuer(
+            resolution,
+            entity_ids=entity_ids,
+            project_title=project_title,
+            previous_issuer=previous_issuer,
+            org_id=org_id,
+        )
+        if issuer_created:
+            entities_created += 1
+        if issuer_id is not None:
+            with session_scope(org_id) as session:
+                resolution_repo.set_project_issuer(session, project_id=project_id, entity_id=issuer_id)
 
     return {
         "entities_created": entities_created,
