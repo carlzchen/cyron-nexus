@@ -4083,3 +4083,23 @@ tasks:
     edge_cases:
       - 长事务的提交先后仍需使用版本锁保证一致性
     tests: [services/agent/tests/integration/test_private_ubo_readiness.py, services/agent/tests/integration/test_kyb_export_context.py]
+
+  - id: T128
+    title: KYB 重跑规则同步计算受益人
+    wave: 30
+    complexity: 3
+    risk: high
+    depends_on: [T121, T125]
+    owned_paths: [services/agent/src/nexus_agent/service/runs.py, services/agent/tests/integration/test_runs_api.py, services/agent/tests/unit/test_kyb_rerun_ubo.py]
+    refs: [contracts/internal.yaml, planning/spec.md]
+    description: |
+      KYB 项目的规则重跑在规则引擎调用后触发专用受益人计算并持久化，错误向调用者反馈，项目状态恢复为复核中。
+      该操作不重建关系图、不解除私有资料待核对标记，不等同于完整资料重算。
+    acceptance:
+      - id: AC1
+        given: KYB 项目处于复核中
+        when: 调用重跑规则
+        then: 执行受益人计算并保存；失败时返回错误且恢复复核状态
+    edge_cases:
+      - 受益人图谱重建、并发资料版本锁及私有资料完整恢复路径仍需完成
+    tests: [services/agent/tests/integration/test_runs_api.py, services/agent/tests/unit/test_kyb_rerun_ubo.py]

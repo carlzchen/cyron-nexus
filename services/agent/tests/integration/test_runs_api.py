@@ -281,3 +281,38 @@ def test_kyb_review_cannot_finish_with_unreviewed_private_evidence(
     assert resumed == []
     assert seed.reviews(org_id, project_id) == []
     assert seed.project_row(org_id, project_id).status == "reviewing"
+
+
+@pytest.mark.parametrize("ubo_fails", [False, True])
+def test_kyb_rule_rerun_also_refreshes_ubo_and_restores_state(
+    seed: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, ubo_fails: bool
+) -> None:
+    from nexus_common.errors import NexusError
+
+    org_id = seed.org()
+    project_id = seed.project(org_id, scenario="kyb", status="reviewing", current_run_no=1)
+    seed.run(org_id, project_id, status="interrupted")
+    result = RuleRunResult(
+        rule_run_id=uuid.uuid4(), status="succeeded", backend=GraphBackend.model_validate("neo4j"),
+        degraded_level=0, counts=Counts(hit=0, data_insufficient=0, created=0, updated=0, retired=0),
+        coverage=[],
+    )
+    calls: list[str] = []
+
+    def fake_rules(principal: Any, called_project_id: uuid.UUID, code: str) -> RuleRunResult:
+        assert called_project_id == project_id
+        calls.append(code)
+        return result
+
+    def fake_ubo(principal: Any, called_project_id: uuid.UUID) -> None:
+        assert called_project_id == project_id
+        calls.append("ubo")
+        if ubo_fails:
+            raise NexusError("INTERNAL_ERROR", "UBO failed")
+
+    monkeypatch.setattr(runs_service, "_call_rules", fake_rules)
+    monkeypatch.setattr(runs_service, "_call_kyb_ubo", fake_ubo)
+    response = client.post(_url(project_id, "rerun-rules"), headers=_headers(org_id))
+    assert response.status_code == (500 if ubo_fails else 200)
+    assert calls == ["kyb_ubo", "ubo"]
+    assert seed.project_row(org_id, project_id).status == "reviewing"

@@ -36,7 +36,14 @@ from nexus_common.models import (
     Review,
 )
 from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW, private_documents_ready
-from nexus_contracts.generated.internal import ProjectStatus, RuleRunRequest, RuleRunResult, RunAccepted
+from nexus_contracts.generated.internal import (
+    ProjectStatus,
+    RuleRunRequest,
+    RuleRunResult,
+    RunAccepted,
+    UboRunRequest,
+    UboRunResult,
+)
 
 #: Statuses from which a new run may be started (openapi.yaml#/projects/{project_id}/runs).
 STARTABLE_STATUSES = frozenset({"created", "partial", "done", "failed"})
@@ -396,6 +403,16 @@ def _call_rules(principal: Principal, project_id: uuid.UUID, rule_set_code: str)
     return RuleRunResult.model_validate(response.json())
 
 
+def _call_kyb_ubo(principal: Principal, project_id: uuid.UUID) -> UboRunResult:
+    """Refresh the persisted beneficial-owner calculation alongside KYB rule flags."""
+    body = UboRunRequest(project_id=project_id, entity_id=None, rule_ids=None, persist=True)
+    with client("rules") as http, outbound_principal(encode_principal_header(principal)):
+        response = http.post("/internal/rules/ubo", json=body.model_dump(mode="json"))
+    if response.status_code >= 400:
+        raise NexusError("INTERNAL_ERROR", f"UBO calculation returned {response.status_code}")
+    return UboRunResult.model_validate(response.json())
+
+
 def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:
     """Run rules synchronously while the project is reviewing (reviewing -> ruling -> reviewing).
 
@@ -414,13 +431,16 @@ def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:
             raise NexusError("RULES_RERUNNING", "rules are already being re-run")
         if project.status != "reviewing":
             raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
-        codes = rule_set_codes(session, project_id, project.scenario)
+        scenario = project.scenario
+        codes = rule_set_codes(session, project_id, scenario)
 
     with task_context(org_id, principal.actor, trace_id=trace_id_var.get(), project_id=project_id):
         if not projects.transition(project_id, "reviewing", "ruling"):
             raise NexusError("RULES_RERUNNING", "rules are already being re-run")
         try:
             result = _call_rules(principal, project_id, codes[0])
+            if scenario == "kyb":
+                _call_kyb_ubo(principal, project_id)
             for code in codes[1:]:
                 try:
                     _call_rules(principal, project_id, code)
