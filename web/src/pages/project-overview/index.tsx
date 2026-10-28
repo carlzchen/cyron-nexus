@@ -441,7 +441,9 @@ export default function ProjectOverviewPage() {
                 </Descriptions.Item>
                 <Descriptions.Item label="运行次数">{project.data.current_run_no}</Descriptions.Item>
                 <Descriptions.Item label="完整性">
-                  {project.data.completeness === "complete" ? (
+                  {running ? (
+                    <Tag color="processing">处理中</Tag>
+                  ) : project.data.completeness === "complete" ? (
                     <Tag color="success">完整</Tag>
                   ) : (
                     <Tag color="warning">不完整</Tag>
