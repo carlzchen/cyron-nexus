@@ -4063,3 +4063,23 @@ tasks:
     edge_cases:
       - 已有完整项目复核条件仍然适用；并发版本控制及全链路重算另行完成
     tests: [services/agent/tests/integration/test_runs_api.py]
+
+  - id: T127
+    title: 银行导入与资料删除使旧 KYB 结果失效
+    wave: 30
+    complexity: 2
+    risk: high
+    depends_on: [T122, T125]
+    owned_paths: [packages/nexus-common/src/nexus_common/ubo_status.py, services/agent/tests/integration/test_private_ubo_readiness.py]
+    refs: [planning/spec.md, planning/uat-checklist.md]
+    description: |
+      受益人结果计算后发生银行导入变化、私有资料或关联软删除时，隐藏旧结论并要求重新核对。
+      时间戳按数据库事务时间计算，无法替代并发提交的原子版本控制。
+    acceptance:
+      - id: AC1
+        given: 已有关联私有银行流水且已有受益人计算
+        when: 流水导入状态发生变化或资料关联被删除
+        then: 不将该旧计算作为当前结论
+    edge_cases:
+      - 长事务的提交先后仍需使用版本锁保证一致性
+    tests: [services/agent/tests/integration/test_private_ubo_readiness.py, services/agent/tests/integration/test_kyb_export_context.py]

@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from nexus_common.models import Document, ExtractionRun, Fact, ProjectDocument, ProjectRun
+from nexus_common.models import BankImport, Document, ExtractionRun, Fact, ProjectDocument, ProjectRun
 
 PENDING_PRIVATE_REVIEW = "私有资料已更新，需重新核对规则和关系图"
 
@@ -57,8 +57,6 @@ def private_evidence_newer(session: Session, project_id: uuid.UUID, computed_fro
         .join(Document, Document.id == ProjectDocument.document_id)
         .where(
             ProjectDocument.project_id == project_id,
-            ProjectDocument.is_deleted == 0,
-            Document.is_deleted == 0,
             Document.org_id.is_not(None),
             or_(ProjectDocument.updated_at > computed_from, Document.updated_at > computed_from),
         )
@@ -70,6 +68,17 @@ def private_evidence_newer(session: Session, project_id: uuid.UUID, computed_fro
         select(Fact.id).where(Fact.document_id.in_(linked), Fact.updated_at > computed_from).limit(1)
     ).first()
     if changed_fact is not None:
+        return True
+    changed_bank_import = session.execute(
+        select(BankImport.id)
+        .where(
+            BankImport.project_id == project_id,
+            BankImport.document_id.in_(linked),
+            BankImport.updated_at > computed_from,
+        )
+        .limit(1)
+    ).first()
+    if changed_bank_import is not None:
         return True
     changed_extract = session.execute(
         select(ExtractionRun.id)
@@ -90,7 +99,7 @@ def private_documents_ready(session: Session, project_id: uuid.UUID) -> bool:
     An upload before a UBO calculation is not evidence that its extraction already
     finished. Unknown, failed, partial, or untracked input therefore fails closed.
     """
-    from nexus_common.models import BankImport, PipelineTask
+    from nexus_common.models import PipelineTask
 
     documents = list(
         session.scalars(
