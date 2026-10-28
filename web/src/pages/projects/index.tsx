@@ -133,10 +133,20 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
           />
           {search.isFetching ? <Typography.Text type="secondary">搜索中…</Typography.Text> : null}
           {search.error ? <ProblemAlert error={search.error} /> : null}
+          {search.data?.unavailable_exchanges?.length ? (
+            <Alert
+              type="warning"
+              showIcon
+              data-testid="issuer-search-partial"
+              message="部分交易所暂时无法查询"
+              description={`未能查询：${search.data.unavailable_exchanges.map((name) => name.toUpperCase()).join("、")}。结果可能不完整，请稍后重试。`}
+              style={{ marginTop: 8 }}
+            />
+          ) : null}
           {search.data ? (
             <div data-testid="issuer-results" style={{ marginTop: 8, maxHeight: 260, overflow: "auto" }}>
               {search.data.items.length === 0 ? (
-                <Typography.Text type="secondary">没有找到匹配的发行人</Typography.Text>
+                <Typography.Text type="secondary">未找到匹配的 IPO 申请项目；目前此处不覆盖全部已上市公司。</Typography.Text>
               ) : (
                 search.data.items.map((item) => {
                   const selected =

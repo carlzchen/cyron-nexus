@@ -98,3 +98,19 @@ describe("new project", () => {
     expect(screen.getByTestId("create-project-submit")).toBeInTheDocument();
   }, 20_000);
 });
+
+
+test("issuer search explains unavailable exchanges and its current scope", async () => {
+  server.use(
+    listProjectsHandler,
+    http.get("/api/v1/issuers/search", () => HttpResponse.json({
+      items: [], page: 1, size: 20, total: 0, unavailable_exchanges: ["szse", "hkex"],
+    })),
+  );
+  renderProjects();
+  const user = userEvent.setup({ delay: null });
+  await user.click(screen.getByTestId("new-project-button"));
+  await user.type(screen.getByPlaceholderText("搜索发行人名称"), "东山精密{enter}");
+  expect(await screen.findByTestId("issuer-search-partial")).toHaveTextContent("SZSE、HKEX");
+  expect(screen.getByText(/目前此处不覆盖全部已上市公司/)).toBeInTheDocument();
+}, 20_000);
