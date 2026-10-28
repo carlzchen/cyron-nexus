@@ -35,6 +35,7 @@ from nexus_common.models import (
     ProjectRun,
     Review,
 )
+from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW, private_documents_ready
 from nexus_contracts.generated.internal import ProjectStatus, RuleRunRequest, RuleRunResult, RunAccepted
 
 #: Statuses from which a new run may be started (openapi.yaml#/projects/{project_id}/runs).
@@ -275,6 +276,11 @@ def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
             raise NexusError("PROJECT_NOT_FOUND", f"project {project_id} not found")
         if project.status != "reviewing":
             raise NexusError("INVALID_PROJECT_STATE", f"project status is {project.status}")
+        if project.scenario == "kyb" and (
+            PENDING_PRIVATE_REVIEW in (project.status_reason or "")
+            or not private_documents_ready(session, project_id)
+        ):
+            raise NexusError("INVALID_PROJECT_STATE", "私有资料尚未完成处理和重新核对，无法完成复核")
 
         run = (
             session.execute(

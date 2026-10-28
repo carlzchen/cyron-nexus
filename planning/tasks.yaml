@@ -4043,3 +4043,23 @@ tasks:
       - 部分 OCR、未知资料与未确认银行流水需人工处理，不当作完成
       - 返回后与并发写入之间仍需数据库版本锁，自动全链路和解除待核对仍未完成
     tests: [services/agent/tests/integration/test_private_ubo_readiness.py, services/gateway/tests/integration/test_projects_api.py, services/gateway/tests/unit/test_kyb_completeness.py, services/agent/tests/integration/test_kyb_export_context.py]
+
+  - id: T126
+    title: KYB 复核完成前检查私有资料
+    wave: 30
+    complexity: 2
+    risk: high
+    depends_on: [T122, T125]
+    owned_paths: [services/agent/src/nexus_agent/service/runs.py, services/agent/tests/integration/test_runs_api.py]
+    refs: [planning/spec.md, planning/uat-checklist.md]
+    description: |
+      KYB 私有资料待处理或待重新核对时，禁止提交项目复核完成，避免写入复核记录或派发结束任务。
+      此检查不替代资料变更与复核完成之间的原子版本控制，也不解除待核对标记。
+    acceptance:
+      - id: AC1
+        given: KYB 私有资料待核对或尚未处理完成
+        when: 用户提交完成复核
+        then: 拒绝操作，项目仍处于复核状态且不产生复核记录
+    edge_cases:
+      - 已有完整项目复核条件仍然适用；并发版本控制及全链路重算另行完成
+    tests: [services/agent/tests/integration/test_runs_api.py]

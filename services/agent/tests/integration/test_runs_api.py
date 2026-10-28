@@ -19,7 +19,8 @@ from nexus_agent.app import create_app
 from nexus_agent.service import runs as runs_service
 from nexus_common.auth import PRINCIPAL_HEADER, SERVICE_TOKEN_HEADER, Principal, encode_principal_header
 from nexus_common.db import session_scope
-from nexus_common.models import ProjectRun
+from nexus_common.models import Document, Project, ProjectDocument, ProjectRun
+from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW
 from nexus_contracts.generated.internal import Counts, GraphBackend, RuleRunResult
 
 pytestmark = pytest.mark.integration
@@ -245,3 +246,38 @@ def test_rerun_rules_rejects_when_already_running(
     assert response.json()["code"] == "RULES_RERUNNING"
     assert called == []
     assert seed.project_row(org_id, project_id).status == "ruling"
+
+
+@pytest.mark.parametrize("pending_marker", [True, False])
+def test_kyb_review_cannot_finish_with_unreviewed_private_evidence(
+    seed: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, pending_marker: bool
+) -> None:
+    org_id = seed.org()
+    user_id = seed.user(org_id)
+    project_id = seed.project(org_id, scenario="kyb", status="reviewing", current_run_no=1)
+    seed.run(org_id, project_id, status="interrupted")
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        if pending_marker:
+            project.status_reason = PENDING_PRIVATE_REVIEW
+        else:
+            document = Document(
+                org_id=org_id, source="upload", doc_type="contract", title="待处理合同",
+                object_key=f"uploads/{uuid.uuid4()}.pdf", sha256=uuid.uuid4().hex * 2,
+                mime_type="application/pdf", parse_status="pending", created_by="test", updated_by="test",
+            )
+            session.add(document)
+            session.flush()
+            session.add(ProjectDocument(
+                org_id=org_id, project_id=project_id, document_id=document.id,
+                created_by="test", updated_by="test",
+            ))
+    resumed: list[dict[str, Any]] = []
+    monkeypatch.setattr(runs_service, "dispatch_resume", lambda **kwargs: resumed.append(kwargs) or "x")
+    response = client.post(_url(project_id, "review:complete"), headers=_headers(org_id, user_id=user_id))
+    assert response.status_code == 409
+    assert response.json()["code"] == "INVALID_PROJECT_STATE"
+    assert resumed == []
+    assert seed.reviews(org_id, project_id) == []
+    assert seed.project_row(org_id, project_id).status == "reviewing"
