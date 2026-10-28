@@ -49,3 +49,29 @@ def test_existing_project_reason_is_preserved_without_repeating_private_note(see
         assert row.status_reason is not None
         assert "原有提示" in row.status_reason
         assert row.status_reason.count(PENDING_NOTE) == 1
+
+
+def test_kyb_refresh_is_dispatched_asynchronously(seed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from nexus_common.celery_app import app
+
+    org = seed.org()
+    project = seed.project(org)
+    with session_scope(org) as session:
+        row = session.get(Project, project)
+        assert row is not None
+        row.scenario = "kyb"
+        row.exchange = None
+        row.board = None
+        row.external_ref = None
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(app, "send_task", lambda name, **kwargs: calls.append((name, kwargs)))
+    assert request_after_extraction(org, project, "svc:test")
+    assert len(calls) == 1
+    name, arguments = calls[0]
+    assert name == "agent.refresh_private_kyb"
+    assert arguments["queue"] == "agent_control"
+    assert arguments["kwargs"]["project_id"] == str(project)
+    with session_scope(org) as session:
+        row = session.get(Project, project)
+        assert row is not None
+        assert row.status_reason == PENDING_NOTE

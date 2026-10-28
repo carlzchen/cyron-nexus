@@ -13,6 +13,7 @@ TASK_NAMES: dict[str, str] = {
     "graph.build_project": "graph",
     "agent.run_project": "agent_run",
     "agent.resume_project": "agent_control",
+    "agent.refresh_private_kyb": "agent_control",
     # M3 private documents, M2 export package, M4 evaluation (contracts/tasks.yaml).
     "vault.import_document": "vault",
     "vault.purge_expired": "vault",

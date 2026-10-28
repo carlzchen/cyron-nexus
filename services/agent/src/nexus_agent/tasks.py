@@ -101,6 +101,27 @@ def resume_project(
         return finish(task_key=task_key, result=result)
 
 
+@app.task(name="agent.refresh_private_kyb", bind=True, acks_late=True)
+def refresh_private_kyb(
+    self: Task, *, org_id: str, actor: str, project_id: str, run_no: int, trace_id: str, refresh_id: str
+) -> dict[str, Any]:
+    """Recompute private KYB inputs asynchronously after extraction commits."""
+    from nexus_agent.service.runs import refresh_private_kyb as refresh
+    from nexus_common.auth import Principal
+
+    org_uuid, project_uuid = uuid.UUID(org_id), uuid.UUID(project_id)
+    task_key = f"{project_id}:private_refresh:{uuid.UUID(refresh_id)}:v1"
+    with task_context(org_uuid, actor, trace_id, project_uuid, _celery_id(self)):
+        cached = begin(
+            task_key=task_key, step="rules", org_id=org_uuid, project_id=project_uuid,
+            celery_id=_celery_id(self), run_no=run_no,
+        )
+        if cached is not None:
+            return cached
+        principal = Principal(user_id=None, org_id=org_uuid, org_code="", actor=actor)
+        return finish(task_key=task_key, result=refresh(principal, project_uuid, run_no, trace_id))
+
+
 def draft_inputs_digest(export_id: str) -> str:
     """``inputs_digest`` of contracts/tasks.yaml#agent.draft_export.
 

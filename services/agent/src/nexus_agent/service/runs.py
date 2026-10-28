@@ -35,6 +35,7 @@ from nexus_common.models import (
     ProjectRun,
     Review,
 )
+from nexus_common.tasks import run_step
 from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW, private_documents_ready
 from nexus_contracts.generated.internal import (
     ProjectStatus,
@@ -411,6 +412,39 @@ def _call_kyb_ubo(principal: Principal, project_id: uuid.UUID) -> UboRunResult:
     if response.status_code >= 400:
         raise NexusError("INTERNAL_ERROR", f"UBO calculation returned {response.status_code}")
     return UboRunResult.model_validate(response.json())
+
+
+def refresh_private_kyb(principal: Principal, project_id: uuid.UUID, run_no: int, trace_id: str) -> dict[str, str]:
+    """Rebuild KYB inputs in order; retain the review marker until atomic clearance exists."""
+    org_id = principal.org_id
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        if project is None or project.is_deleted:
+            raise NexusError("PROJECT_NOT_FOUND", "project not found")
+        if project.scenario != "kyb" or project.status != "reviewing":
+            raise NexusError("INVALID_PROJECT_STATE", "项目尚未进入 KYB 复核阶段")
+        if not private_documents_ready(session, project_id):
+            raise NexusError("INVALID_PROJECT_STATE", "私有资料尚未全部处理完成")
+    with task_context(org_id, principal.actor, trace_id=trace_id, project_id=project_id):
+        if not projects.transition(project_id, "reviewing", "ruling"):
+            raise NexusError("RULES_RERUNNING", "项目正在重算")
+        try:
+            kwargs = {
+                "org_id": str(org_id), "actor": principal.actor, "project_id": str(project_id),
+                "run_no": run_no, "trace_id": trace_id,
+            }
+            run_step("extract.resolve_project", kwargs, 1200)
+            run_step("graph.build_project", kwargs, 1200)
+            result = _call_rules(principal, project_id, "kyb_ubo")
+            if result.status != "succeeded":
+                raise NexusError("INTERNAL_ERROR", "KYB 规则重算失败")
+            _call_kyb_ubo(principal, project_id)
+            private_result = _call_rules(principal, project_id, PRIVATE_RULE_SET)
+            if private_result.status != "succeeded":
+                raise NexusError("INTERNAL_ERROR", "私有资料规则重算失败")
+            return {"status": "refreshed"}
+        finally:
+            projects.transition(project_id, "ruling", "reviewing")
 
 
 def rerun_rules(principal: Principal, project_id: uuid.UUID) -> RuleRunResult:

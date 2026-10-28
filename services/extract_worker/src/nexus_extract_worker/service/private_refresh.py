@@ -33,6 +33,26 @@ def request_after_extraction(org_id: uuid.UUID, project_id: uuid.UUID, actor: st
         if PENDING_NOTE not in reason:
             project.status_reason = f"{reason}\n{PENDING_NOTE}".strip()[-2000:]
         project.updated_by = actor
+        scenario = project.scenario
+        run_no = max(int(project.current_run_no), 1)
+
+    if scenario == "kyb":
+        from nexus_common.celery_app import app
+        from nexus_common.context import trace_id_var
+
+        try:
+            app.send_task(
+                "agent.refresh_private_kyb",
+                kwargs={
+                    "org_id": str(org_id), "project_id": str(project_id), "actor": actor,
+                    "run_no": run_no, "trace_id": trace_id_var.get(), "refresh_id": str(uuid.uuid4()),
+                },
+                queue="agent_control",
+            )
+            return True
+        except Exception as exc:
+            logger.warning("private KYB refresh dispatch failed for {}: {}", project_id, type(exc).__name__)
+            return False
 
     principal = Principal(user_id=None, org_id=org_id, org_code="", actor=actor)
     try:

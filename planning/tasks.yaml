@@ -4143,3 +4143,24 @@ tasks:
     edge_cases:
       - 既有事实内容不变时摘要稳定；其他输入及并发一致性仍需进一步处理
     tests: [services/extract_worker/tests/integration/test_resolve_task.py, services/extract_worker/tests/unit/test_resolution_digest.py]
+
+  - id: T131
+    title: 私有 KYB 资料后台重算编排
+    wave: 31
+    complexity: 5
+    risk: high
+    depends_on: [T125, T128, T129, T130]
+    owned_paths: [contracts/tasks.yaml, contracts/python/src/nexus_contracts/constants.py, packages/nexus-common/tests/unit/test_contracts_constants.py, services/agent/src/nexus_agent/service/runs.py, services/agent/src/nexus_agent/tasks.py, services/agent/tests/integration/test_private_kyb_refresh.py, services/extract_worker/src/nexus_extract_worker/service/private_refresh.py, services/extract_worker/tests/integration/test_private_refresh.py]
+    refs: [planning/architecture.md, planning/spec.md]
+    description: |
+      KYB 私有抽取完成后向 agent_control 异步派发任务，依次执行实体识别、图谱、KYB 规则、受益人及私有规则。
+      保留待核对标记，任何一步失败则不继续执行后续步骤且恢复复核状态。
+      当前缺少安全解除标记的原子版本控制；项目不处于复核状态或其他资料未就绪时任务失败，尚需恢复和重试机制。
+    acceptance:
+      - id: AC1
+        given: KYB 私有资料处理完成且项目处于复核阶段
+        when: 后台重算任务运行
+        then: 按实体、图谱、规则和受益人顺序执行，任一步失败不视为全部成功
+    edge_cases:
+      - 待核对标记不会自动清除；并发写入版本锁、等待和重试、真实端到端测试及部署仍未完成
+    tests: [services/agent/tests/integration/test_private_kyb_refresh.py, services/extract_worker/tests/integration/test_private_refresh.py, packages/nexus-common/tests/unit/test_contracts_constants.py]

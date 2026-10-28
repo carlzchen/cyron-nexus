@@ -199,6 +199,25 @@ tasks:
       其余文档继续；只有整步失败（全部文档失败、或 ingest/resolve/enrich/graph 失败）才把项目置为 partial（review P2）。
       运行前检查 project_runs 中本 run 是否 cancelled，每个节点开始前再检查一次，已取消则结束运行（review P8）。
 
+  agent.refresh_private_kyb:
+    service: agent
+    queue: agent_control
+    step: rules
+    version: 1
+    task_key: "{project_id}:private_refresh:{refresh_id}:v{version}"
+    args:
+      refresh_id: { type: string, format: uuid }
+    returns:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [refreshed] }
+    timeout_s: 5400
+    max_retries: 2
+    behavior: |
+      私有抽取完成后异步执行，按实体识别、图谱、KYB 规则、受益人、私有规则的顺序重算。
+      保留待核对标记；并发版本与标记解除仍需单独保证。
+
   agent.resume_project:
     service: agent
     queue: agent_control

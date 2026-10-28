@@ -114,6 +114,7 @@ def test_task_keys_render() -> None:
         "entities_digest": "b" * 16,
         "inputs_digest": "c" * 16,
         "resume_seq": 1,
+        "refresh_id": str(uuid.uuid4()),
     }
 
     assert tasks, "contracts/tasks.yaml must declare tasks"
