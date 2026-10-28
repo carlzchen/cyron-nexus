@@ -24,7 +24,7 @@ from nexus_common.context import trace_id_var
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.http import client, outbound_principal
-from nexus_common.models import Document, OrgSetting, ProjectDocument
+from nexus_common.models import Document, OrgSetting, Project, ProjectDocument
 from nexus_common.upload_status import refresh_upload_status
 from nexus_contracts.generated.internal import (
     UploadBatchRequest,
@@ -206,6 +206,28 @@ def request_rules_rerun(*, org_id: uuid.UUID, project_id: uuid.UUID, actor: str 
     Private documents change the facts the private rule set sees, so vault asks agent to rerun rules.
     A missing/unreachable agent must never fail the upload or the import itself.
     """
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        if project is None or project.is_deleted:
+            return False
+        scenario = project.scenario
+        run_no = max(int(project.current_run_no), 1)
+    if scenario == "kyb":
+        from nexus_common.celery_app import app
+
+        try:
+            app.send_task(
+                "agent.refresh_private_kyb",
+                kwargs={
+                    "org_id": str(org_id), "project_id": str(project_id), "actor": actor,
+                    "run_no": run_no, "trace_id": trace_id_var.get(), "refresh_id": str(uuid.uuid4()),
+                },
+                queue="agent_control",
+            )
+            return True
+        except Exception as exc:
+            logger.warning("vault: private KYB refresh dispatch failed for {}: {}", project_id, type(exc).__name__)
+            return False
     principal = Principal(user_id=None, org_id=org_id, org_code="", actor=actor)
     try:
         with client("agent") as http:

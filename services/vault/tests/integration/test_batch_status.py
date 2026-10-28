@@ -360,3 +360,48 @@ def test_private_upload_does_not_rerun_rules_before_extraction(
     document = uuid.UUID(body["files"][0]["document_id"])
     vault_tasks.import_document.apply(kwargs=_task_kwargs(org, project, document, "contract")).get()
     assert reruns == []
+
+
+def test_kyb_bank_confirmation_marks_pending_and_schedules_refresh(
+    seed: Any, make_client: Any, bank_files: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_common.celery_app import app
+    from nexus_common.models import Project
+    from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW
+
+    org = seed.org()
+    project = seed.project(org)
+    user = seed.user(org)
+    with session_scope(org) as session:
+        row = session.get(Project, project)
+        assert row is not None
+        row.scenario = "kyb"
+        row.exchange = None
+        row.board = None
+        row.external_ref = None
+        row.issuer_key = f"kyb:{uuid.uuid4().hex[:18].upper()}"
+    document = seed.document(org, project, content=_bank_content(bank_files), title="流水.xlsx")
+    client = make_client(org, user_id=user)
+    proposed = client.post(
+        "/internal/vault/bank/imports", json={"project_id": str(project), "document_id": str(document.id)}
+    )
+    assert proposed.status_code == 201, proposed.text
+    sent: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(app, "send_task", lambda name, **kwargs: sent.append((name, kwargs)))
+    confirmed = client.post(
+        f"/internal/vault/bank/imports/{proposed.json()['import_id']}/confirm",
+        json={"account": {
+            "holder_name": "发行人甲股份有限公司", "bank_name": "招商银行", "account_no": ACCOUNT,
+            "account_type": "corporate", "currency": "CNY",
+        }},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "imported"
+    assert len(sent) == 1
+    assert sent[0][0] == "agent.refresh_private_kyb"
+    assert sent[0][1]["kwargs"]["project_id"] == str(project)
+    with session_scope(org) as session:
+        row = session.get(Project, project)
+        assert row is not None
+        assert row.completeness == "incomplete"
+        assert PENDING_PRIVATE_REVIEW in (row.status_reason or "")

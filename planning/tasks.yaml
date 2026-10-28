@@ -4184,3 +4184,24 @@ tasks:
     edge_cases:
       - 重试次数有限；真实队列调度及端到端行为尚待验证
     tests: [services/agent/tests/integration/test_private_kyb_refresh.py, packages/nexus-common/tests/unit/test_contracts_constants.py]
+
+  - id: T133
+    title: KYB 银行流水导入触发私有重算
+    wave: 31
+    complexity: 3
+    risk: high
+    depends_on: [T131, T132]
+    owned_paths: [services/vault/src/nexus_vault/service/bank.py, services/vault/src/nexus_vault/service/uploads.py, services/vault/tests/unit/test_kyb_bank_refresh.py, services/vault/tests/integration/test_batch_status.py]
+    refs: [planning/spec.md, planning/uat-checklist.md]
+    description: |
+      KYB 银行流水确认时在同一事务设置项目待核对，确认后通过 agent_control 派发私有重算。
+      非 KYB 保持原有规则重跑方式；派发失败保留待核对，需后续恢复。
+      当前 Docker 服务不可用，数据库集成测试未运行；不得部署或视为通过。
+    acceptance:
+      - id: AC1
+        given: KYB 项目确认银行流水
+        when: 导入成功
+        then: 原子标记待核对并请求后台重算
+    edge_cases:
+      - 消息队列不可用时数据保留但自动重试派发尚未实现
+    tests: [services/vault/tests/unit/test_kyb_bank_refresh.py, services/vault/tests/integration/test_batch_status.py, services/vault/tests/integration/test_bank_import.py]

@@ -18,7 +18,8 @@ from nexus_common.crypto import encrypt, hmac_hash
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.llm import complete_json
-from nexus_common.models import BankAccount, BankImport, BankTransaction, Document, ProjectDocument
+from nexus_common.models import BankAccount, BankImport, BankTransaction, Document, Project, ProjectDocument
+from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW
 from nexus_contracts.generated.internal import (
     BankColumnMappingIn,
     BankImportConfirmRequest,
@@ -476,6 +477,15 @@ def confirm_bank_import(
             imp.balance_breaks = breaks
             imp.error = None
             imp.updated_by = actor_var.get()
+            project = session.execute(
+                select(Project).where(Project.id == imp.project_id, Project.is_deleted == 0).with_for_update()
+            ).scalar_one()
+            if project.scenario == "kyb":
+                project.completeness = "incomplete"
+                reason = project.status_reason or ""
+                if PENDING_PRIVATE_REVIEW not in reason:
+                    project.status_reason = f"{reason}\n{PENDING_PRIVATE_REVIEW}".strip()[-2000:]
+                project.updated_by = actor_var.get()
             session.flush()
             result = _result(imp)
     except Exception as exc:
