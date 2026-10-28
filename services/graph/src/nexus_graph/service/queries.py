@@ -86,6 +86,13 @@ def subgraph(*, org_id: uuid.UUID, project_id: uuid.UUID, depth: int, include_we
     else:
         nodes, edges, truncated = started
         backend = "neo4j"
+    from nexus_graph.service.ubo_graph import _reconcile_kyb_registry
+
+    original_count = len(edges)
+    edges, _ = _reconcile_kyb_registry(org_id, project_id, nodes, edges)
+    if len(edges) != original_count:
+        connected = {edge.src for edge in edges} | {edge.dst for edge in edges} | entity_ids
+        nodes = [node for node in nodes if node.id in connected]
     return Subgraph(
         nodes=[to_graph_node(node) for node in nodes],
         edges=[to_graph_edge(edge) for edge in edges],
@@ -139,11 +146,18 @@ def find_paths(*, org_id: uuid.UUID, query: PathQuery) -> PathQueryResult:
         paths, nodes, truncated = started
         backend = "neo4j"
 
+    from nexus_graph.service.ubo_graph import _reconcile_kyb_registry
+
+    all_edges = [edge for steps in paths for edge in steps]
+    current_edges, _ = _reconcile_kyb_registry(org_id, query.project_id, list(nodes.values()), all_edges)
+    current_keys = {edge.edge_key for edge in current_edges}
+    if any(edge.edge_key not in current_keys for edge in all_edges):
+        truncated = True
     found: list[FoundPath] = []
     source_set = set(sources)
     target_set = set(targets)
     for steps in paths:
-        if not steps:
+        if not steps or any(step.edge_key not in current_keys for step in steps):
             continue
         first = steps[0]
         last = steps[-1]
@@ -189,6 +203,13 @@ def neighbors(*, org_id: uuid.UUID, query: NeighborQuery) -> NeighborResult:
     else:
         nodes, edges = started
         backend = "neo4j"
+    from nexus_graph.service.ubo_graph import _reconcile_kyb_registry
+
+    original_count = len(edges)
+    edges, _ = _reconcile_kyb_registry(org_id, query.project_id, nodes, edges)
+    if len(edges) != original_count:
+        connected = {edge.src for edge in edges} | {edge.dst for edge in edges} | set(requested)
+        nodes = [node for node in nodes if node.id in connected]
     return NeighborResult(
         edges=[to_graph_edge(edge) for edge in edges],
         nodes=[to_graph_node(node) for node in nodes],
@@ -203,6 +224,17 @@ def get_edge(*, org_id: uuid.UUID, project_id: uuid.UUID, edge_key: str) -> Edge
         raise NexusError("EDGE_NOT_FOUND", f"edge {edge_key} not found")
     if edge.src not in entity_ids or edge.dst not in entity_ids:
         raise NexusError("EDGE_NOT_FOUND", f"edge {edge_key} is not in this project subgraph")
+    from nexus_graph.service.ubo_graph import _reconcile_kyb_registry
+
+    with session_scope(org_id) as session:
+        entities = repo.entities_by_ids(session, [edge.src, edge.dst])
+        nodes = [
+            Node(id=item.id, kind=item.kind, name=item.name, uscc=item.uscc, org_id=item.org_id)
+            for item in entities.values()
+        ]
+    current, _ = _reconcile_kyb_registry(org_id, project_id, nodes, [edge])
+    if not current:
+        raise NexusError("EDGE_NOT_FOUND", f"edge {edge_key} is no longer current")
     return EdgeWithFacts(edge=to_graph_edge(edge), fact_ids=list(edge.fact_ids))
 
 

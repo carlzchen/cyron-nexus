@@ -80,7 +80,9 @@ def test_public_registry_holder_is_scoped_and_unresolved_holder_marks_incomplete
         assert not session.scalars(select(Entity).where(Entity.name == "无代码企业")).all()
 
 
-def test_kyb_refresh_does_not_return_obsolete_registry_owner(seed: Any) -> None:
+def test_kyb_refresh_does_not_return_obsolete_registry_owner(
+    seed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     org = seed.org()
     issuer = seed.entity(org, "company", "被核查企业")
     project_id = _kyb(seed, org, issuer)
@@ -97,6 +99,11 @@ def test_kyb_refresh_does_not_return_obsolete_registry_owner(seed: Any) -> None:
     )
     seed.build(org, project_id)
     assert [owner["person_name"] for owner in _query(seed, org, project_id, issuer)["owners"]] == ["旧股东"]
+    with seed.client(org) as client:
+        original = client.get(f"/internal/graph/projects/{project_id}/subgraph", params={"depth": 2})
+        assert original.status_code == 200
+        old_edge_key = original.json()["edges"][0]["edge_key"]
+        old_holder = next(node["id"] for node in original.json()["nodes"] if node["name"] == "旧股东")
     seed.registry_fact(
         org,
         issuer,
@@ -122,6 +129,58 @@ def test_kyb_refresh_does_not_return_obsolete_registry_owner(seed: Any) -> None:
     result = _query(seed, org, project_id, issuer)
     assert [owner["person_name"] for owner in result["owners"]] == ["新股东"]
     assert result["incomplete"] is True  # stale graph data was detected
+
+    from nexus_graph.service import queries
+    from nexus_graph.service.runtime import FALLBACK
+
+    for use_fallback in (False, True):
+        if use_fallback:
+            monkeypatch.setattr(queries, "call_neo4j", lambda *args, **kwargs: FALLBACK)
+        with seed.client(org) as client:
+            graph = client.get(f"/internal/graph/projects/{project_id}/subgraph", params={"depth": 2})
+            assert graph.status_code == 200, graph.text
+            data = graph.json()
+            names = {node["name"] for node in data["nodes"]}
+            assert "新股东" in names
+            assert "旧股东" not in names
+            assert len(data["edges"]) == 1
+            neighbor = client.post(
+                "/internal/graph/neighbors", json={"project_id": str(project_id), "entity_ids": [str(issuer)]}
+            )
+            assert neighbor.status_code == 200, neighbor.text
+            assert old_edge_key not in {edge["edge_key"] for edge in neighbor.json()["edges"]}
+            detail = client.get(
+                f"/internal/graph/edges/{old_edge_key}", params={"project_id": str(project_id)}
+            )
+            assert detail.status_code == 404
+
+    # Keep the old person in the project via unrelated evidence: the old
+    # ownership edge must still be rejected even though both endpoints are visible.
+    document_id = seed.document(org, project_id)
+    seed.fact(
+        org,
+        project_id,
+        document_id,
+        kind="officer",
+        subject=uuid.UUID(old_holder),
+        object_=issuer,
+        payload={"person_name": "旧股东", "company_name": "被核查企业", "positions": ["director"]},
+    )
+    with seed.client(org) as client:
+        paths = client.post(
+            "/internal/graph/paths",
+            json={
+                "project_id": str(project_id),
+                "sources": [old_holder],
+                "targets": [str(issuer)],
+                "max_hops": 2,
+                "rel_types": ["HOLDS"],
+            },
+        )
+        assert paths.status_code == 200, paths.text
+        assert not paths.json()["paths"]
+        detail = client.get(f"/internal/graph/edges/{old_edge_key}", params={"project_id": str(project_id)})
+        assert detail.status_code == 404
 
 
 def test_private_registry_person_is_not_published(seed: Any) -> None:

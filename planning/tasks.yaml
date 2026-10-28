@@ -3982,3 +3982,33 @@ tasks:
       - 抽取中的资料不能当作已完成；实体消解完成不等于图谱、规则和 UBO 已验收
       - 私有材料触发的自动全链路重算、并发版本校验与待核对解除仍未完成
     tests: [services/extract_worker/tests/integration/test_resolve_task.py, services/agent/tests/integration/test_graph_flow.py]
+
+  - id: T124
+    title: KYB 普通图谱查询过滤已过期工商持股关系
+    wave: 30
+    complexity: 4
+    risk: high
+    depends_on: [T115, T116]
+    owned_paths: [services/graph/src/nexus_graph/service/queries.py, services/graph/tests/integration/test_kyb_registry_graph.py]
+    refs: [planning/spec.md, planning/data-model.md, contracts/internal.yaml]
+    description: |
+      读取 KYB 图谱、路径、邻居及边详情时，复用最新工商股东记录过滤过期的工商持股关系。
+      不删除共享图数据库中的历史边；过滤导致路径候选不足时返回截断提示。
+      普通非 KYB 图谱不改变业务结果。此项不处理工商以外的其他历史关系，也不宣称数据源完整。
+    acceptance:
+      - id: AC1
+        given: 工商股东从旧股东更新为新股东
+        when: 用 Neo4j 或 PG 回退查看 KYB 图谱及邻居
+        then: 只显示当前工商持股关系，不呈现旧持股关系
+      - id: AC2
+        given: 旧股东因其他事实仍是项目实体
+        when: 查询旧持股路径或边详情
+        then: 旧持股路径不返回，边详情返回不存在
+      - id: AC3
+        given: 普通 IPO 项目
+        when: 查询图谱
+        then: 不因 KYB 过滤改变结果
+    edge_cases:
+      - 共享历史边不被物理删除，其他项目数据保持可用
+      - 工商查询、私有资料全链路重算及 UAT 仍需单独完成
+    tests: [services/graph/tests/integration/test_kyb_registry_graph.py, services/graph/tests/integration/test_queries.py, services/graph/tests/integration/test_fallback.py, services/graph/tests/integration/test_build.py]
