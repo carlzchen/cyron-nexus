@@ -66,6 +66,7 @@ from nexus_common.models import (
 from nexus_common.ubo_status import (
     PENDING_PRIVATE_REVIEW,
     latest_project_run,
+    private_documents_ready,
     private_evidence_newer,
     ubo_result_is_current,
 )
@@ -1049,6 +1050,7 @@ class SqlExportRepository:
                 and PENDING_PRIVATE_REVIEW not in (project.status_reason or "")
                 and ubo_run
                 and ubo_result_is_current(latest_project_run(session, project_id), ubo_run)
+                and private_documents_ready(session, project_id)
                 and not private_evidence_newer(session, project_id, ubo_run.created_at)
             ):
                 ubo_rows = list(

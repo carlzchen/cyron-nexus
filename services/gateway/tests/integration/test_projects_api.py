@@ -1432,3 +1432,56 @@ def test_kyb_create_does_not_dispatch_without_run_permission(
     )
     assert response.status_code == 201
     assert "未确认" in response.json()["status_reason"]
+
+
+def test_kyb_recompute_rejects_private_upload_arriving_during_calculation(
+    owner_engine: Engine, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_common.models import Document, ProjectDocument
+    from nexus_gateway.routers import kyb
+
+    seed = _seed(owner_engine)
+    with session_scope(seed.org.id) as session:
+        project = session.get(Project, seed.project.id)
+        assert project is not None
+        project.scenario = "kyb"
+        project.exchange = None
+        project.board = None
+        project.external_ref = None
+        project.issuer_key = "kyb:91110108777062155P"
+        project.issuer_entity_id = kyb._ensure_issuer(
+            session, seed.org.id, "91110108777062155P", "测试", "svc:test"
+        )
+        issuer_id = project.issuer_entity_id
+
+    def compute_with_concurrent_upload(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        with session_scope(seed.org.id) as session:
+            document = Document(
+                org_id=seed.org.id,
+                source="upload",
+                doc_type="contract",
+                title="合成合同",
+                object_key=f"uploads/{uuid.uuid4()}.pdf",
+                sha256=uuid.uuid4().hex * 2,
+                mime_type="application/pdf",
+                parse_status="pending",
+                created_by="test",
+                updated_by="test",
+            )
+            session.add(document)
+            session.flush()
+            session.add(
+                ProjectDocument(
+                    org_id=seed.org.id,
+                    project_id=seed.project.id,
+                    document_id=document.id,
+                    created_by="test",
+                    updated_by="test",
+                )
+            )
+        return {"entity_id": str(issuer_id), "incomplete": False}
+
+    monkeypatch.setattr(kyb, "call_internal", compute_with_concurrent_upload)
+    response = client.post(f"/api/v1/kyb/projects/{seed.project.id}/ubo", headers=_creator_headers(seed))
+    assert response.status_code == 409
+    assert response.json()["code"] == "RULES_RERUNNING"

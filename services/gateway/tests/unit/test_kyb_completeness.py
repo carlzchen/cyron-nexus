@@ -33,6 +33,7 @@ def test_ubo_completeness(monkeypatch: pytest.MonkeyPatch, rows: list[bool], inc
     monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
     monkeypatch.setattr(kyb, "latest_project_run", lambda *args: None)
     monkeypatch.setattr(kyb, "private_evidence_newer", lambda *args: False)
+    monkeypatch.setattr(kyb, "private_documents_ready", lambda *args: True)
     now = datetime.now(UTC)
     run = SimpleNamespace(
         id=uuid4(),
@@ -89,6 +90,7 @@ def test_ubo_failed_or_running_does_not_expose_stale_rows(
     monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
     monkeypatch.setattr(kyb, "latest_project_run", lambda *args: None)
     monkeypatch.setattr(kyb, "private_evidence_newer", lambda *args: False)
+    monkeypatch.setattr(kyb, "private_documents_ready", lambda *args: True)
     monkeypatch.setattr(
         kyb, "_latest_ubo_run", lambda *args: SimpleNamespace(status=status, ubo_incomplete=None)
     )

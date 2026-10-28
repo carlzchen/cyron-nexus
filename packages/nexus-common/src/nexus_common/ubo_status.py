@@ -82,3 +82,60 @@ def private_evidence_newer(session: Session, project_id: uuid.UUID, computed_fro
         .limit(1)
     ).first()
     return changed_extract is not None
+
+
+def private_documents_ready(session: Session, project_id: uuid.UUID) -> bool:
+    """Return false until linked private documents are processed or manually reviewed.
+
+    An upload before a UBO calculation is not evidence that its extraction already
+    finished. Unknown, failed, partial, or untracked input therefore fails closed.
+    """
+    from nexus_common.models import BankImport, PipelineTask
+
+    documents = list(
+        session.scalars(
+            select(Document)
+            .join(ProjectDocument, ProjectDocument.document_id == Document.id)
+            .where(
+                ProjectDocument.project_id == project_id,
+                ProjectDocument.is_deleted == 0,
+                Document.is_deleted == 0,
+                Document.org_id.is_not(None),
+            )
+        ).all()
+    )
+    for document in documents:
+        if document.doc_type in {"contract", "visit_record", "confirmation"}:
+            if document.parse_status != "parsed":
+                return False
+            prefix = f"{project_id}:extract_private:{document.id}:v"
+            task = session.execute(
+                select(PipelineTask)
+                .where(
+                    PipelineTask.project_id == project_id,
+                    PipelineTask.document_id == document.id,
+                    PipelineTask.is_deleted == 0,
+                    PipelineTask.task_key.startswith(prefix),
+                )
+                .order_by(PipelineTask.created_at.desc(), PipelineTask.id.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if task is None or task.status != "succeeded":
+                return False
+        elif document.doc_type == "bank_statement":
+            bank = session.execute(
+                select(BankImport)
+                .where(
+                    BankImport.project_id == project_id,
+                    BankImport.document_id == document.id,
+                    BankImport.is_deleted == 0,
+                )
+                .order_by(BankImport.created_at.desc(), BankImport.id.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if bank is None or bank.status != "imported":
+                return False
+        else:
+            # Other private files are reference-only until explicitly processed.
+            return False
+    return True

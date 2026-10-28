@@ -4012,3 +4012,34 @@ tasks:
       - 共享历史边不被物理删除，其他项目数据保持可用
       - 工商查询、私有资料全链路重算及 UAT 仍需单独完成
     tests: [services/graph/tests/integration/test_kyb_registry_graph.py, services/graph/tests/integration/test_queries.py, services/graph/tests/integration/test_fallback.py, services/graph/tests/integration/test_build.py]
+
+  - id: T125
+    title: KYB 受益人计算前检查私有资料处理状态
+    wave: 30
+    complexity: 4
+    risk: high
+    depends_on: [T121, T122, T123]
+    owned_paths: [packages/nexus-common/src/nexus_common/ubo_status.py, services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/unit/test_kyb_completeness.py, services/gateway/tests/integration/test_projects_api.py, services/agent/src/nexus_agent/service/exports.py, services/agent/tests/integration/test_private_ubo_readiness.py]
+    refs: [planning/spec.md, planning/data-model.md, contracts/openapi.yaml]
+    description: |
+      KYB 已关联的私有合同、走访、函证必须解析完成且私有抽取成功，银行流水必须完成确认导入；
+      未处理、失败、部分解析、无任务记录或其他仅归档资料保守视为尚未就绪。
+      页面、计算与底稿共享同一就绪判断，计算返回前再检查一次，以防计算期间新增未处理资料。
+      当前保护并未提供完整的原子并发版本控制；后台重试、图谱与规则更新仍需继续实现。
+    acceptance:
+      - id: AC1
+        given: 私有合同已上传但解析或抽取未完成
+        when: 查询、计算或导出受益人
+        then: 不把旧结果当成当前结论，也不返回重算结果
+      - id: AC2
+        given: 合同完整解析且私有抽取成功
+        when: 检查资料状态
+        then: 允许进入后续图谱及规则复核，不代表整体验收完成
+      - id: AC3
+        given: 计算期间新上传未处理文件
+        when: 计算准备返回
+        then: 返回并发提示，不输出过期结果
+    edge_cases:
+      - 部分 OCR、未知资料与未确认银行流水需人工处理，不当作完成
+      - 返回后与并发写入之间仍需数据库版本锁，自动全链路和解除待核对仍未完成
+    tests: [services/agent/tests/integration/test_private_ubo_readiness.py, services/gateway/tests/integration/test_projects_api.py, services/gateway/tests/unit/test_kyb_completeness.py, services/agent/tests/integration/test_kyb_export_context.py]

@@ -22,6 +22,7 @@ from nexus_common.models import Entity, Project, ProjectGroup, ProjectMember, Ru
 from nexus_common.ubo_status import (
     PENDING_PRIVATE_REVIEW,
     latest_project_run,
+    private_documents_ready,
     private_evidence_newer,
     ubo_result_is_current,
 )
@@ -358,6 +359,7 @@ def get_ubo_results(
             run is None
             or PENDING_PRIVATE_REVIEW in (getattr(project, "status_reason", None) or "")
             or not ubo_result_is_current(pipeline_run, run)
+            or not private_documents_ready(session, project.id)
             or private_evidence_newer(session, project.id, run.created_at)
         ):
             return UboResultPage(items=[], incomplete=True, computed_at=None, cycles_truncated=None)
@@ -390,6 +392,8 @@ def compute_ubo(
         pipeline_run = latest_project_run(session, project.id)
         if pipeline_run is not None and pipeline_run.status == "running":
             raise NexusError("PIPELINE_RUNNING", "project pipeline is running")
+        if not private_documents_ready(session, project.id):
+            raise NexusError("INVALID_PROJECT_STATE", "私有资料尚未完成处理或需要人工复核")
     issuer_entity_id = _repair_project_issuer(current, project.id)
     result = call_internal(
         current,
@@ -405,6 +409,13 @@ def compute_ubo(
     if entity_id is None:
         raise NexusError("VALIDATION_ERROR", "the project has no issuer entity to traverse")
     with session_scope(current.org_id) as session:
+        current_project = session.get(Project, project.id)
+        if (
+            current_project is None
+            or PENDING_PRIVATE_REVIEW in (current_project.status_reason or "")
+            or not private_documents_ready(session, project.id)
+        ):
+            raise NexusError("RULES_RERUNNING", "计算期间私有资料发生变化，请稍后重新核对")
         rows = _load_ubo(session, project.id, current.org_id, uuid.UUID(str(entity_id)))
         owners = [_ubo_model(row) for row in rows]
     write_audit(current, "kyb.ubo.compute", "project", project.id, entity_id=str(entity_id))
