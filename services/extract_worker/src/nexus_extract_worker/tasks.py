@@ -29,6 +29,7 @@ from nexus_extract_worker.service.batching import batch_slices, slice_for_fact
 from nexus_extract_worker.service.merge import FACT_KINDS, RawFact, merge_facts
 from nexus_extract_worker.service.normalize import normalize_text
 from nexus_extract_worker.service.planning import plan_extraction_chunks
+from nexus_extract_worker.service.private_refresh import request_after_extraction
 from nexus_extract_worker.service.quotes import pages_with_tables, verify_quote
 from nexus_extract_worker.service.resolution import ResolutionResult, resolve_entities
 
@@ -99,13 +100,16 @@ def extract_private_document(
     project_uuid = uuid.UUID(project_id)
     document_uuid = uuid.UUID(document_id)
     with task_context(org_uuid, actor, trace_id, project_uuid, _celery_id(self)):
-        return tasks_private.extract_private_document(
+        result = tasks_private.extract_private_document(
             org_id=org_uuid,
             project_id=project_uuid,
             run_no=run_no,
             document_id=document_uuid,
             doc_type=doc_type,
         )
+        if doc_type in {"contract", "visit_record", "confirmation"}:
+            request_after_extraction(org_uuid, project_uuid, actor)
+        return result
 
 
 @app.task(name="extract.resolve_project", bind=True, acks_late=True)

@@ -63,7 +63,12 @@ from nexus_common.models import (
     RuleSet,
     UboResult,
 )
-from nexus_common.ubo_status import latest_project_run, ubo_result_is_current
+from nexus_common.ubo_status import (
+    PENDING_PRIVATE_REVIEW,
+    latest_project_run,
+    private_evidence_newer,
+    ubo_result_is_current,
+)
 
 NOT_FOUND_TEXT = "经核查未发现"
 """Text written when review dismissed every flag (UC-1 E5, spec §7 boundary 11)."""
@@ -1041,8 +1046,10 @@ class SqlExportRepository:
             if (
                 project.scenario == "kyb"
                 and project.issuer_entity_id
+                and PENDING_PRIVATE_REVIEW not in (project.status_reason or "")
                 and ubo_run
                 and ubo_result_is_current(latest_project_run(session, project_id), ubo_run)
+                and not private_evidence_newer(session, project_id, ubo_run.created_at)
             ):
                 ubo_rows = list(
                     session.scalars(

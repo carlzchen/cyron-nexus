@@ -340,3 +340,23 @@ def test_private_batch_waits_for_parse_and_extract_and_tracks_retry(
     with ThreadPoolExecutor(max_workers=4) as executor:
         list(executor.map(lambda _: refresh_upload_status(org, doc_id), range(8)))
     assert seed.batch_row(org, batch_id).status == "imported"
+
+
+def test_private_upload_does_not_rerun_rules_before_extraction(
+    seed: Any, make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _capture_dispatch(monkeypatch)
+    reruns = _capture_rerun(monkeypatch)
+    monkeypatch.setattr(vault_tasks, "ensure_local_model_available", lambda **kwargs: None)
+    monkeypatch.setattr(dispatch, "dispatch_private_extraction", lambda **kwargs: "extract-id")
+    org = seed.org()
+    project = seed.project(org)
+    user = seed.user(org)
+    body = _upload(
+        make_client(org, user_id=user),
+        project,
+        [_file(seed.storage, org, "uploads/early.pdf", b"%PDF test", "contract", "合同.pdf")],
+    )
+    document = uuid.UUID(body["files"][0]["document_id"])
+    vault_tasks.import_document.apply(kwargs=_task_kwargs(org, project, document, "contract")).get()
+    assert reruns == []

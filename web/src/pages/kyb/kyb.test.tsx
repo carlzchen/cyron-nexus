@@ -54,6 +54,17 @@ async function fillCreateForm(uscc: string) {
 }
 
 describe("KybPage", () => {
+  test("new private evidence shows that graph and rules need review", async () => {
+    server.use(
+      http.get("/api/v1/projects/:project_id", () => HttpResponse.json(projectDetail({
+        status: "reviewing", status_reason: "私有资料已更新，需重新核对规则和关系图", completeness: "incomplete",
+      }))),
+      uboPageHandler(makeUboPage([], { incomplete: true })),
+    );
+    renderKybPage();
+    expect(await screen.findByTestId("kyb-private-pending")).toHaveTextContent("需重新核对规则和关系图");
+    expect(screen.getByTestId("kyb-recompute")).toBeDisabled();
+  });
   test("running project hides stale results and disables recompute", async () => {
     server.use(
       http.get("/api/v1/projects/:project_id", () => HttpResponse.json(projectDetail({ status: "enriching" }))),

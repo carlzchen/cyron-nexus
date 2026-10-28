@@ -407,7 +407,7 @@ function UboView({ projectId }: { projectId: string }) {
           <Link to="/kyb" data-testid="kyb-new-project-link">
             新建 KYB 项目
           </Link>
-          <Button data-testid="kyb-recompute" loading={recompute.isPending} disabled={!project || processing || canRetry} onClick={() => recompute.mutate()}>
+          <Button data-testid="kyb-recompute" loading={recompute.isPending} disabled={!project || processing || canRetry || !!project.status_reason?.includes("私有资料已更新")} onClick={() => recompute.mutate()}>
             重新计算
           </Button>
         </Space>
@@ -418,6 +418,11 @@ function UboView({ projectId }: { projectId: string }) {
       ) : null}
 
       {projectQuery.isError ? <ProblemAlert error={projectQuery.error} /> : null}
+      {project?.status_reason?.includes("私有资料已更新") ? (
+        <Alert data-testid="kyb-private-pending" type="warning" showIcon
+          message="私有资料已更新，需重新核对规则和关系图"
+          description="抽取完成不代表图谱和核查结论已更新，请复核项目后再使用结果。" />
+      ) : null}
       {processing ? (
         <Alert data-testid="kyb-processing" type="info" showIcon
           message="正在查询工商资料并计算受益所有人" description="处理完成后页面会自动更新。" />

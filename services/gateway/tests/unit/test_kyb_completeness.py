@@ -32,6 +32,7 @@ def test_ubo_completeness(monkeypatch: pytest.MonkeyPatch, rows: list[bool], inc
     monkeypatch.setattr(kyb, "load_project_checked", lambda *args: SimpleNamespace(id=project_id))
     monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
     monkeypatch.setattr(kyb, "latest_project_run", lambda *args: None)
+    monkeypatch.setattr(kyb, "private_evidence_newer", lambda *args: False)
     now = datetime.now(UTC)
     run = SimpleNamespace(
         id=uuid4(),
@@ -39,6 +40,7 @@ def test_ubo_completeness(monkeypatch: pytest.MonkeyPatch, rows: list[bool], inc
         ubo_incomplete=not rows or any(rows),
         ubo_cycles_truncated=False,
         finished_at=now,
+        created_at=now,
     )
     monkeypatch.setattr(kyb, "_latest_ubo_run", lambda *args: run)
     stored = [
@@ -86,6 +88,7 @@ def test_ubo_failed_or_running_does_not_expose_stale_rows(
     )
     monkeypatch.setattr(kyb, "session_scope", lambda *args: nullcontext(None))
     monkeypatch.setattr(kyb, "latest_project_run", lambda *args: None)
+    monkeypatch.setattr(kyb, "private_evidence_newer", lambda *args: False)
     monkeypatch.setattr(
         kyb, "_latest_ubo_run", lambda *args: SimpleNamespace(status=status, ubo_incomplete=None)
     )
@@ -131,3 +134,25 @@ def test_new_pipeline_hides_previously_successful_owners(monkeypatch: pytest.Mon
     assert response.status_code == 200
     assert response.json()["items"] == []
     assert response.json()["incomplete"] is True
+
+
+def test_pending_private_review_blocks_ubo_recompute(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nexus_common.errors import NexusError
+    from nexus_common.ubo_status import PENDING_PRIVATE_REVIEW
+
+    project_id, org, user = uuid4(), uuid4(), uuid4()
+    principal = Principal(
+        user_id=user,
+        org_id=org,
+        org_code="test",
+        roles=frozenset({"analyst"}),
+        group_codes=frozenset(),
+        actor=f"user:{user}",
+    )
+    project = SimpleNamespace(id=project_id, status_reason=PENDING_PRIVATE_REVIEW)
+    monkeypatch.setattr(kyb, "load_project_checked", lambda *args: project)
+    monkeypatch.setattr(kyb, "authorize_project", lambda *args, **kwargs: None)
+    monkeypatch.setattr(kyb, "call_internal", lambda *args, **kwargs: pytest.fail("must not recompute"))
+    with pytest.raises(NexusError) as exc:
+        kyb.compute_ubo(project_id, principal)
+    assert exc.value.code == "INVALID_PROJECT_STATE"

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from nexus_common.models import ProjectRun
+from nexus_common.models import Document, ExtractionRun, Fact, ProjectDocument, ProjectRun
+
+PENDING_PRIVATE_REVIEW = "私有资料已更新，需重新核对规则和关系图"
 
 
 def latest_project_run(session: Session, project_id: uuid.UUID) -> ProjectRun | None:
@@ -35,3 +38,47 @@ def ubo_result_is_current(project_run: Any, ubo_run: Any) -> bool:
         # An independently re-run calculation after the pipeline stopped is acceptable.
         return project_run.finished_at is not None and ubo_run.created_at > project_run.finished_at
     return project_run.status in {"interrupted", "succeeded"}
+
+
+def private_evidence_newer(session: Session, project_id: uuid.UUID, computed_from: datetime) -> bool:
+    """Conservatively invalidate a UBO result when linked private evidence changes later."""
+    linked = (
+        select(ProjectDocument.document_id)
+        .join(Document, Document.id == ProjectDocument.document_id)
+        .where(
+            ProjectDocument.project_id == project_id,
+            ProjectDocument.is_deleted == 0,
+            Document.is_deleted == 0,
+            Document.org_id.is_not(None),
+        )
+    )
+    changed_link = session.execute(
+        select(ProjectDocument.id)
+        .join(Document, Document.id == ProjectDocument.document_id)
+        .where(
+            ProjectDocument.project_id == project_id,
+            ProjectDocument.is_deleted == 0,
+            Document.is_deleted == 0,
+            Document.org_id.is_not(None),
+            or_(ProjectDocument.updated_at > computed_from, Document.updated_at > computed_from),
+        )
+        .limit(1)
+    ).first()
+    if changed_link is not None:
+        return True
+    changed_fact = session.execute(
+        select(Fact.id).where(Fact.document_id.in_(linked), Fact.updated_at > computed_from).limit(1)
+    ).first()
+    if changed_fact is not None:
+        return True
+    changed_extract = session.execute(
+        select(ExtractionRun.id)
+        .where(
+            ExtractionRun.project_id == project_id,
+            ExtractionRun.document_id.in_(linked),
+            ExtractionRun.is_deleted == 0,
+            or_(ExtractionRun.started_at > computed_from, ExtractionRun.finished_at > computed_from),
+        )
+        .limit(1)
+    ).first()
+    return changed_extract is not None

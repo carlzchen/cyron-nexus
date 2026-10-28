@@ -3916,3 +3916,37 @@ tasks:
       - 所有文件结束后才判定混合批次失败，银行流水确认仍由原流程控制
       - 私有文件抽取完成后规则刷新、重复文件归属及真实消息队列端到端测试仍待实现
     tests: [services/vault/tests/integration/test_batch_status.py, packages/nexus-common/tests/test_upload_status_callbacks.py, packages/nexus-common/tests/integration/test_planner_task_failure.py, services/gateway/tests/unit/test_private_membership.py]
+
+  - id: T122
+    title: 私有事实写入后请求规则刷新并防止使用旧 UBO 结果
+    wave: 30
+    complexity: 5
+    risk: high
+    depends_on: [T119, T120, T121]
+    owned_paths: [packages/nexus-common/src/nexus_common/ubo_status.py, services/gateway/src/nexus_gateway/routers/kyb.py, services/gateway/tests/unit/test_kyb_completeness.py, services/agent/src/nexus_agent/service/exports.py, services/agent/src/nexus_agent/service/runs.py, services/agent/tests/integration/test_kyb_export_context.py, services/extract_worker/src/nexus_extract_worker/tasks.py, services/extract_worker/src/nexus_extract_worker/service/private_refresh.py, services/extract_worker/tests/unit/test_private_refresh.py, services/extract_worker/tests/integration/test_private_refresh.py, services/vault/src/nexus_vault/tasks.py, services/vault/tests/integration/test_batch_status.py, web/src/pages/kyb/index.tsx, web/src/pages/kyb/kyb.test.tsx]
+    refs: [planning/spec.md, planning/architecture.md, contracts/internal.yaml]
+    description: |
+      合同、走访和函证不再在文件刚进入队列时重跑规则；私有抽取成功提交后请求一次规则刷新。
+      不论刷新请求是否被接受，项目都标记不完整并追加仍需核对规则和图谱的提示。
+      链接、文件、抽取运行或事实在 UBO 计算开始后发生变化时，页面与底稿不再使用旧受益人结果。
+      存在待核对提示期间禁止重算或导出 UBO，以免使用尚未更新的图谱；解除提示的完整流程仍待实现。
+      规则请求是尽力而为，当前不保证后台繁忙时自动重试、不自动完成实体消解与图谱重建，
+      补充规则失败也可能不会体现在代理服务的单一返回值中；不得将 HTTP 200 视为业务核查完成。
+    acceptance:
+      - id: AC1
+        given: 私有文件已排队但抽取未完成
+        when: vault 导入结束
+        then: 不提前重跑私有规则
+      - id: AC2
+        given: 私有事实已成功写入
+        when: 请求规则刷新成功、拒绝或服务不可用
+        then: 在写入后发出请求，并保留项目不完整及待核对提示
+      - id: AC3
+        given: 受益人结果生成后新增或修改私有证据
+        when: 查询或导出
+        then: 不把旧 UBO 结果作为当前结果
+    edge_cases:
+      - 服务忙时提示待核对但不会自动重试；实体消解、图谱重建和规则失败可见性仍需实现
+      - 时间戳检查覆盖当前链接、文件、抽取及事实更新；软删除后的历史链接与并发快照仍需补充验证
+      - 不等同真实私有模型和完整 KYB 流程 UAT 通过
+    tests: [services/extract_worker/tests/unit/test_private_refresh.py, services/extract_worker/tests/integration/test_private_refresh.py, services/vault/tests/integration/test_batch_status.py, services/agent/tests/integration/test_kyb_export_context.py, services/gateway/tests/unit/test_kyb_completeness.py, web/src/pages/kyb/kyb.test.tsx]

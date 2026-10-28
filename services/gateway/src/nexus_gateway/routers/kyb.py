@@ -19,7 +19,12 @@ from nexus_common.auth import Principal
 from nexus_common.db import session_scope
 from nexus_common.errors import NexusError
 from nexus_common.models import Entity, Project, ProjectGroup, ProjectMember, RuleRun, UboResult
-from nexus_common.ubo_status import latest_project_run, ubo_result_is_current
+from nexus_common.ubo_status import (
+    PENDING_PRIVATE_REVIEW,
+    latest_project_run,
+    private_evidence_newer,
+    ubo_result_is_current,
+)
 from nexus_contracts.generated.api import (
     KybProjectCreate,
     PathStep,
@@ -349,7 +354,12 @@ def get_ubo_results(
         # Historical runs without run-level state and failed/running recalculations
         # cannot establish whether an earlier owner projection is still valid.
         pipeline_run = latest_project_run(session, project.id)
-        if run is None or not ubo_result_is_current(pipeline_run, run):
+        if (
+            run is None
+            or PENDING_PRIVATE_REVIEW in (getattr(project, "status_reason", None) or "")
+            or not ubo_result_is_current(pipeline_run, run)
+            or private_evidence_newer(session, project.id, run.created_at)
+        ):
             return UboResultPage(items=[], incomplete=True, computed_at=None, cycles_truncated=None)
         rows = _load_ubo(session, project.id, current.org_id, target, run.id)
         return UboResultPage(
@@ -374,6 +384,8 @@ def compute_ubo(
 ) -> UboComputation:
     project = load_project_checked(project_id, current, "read")
     authorize_project(current, "run", project)
+    if PENDING_PRIVATE_REVIEW in (project.status_reason or ""):
+        raise NexusError("INVALID_PROJECT_STATE", "private evidence requires graph and rule review")
     with session_scope(current.org_id) as session:
         pipeline_run = latest_project_run(session, project.id)
         if pipeline_run is not None and pipeline_run.status == "running":

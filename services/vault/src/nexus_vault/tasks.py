@@ -32,7 +32,7 @@ PURGE_TASK_KEY_TEMPLATE = "{project_id}:vault_import:purge:{inputs_digest}:v" + 
 PLATFORM_PROJECT_ID = uuid.UUID(int=0)
 PRIVATE_EXTRACTION_DOC_TYPES = frozenset({"contract", "visit_record", "confirmation"})
 #: Private doc types whose successful import changes the facts seen by the private rule set.
-RERUN_DOC_TYPES = frozenset({"bank_statement", *PRIVATE_EXTRACTION_DOC_TYPES})
+RERUN_DOC_TYPES = frozenset({"bank_statement"})
 _FAIL_CODES = {
     "LOCAL_MODEL_UNAVAILABLE": "local_model_unavailable",
     "LLM_OUTPUT_INVALID": "llm_output_invalid",
