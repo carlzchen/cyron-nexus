@@ -226,3 +226,20 @@ def test_kyb_resolves_private_fact_without_replacing_subject(seed) -> None:
         assert subject.org_id == org_id
     with session_scope(None) as session:
         assert session.scalar(select(Entity.id).where(Entity.name == "私有合同对方")) is None
+    with task_context(org_id, "svc:test"), session_scope(org_id) as session:
+        fact = session.get(Fact, fact_id)
+        assert fact is not None
+        fact.payload = {"counterparty_name": "修正后的合同对方", "signatory": "私有签署人"}
+    resolve_project.run(
+        org_id=str(org_id), actor="svc:test", project_id=str(project_id), run_no=1, trace_id="test"
+    )
+    with session_scope(org_id) as session:
+        project = session.get(Project, project_id)
+        fact = session.get(Fact, fact_id)
+        assert project is not None
+        assert project.issuer_entity_id == root_id
+        assert fact is not None
+        assert fact.subject_entity_id is not None
+        subject = session.get(Entity, fact.subject_entity_id)
+        assert subject is not None
+        assert subject.name == "修正后的合同对方"

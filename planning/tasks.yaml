@@ -4123,3 +4123,23 @@ tasks:
     edge_cases:
       - 同时提交的资料变动仍需版本和锁保护；完整重算链路尚未完成
     tests: [services/graph/tests/integration/test_graph_input_digest.py]
+
+  - id: T130
+    title: 实体识别缓存识别事实内容修订
+    wave: 30
+    complexity: 3
+    risk: high
+    depends_on: [T124, T129]
+    owned_paths: [contracts/tasks.yaml, services/extract_worker/src/nexus_extract_worker/repo/resolution.py, services/extract_worker/src/nexus_extract_worker/tasks.py, services/extract_worker/tests/integration/test_resolve_task.py, services/extract_worker/tests/unit/test_resolution_digest.py]
+    refs: [planning/architecture.md, planning/uat-checklist.md]
+    description: |
+      实体识别使用事实 id、文档 id、类型和内容的稳定摘要，内容变化后重新识别；不包含识别回填的实体字段。
+      使用新的任务版本避免误命中旧摘要缓存。其他别名和实体目录的并发变更尚需版本控制。
+    acceptance:
+      - id: AC1
+        given: KYB 私有合同已经识别对方实体
+        when: 修正合同事实中的对方名称并再次识别
+        then: 关联修正后的实体，且保留原 KYB 核查主体
+    edge_cases:
+      - 既有事实内容不变时摘要稳定；其他输入及并发一致性仍需进一步处理
+    tests: [services/extract_worker/tests/integration/test_resolve_task.py, services/extract_worker/tests/unit/test_resolution_digest.py]

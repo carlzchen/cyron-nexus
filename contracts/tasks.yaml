@@ -131,7 +131,7 @@ tasks:
     timeout_s: 1200
     max_retries: 2
     behavior: |
-      facts_digest = 本项目所有文档的 facts id 排序后 sha256 前 16 位（由调用方 agent 计算并放进 task_key；任务内重新计算校验）。
+      facts_digest = 按 id 排序后，对每条事实的 id、document_id、kind 和规范化 payload 计算 sha256 前 16 位；任务内计算。解析回填的实体 id 不进入摘要，避免自身写入导致重复执行。
       规则见 spec 12 和 data-model.md#entities。完成后回填 projects.issuer_entity_id。
 
   registry.enrich_project:

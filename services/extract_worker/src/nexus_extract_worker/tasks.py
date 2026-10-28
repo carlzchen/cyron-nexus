@@ -34,6 +34,7 @@ from nexus_extract_worker.service.quotes import pages_with_tables, verify_quote
 from nexus_extract_worker.service.resolution import ResolutionResult, resolve_entities
 
 TASK_VERSION = 2  # v2 (X17): batched calls + prompt v2
+RESOLVE_TASK_VERSION = 3  # Cache key includes input content, not only fact IDs.
 PROMPT_VERSION = contracts.PROMPT_VERSION
 
 
@@ -459,7 +460,7 @@ def _resolve_project(*, org_id: uuid.UUID, actor: str, project_id: uuid.UUID, ru
             raise NexusError("VALIDATION_ERROR", "KYB project has no verified subject")
 
     digest = resolution_repo.facts_digest(facts)
-    task_key = f"{project_id}:resolve:{digest}:v{TASK_VERSION}"
+    task_key = f"{project_id}:resolve:{digest}:v{RESOLVE_TASK_VERSION}"
     cached = common_tasks.begin(
         task_key=task_key,
         step="resolve",

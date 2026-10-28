@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from decimal import Decimal
@@ -259,6 +260,10 @@ def set_project_issuer(session: Session, *, project_id: uuid.UUID, entity_id: uu
 
 
 def facts_digest(facts: Sequence[Fact]) -> str:
-    """`sha256(sorted fact ids)[:16]` as required by the resolve task_key in contracts/tasks.yaml."""
-    material = ",".join(sorted(str(fact.id) for fact in facts))
+    """Fingerprint resolution inputs without including fields written by resolution itself."""
+    inputs = [
+        {"id": str(fact.id), "document_id": str(fact.document_id), "kind": fact.kind, "payload": fact.payload}
+        for fact in sorted(facts, key=lambda item: str(item.id))
+    ]
+    material = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
