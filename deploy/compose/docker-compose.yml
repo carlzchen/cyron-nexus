@@ -171,7 +171,13 @@ services:
     image: nexus/parse_worker:dev
     build: { context: ../.., dockerfile: deploy/compose/python.Dockerfile, args: { PACKAGE: nexus-parse-worker } }
     command: celery -A nexus_parse_worker.tasks worker -Q parse -c 1 --max-tasks-per-child 10 --max-memory-per-child 1800000 -n parse@%h
-    environment: { <<: *app-env, NEXUS_SERVICE_NAME: parse-worker, HF_HOME: /cache/hf }
+    environment:
+      <<: *app-env
+      NEXUS_SERVICE_NAME: parse-worker
+      HF_HOME: /cache/hf
+      # The host-native OCR service is mineru-kit, which only speaks the v1 API
+      # (POST /v1/file_parse). The legacy MinerU API is not deployed by this compose file.
+      NEXUS_MINERU_PROTOCOL: v1
     volumes: [hf-cache:/cache/hf]
     mem_limit: 2304m
   extract-worker:
@@ -315,6 +321,9 @@ services:
       JAVA_OPTS_APPEND: "-Xms64m -Xmx256m -XX:MaxMetaspaceSize=96m"
     volumes:
       - ./keycloak/nexus-realm.json:/opt/keycloak/data/import/nexus-realm.json:ro
+      # Persist the dev H2 database in a named volume: the realm import only runs on an empty DB, and
+      # recreating the container must not drop the UAT users/sessions. Dev-only, never production.
+      - keycloak-data:/opt/keycloak/data/h2
     ports: ["127.0.0.1:${NEXUS_KEYCLOAK_PORT:-8080}:8080"]
     mem_limit: 384m
     networks: [backend]
@@ -355,4 +364,4 @@ services:
     restart: unless-stopped
     profiles: [ops, full]
 
-volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {}, nacos-data: {} }
+volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {}, nacos-data: {}, keycloak-data: {} }

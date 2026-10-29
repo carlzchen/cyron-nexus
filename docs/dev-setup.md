@@ -43,8 +43,8 @@ make env                      # 生成带随机密钥的 .env（不进 git）；
 
 ## 本机原生进程
 
-- model_server：`make model-server`（首次运行会从 `~/models/bge-m3`、`~/models/bge-reranker-v2-m3` 加载，需要 `uv sync --extra models`）。
-- MinerU（可选）：按 MinerU 官方文档安装后 `mineru-api --port 8300`；不可用时 parse_worker 自动降级。
+- model_server：`make model-server`（首次运行会从 `~/models/bge-m3`、`~/models/bge-reranker-v2-m3` 加载，需要 `uv sync --extra models`）。模型在第一次 `/embed` 或 `/rerank` 请求时才加载，之前 `/readyz` 返回 503；预热可 `curl -X POST :8100/embed`。
+- MinerU（可选，本机安装）：`mineru-kit api-server --host 127.0.0.1 --port 8300 --tier basic`，运行目录 `~/nexus-services/mineru/{runtime,data}`，由 LaunchAgent `local.cyron-nexus.mineru` 管理（`launchctl print gui/$(id -u)/local.cyron-nexus.mineru`）。compose 的 parse-worker 已固定 `NEXUS_MINERU_PROTOCOL=v1`（mineru-kit 只提供 `/v1` API）；MinerU 不可用时 parse_worker 自动降级。
 - vLLM（M4）：`brew install vllm-project/vllm-metal/vllm-metal`，`vllm serve` 端口 8200。
 
 ## 内存预算
@@ -96,4 +96,4 @@ web 使用 VITE_AUTH_MODE=oidc、VITE_OIDC_ISSUER、VITE_OIDC_CLIENT_ID；gatewa
 
 令牌不放进 URL；回调中的 code 立即清理，state/verifier 单次使用，ID token 校验签名/issuer/audience/nonce/expiry，并经网关 /me 验证机构身份。访问令牌仅在当前标签页 sessionStorage 中保存，不保存 refresh token；过期后重新认证，不实现静默刷新。退出同时清理本地状态并向 Keycloak POST 退出。
 
-Keycloak 此处使用开发模式，原有 realm 导入与容器可写层存储方式未改成生产持久化方案。生产身份服务、凭据、TLS 与持久化部署需要单独上线验收。
+Keycloak 此处使用开发模式。H2 数据保存在 compose 命名卷 `nexus_keycloak-data`（挂到 `/opt/keycloak/data/h2`），重建容器不会丢用户和会话；realm 只在空库时导入，所以重置身份数据用 `docker volume rm nexus_keycloak-data` 后再起 keycloak 即可。生产身份服务、凭据、TLS 与持久化部署需要单独上线验收。
