@@ -110,16 +110,21 @@ export function entityPair(
 }
 
 export const DISMISS_CATEGORIES: { value: Schemas["DismissCategory"]; label: string }[] = [
-  { value: "already_disclosed", label: "已在招股书中披露" },
-  { value: "different_person", label: "并非同一人" },
-  { value: "registry_no_relation", label: "工商信息无关联" },
-  { value: "extraction_error", label: "抽取或解析错误" },
-  { value: "other", label: "其他" },
+  { value: "already_disclosed", label: "flags.dismiss_already_disclosed" },
+  { value: "different_person", label: "flags.dismiss_different_person" },
+  { value: "registry_no_relation", label: "flags.dismiss_registry_no_relation" },
+  { value: "extraction_error", label: "flags.dismiss_extraction_error" },
+  { value: "other", label: "flags.dismiss_other" },
 ];
 
+/**
+ * Message key for a dismiss category (callers pass it through ``t()``). Unknown values fall back to
+ * the raw contract value so a new backend category is still visible.
+ */
 export function dismissCategoryLabel(value: string | null | undefined): string {
   if (!value) return "";
-  return DISMISS_CATEGORIES.find((category) => category.value === value)?.label ?? value;
+  const key = DISMISS_CATEGORIES.find((category) => category.value === value)?.label;
+  return key ?? value;
 }
 
 export function problemCode(error: unknown): string | null {

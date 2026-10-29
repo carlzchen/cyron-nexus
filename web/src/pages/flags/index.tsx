@@ -19,6 +19,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert, StatusTag } from "@/components";
+import { useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 import { loadAllPages } from "@/api/pagination";
 import {
   DISMISS_CATEGORIES,
@@ -33,7 +35,7 @@ import {
 } from "./format";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RULES_RERUNNING_MESSAGE = "规则重跑中，请稍后";
+
 
 type ReviewDecision = Schemas["ReviewDecisionInput"];
 
@@ -47,8 +49,8 @@ type BatchAckResult = {
  * Keep partial batch results visible: annotate the first problem with the
  * success/failure tally so ProblemAlert shows both the counts and the code.
  */
-function batchFailureProblem(result: BatchAckResult): unknown {
-  const summary = `已确认 ${result.acknowledged} 条，${result.failed} 条失败`;
+function batchFailureProblem(result: BatchAckResult, t: (key: MessageKey, vars?: Record<string, string | number>) => string): unknown {
+  const summary = t("flags.batch_summary", { ok: result.acknowledged, failed: result.failed });
   const error = result.error;
   if (typeof error === "object" && error !== null) {
     const problem = error as Partial<Schemas["Problem"]>;
@@ -63,19 +65,20 @@ function batchFailureProblem(result: BatchAckResult): unknown {
   return summary;
 }
 
-const HIT_DECISIONS: { value: ReviewDecision; label: string }[] = [
-  { value: "confirm", label: "确认" },
-  { value: "dismiss", label: "驳回" },
-  { value: "comment", label: "备注" },
+const HIT_DECISIONS: { value: ReviewDecision; label: MessageKey }[] = [
+  { value: "confirm", label: "flags.decision_confirm" },
+  { value: "dismiss", label: "flags.decision_dismiss" },
+  { value: "comment", label: "flags.decision_comment" },
 ];
 
-const INSUFFICIENT_DECISIONS: { value: ReviewDecision; label: string }[] = [
-  { value: "acknowledge", label: "确认数据不足" },
-  { value: "comment", label: "备注" },
+const INSUFFICIENT_DECISIONS: { value: ReviewDecision; label: MessageKey }[] = [
+  { value: "acknowledge", label: "flags.decision_acknowledge" },
+  { value: "comment", label: "flags.decision_comment" },
 ];
 
 /** Flags page: grouped list (hit / data_insufficient), coverage on empty, detail drawer. */
 export default function FlagsPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const validProject = UUID_RE.test(projectId);
@@ -153,20 +156,20 @@ export default function FlagsPage() {
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
         <div>
           <Typography.Title level={3} style={{ marginBottom: 4 }}>
-            红旗
+            {t("flags.title")}
           </Typography.Title>
           <Typography.Text type="secondary">
-            命中红旗按严重度排序；数据不足红旗单独分组，不参与严重度排序。
+            {t("flags.subtitle")}
           </Typography.Text>
         </div>
 
         {!validProject ? (
-          <Alert data-testid="flags-invalid-project" type="warning" showIcon message="无效的项目 ID" />
+          <Alert data-testid="flags-invalid-project" type="warning" showIcon message={t("flags.invalid_project")} />
         ) : null}
 
         {validProject && flagsQuery.isPending ? (
           <div data-testid="flags-loading">
-            <Spin /> <Typography.Text type="secondary">加载红旗…</Typography.Text>
+            <Spin /> <Typography.Text type="secondary">{t("flags.loading")}</Typography.Text>
           </div>
         ) : null}
 
@@ -175,14 +178,14 @@ export default function FlagsPage() {
         {validProject && flagsQuery.isSuccess ? (
           isEmpty ? (
             <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-              <Empty data-testid="flags-empty" description="当前没有红旗" />
+              <Empty data-testid="flags-empty" description={t("flags.empty")} />
               <CoverageCard projectId={projectId} />
             </Space>
           ) : (
             <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-              <Card data-testid="flags-hit-group" size="small" title={`命中红旗（${hits.length}）`}>
+              <Card data-testid="flags-hit-group" size="small" title={t("flags.hit_group", { count: hits.length })}>
                 {hits.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本次没有命中的红旗" />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("flags.hit_empty")} />
                 ) : (
                   <List
                     dataSource={hits}
@@ -209,7 +212,7 @@ export default function FlagsPage() {
               <Card
                 data-testid="flags-insufficient-group"
                 size="small"
-                title={`数据不足（${insufficient.length}）`}
+                title={t("flags.insufficient_group", { count: insufficient.length })}
                 extra={
                   pendingInsufficient.length > 0 ? (
                     <Button
@@ -217,7 +220,7 @@ export default function FlagsPage() {
                       loading={batchMutation.isPending}
                       onClick={() => batchMutation.mutate()}
                     >
-                      批量确认数据不足（{pendingInsufficient.length}）
+                      {t("flags.batch_ack", { count: pendingInsufficient.length })}
                     </Button>
                   ) : null
                 }
@@ -234,11 +237,11 @@ export default function FlagsPage() {
                         data-testid="flags-rules-rerunning"
                         type="warning"
                         showIcon
-                        message={RULES_RERUNNING_MESSAGE}
+                        message={t("flags.rules_rerunning")}
                         style={{ marginBottom: 8 }}
                       />
                     ) : null}
-                    <ProblemAlert error={batchFailureProblem(batchMutation.data)} />
+                    <ProblemAlert error={batchFailureProblem(batchMutation.data, t)} />
                   </div>
                 ) : null}
                 {batchMutation.isSuccess && batchMutation.data.failed === 0 ? (
@@ -246,13 +249,13 @@ export default function FlagsPage() {
                     data-testid="batch-acknowledge-success"
                     type="success"
                     showIcon
-                    message={`已确认 ${batchMutation.data.acknowledged} 条数据不足红旗`}
+                    message={t("flags.batch_ack_success", { count: batchMutation.data.acknowledged })}
                     style={{ marginBottom: 12 }}
                   />
                 ) : null}
 
                 {insufficient.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有数据不足的红旗" />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("flags.insufficient_empty")} />
                 ) : (
                   <List
                     dataSource={insufficient}
@@ -292,6 +295,7 @@ export default function FlagsPage() {
 }
 
 function FlagSummary({ flag }: { flag: Schemas["Flag"] }) {
+  const { t } = useI18n();
   const entities = entityPair(flag.subject, flag.object);
   return (
     <Space direction="vertical" size={4} style={{ width: "100%" }}>
@@ -300,12 +304,12 @@ function FlagSummary({ flag }: { flag: Schemas["Flag"] }) {
         <Typography.Text strong>{flag.rule_id}</Typography.Text>
         <Typography.Text>{flag.title}</Typography.Text>
         <StatusTag status={flag.review_status} />
-        {!flag.still_hit ? <Tag color="default">本次未再命中</Tag> : null}
+        {!flag.still_hit ? <Tag color="default">{t("flags.not_still_hit")}</Tag> : null}
       </Space>
       <Typography.Text type="secondary">
         {entities}
         {flag.missing_requirements.length > 0
-          ? `${entities ? " · " : ""}缺少数据：${flag.missing_requirements.join("、")}`
+          ? `${entities ? " · " : ""}${t("flags.missing_data", { items: flag.missing_requirements.join("、") })}`
           : ""}
       </Typography.Text>
     </Space>
@@ -314,6 +318,7 @@ function FlagSummary({ flag }: { flag: Schemas["Flag"] }) {
 
 /** Rule coverage shown when the project has zero flags (AC2). */
 function CoverageCard({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const coverageQuery = useQuery({
     queryKey: ["rule-run-latest", projectId],
     queryFn: async (): Promise<Schemas["RuleRunSummary"]> =>
@@ -325,10 +330,10 @@ function CoverageCard({ projectId }: { projectId: string }) {
   });
 
   return (
-    <Card data-testid="flags-coverage" size="small" title="规则覆盖率">
+    <Card data-testid="flags-coverage" size="small" title={t("flags.coverage_title")}>
       {coverageQuery.isPending ? (
         <div data-testid="coverage-loading">
-          <Spin /> <Typography.Text type="secondary">加载规则覆盖率…</Typography.Text>
+          <Spin /> <Typography.Text type="secondary">{t("flags.coverage_loading")}</Typography.Text>
         </div>
       ) : null}
 
@@ -337,7 +342,7 @@ function CoverageCard({ projectId }: { projectId: string }) {
           <Empty
             data-testid="coverage-empty"
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="还没有运行过规则，暂无覆盖率数据"
+            description={t("flags.coverage_empty")}
           />
         ) : (
           <ProblemAlert error={coverageQuery.error} />
@@ -348,12 +353,17 @@ function CoverageCard({ projectId }: { projectId: string }) {
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
           <Space wrap size="large">
             <Typography.Text>
-              规则集：{coverageQuery.data.rule_set_code} v{coverageQuery.data.rule_set_version}
+              {t("flags.coverage_ruleset", {
+                code: coverageQuery.data.rule_set_code,
+                version: coverageQuery.data.rule_set_version,
+              })}
             </Typography.Text>
             <Typography.Text>
-              图谱后端：{coverageQuery.data.backend === "neo4j" ? "Neo4j" : "PostgreSQL 快照"}
+              {t("flags.coverage_backend", {
+                backend: coverageQuery.data.backend === "neo4j" ? "Neo4j" : "PostgreSQL",
+              })}
             </Typography.Text>
-            <Typography.Text>降级等级：L{coverageQuery.data.degraded_level}</Typography.Text>
+            <Typography.Text>{t("flags.coverage_degraded", { level: coverageQuery.data.degraded_level })}</Typography.Text>
           </Space>
           <Table<Schemas["RuleCoverage"]>
             data-testid="coverage-table"
@@ -363,7 +373,7 @@ function CoverageCard({ projectId }: { projectId: string }) {
             dataSource={coverageQuery.data.coverage}
             columns={[
               {
-                title: "规则",
+                title: t("flags.coverage_rule"),
                 dataIndex: "rule_id",
                 render: (_value, record) => (
                   <Space direction="vertical" size={0}>
@@ -373,7 +383,7 @@ function CoverageCard({ projectId }: { projectId: string }) {
                 ),
               },
               {
-                title: "覆盖率（有数据 / 对象）",
+                title: t("flags.coverage_data"),
                 key: "coverage",
                 render: (_value, record) => (
                   <span data-testid={`coverage-${record.rule_id}`}>
@@ -381,10 +391,10 @@ function CoverageCard({ projectId }: { projectId: string }) {
                   </span>
                 ),
               },
-              { title: "命中", dataIndex: "hits" },
-              { title: "数据不足", dataIndex: "data_insufficient" },
+              { title: t("flags.coverage_hits"), dataIndex: "hits" },
+              { title: t("flags.coverage_insufficient"), dataIndex: "data_insufficient" },
               {
-                title: "数据层",
+                title: t("flags.coverage_layers"),
                 key: "layers",
                 render: (_value, record) => formatLayers(record.layers),
               },
@@ -405,6 +415,7 @@ function FlagDetailDrawer({
   flagId: string;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const detailQuery = useQuery({
     queryKey: ["flag", projectId, flagId],
     queryFn: async (): Promise<Schemas["FlagDetail"]> =>
@@ -420,12 +431,12 @@ function FlagDetailDrawer({
       open
       width={760}
       onClose={onClose}
-      title={detailQuery.data ? `红旗 ${detailQuery.data.rule_id}` : "红旗详情"}
+      title={detailQuery.data ? t("flags.detail_title", { rule: detailQuery.data.rule_id }) : t("flags.detail_generic")}
       data-testid="flag-detail-drawer"
     >
       {detailQuery.isPending ? (
         <div data-testid="flag-detail-loading">
-          <Spin /> <Typography.Text type="secondary">加载红旗详情…</Typography.Text>
+          <Spin /> <Typography.Text type="secondary">{t("flags.detail_loading")}</Typography.Text>
         </div>
       ) : null}
       {detailQuery.isError ? <ProblemAlert error={detailQuery.error} /> : null}
@@ -437,18 +448,19 @@ function FlagDetailDrawer({
 }
 
 function FlagDetailContent({ projectId, detail }: { projectId: string; detail: Schemas["FlagDetail"] }) {
+  const { t } = useI18n();
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Space wrap size={8}>
         <Tag color={severityColor(detail.severity)}>{severityLabel(detail.severity)}</Tag>
         <StatusTag status={detail.review_status} />
         <Tag color={detail.outcome === "hit" ? "volcano" : "blue"}>
-          {detail.outcome === "hit" ? "命中" : "数据不足"}
+          {detail.outcome === "hit" ? t("flags.detail_hit") : t("flags.coverage_insufficient")}
         </Tag>
         <Tag>L{detail.degraded_level}</Tag>
         {detail.sac_refs.map((ref) => (
           <Tag key={ref} color="geekblue">
-            底稿 {ref}
+            {t("flags.detail_sac", { ref })}
           </Tag>
         ))}
       </Space>
@@ -463,18 +475,18 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
           data-testid="flag-missing-requirements"
           type="warning"
           showIcon
-          message={`缺少数据：${detail.missing_requirements.join("、")}`}
+          message={t("flags.missing_data", { items: detail.missing_requirements.join("、") })}
         />
       ) : null}
 
       <section>
-        <Typography.Title level={5}>关联路径</Typography.Title>
+        <Typography.Title level={5}>{t("flags.path")}</Typography.Title>
         {detail.path.length > 0 ? (
           <Typography.Paragraph data-testid="flag-path" style={{ marginBottom: 8, fontSize: 15 }}>
             {formatPath(detail.path)}
           </Typography.Paragraph>
         ) : (
-          <Typography.Text type="secondary">无可见路径</Typography.Text>
+          <Typography.Text type="secondary">{t("flags.no_path")}</Typography.Text>
         )}
         {detail.alt_paths.length > 0 ? (
           <ul style={{ margin: 0, paddingLeft: 20 }}>
@@ -488,9 +500,9 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
       </section>
 
       <section>
-        <Typography.Title level={5}>证据</Typography.Title>
+        <Typography.Title level={5}>{t("flags.evidence")}</Typography.Title>
         {detail.evidence.length === 0 ? (
-          <Typography.Text type="secondary">没有证据项</Typography.Text>
+          <Typography.Text type="secondary">{t("flags.no_evidence")}</Typography.Text>
         ) : (
           <List
             size="small"
@@ -520,9 +532,9 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
       </section>
 
       <section>
-        <Typography.Title level={5}>复核记录</Typography.Title>
+        <Typography.Title level={5}>{t("flags.reviews")}</Typography.Title>
         {detail.reviews.length === 0 ? (
-          <Typography.Text type="secondary">暂无复核记录</Typography.Text>
+          <Typography.Text type="secondary">{t("flags.no_reviews")}</Typography.Text>
         ) : (
           <List
             size="small"
@@ -535,7 +547,7 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
                     <Typography.Text>{review.reviewer.display_name}</Typography.Text>
                     {review.dismiss_category ? (
                       <Typography.Text type="secondary">
-                        {dismissCategoryLabel(review.dismiss_category)}
+                        {t(dismissCategoryLabel(review.dismiss_category))}
                       </Typography.Text>
                     ) : null}
                   </Space>
@@ -553,6 +565,7 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
 }
 
 function FlagReviewForm({ projectId, detail }: { projectId: string; detail: Schemas["FlagDetail"] }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const decisions = detail.outcome === "data_insufficient" ? INSUFFICIENT_DECISIONS : HIT_DECISIONS;
   const [decision, setDecision] = useState<ReviewDecision>(decisions[0].value);
@@ -580,11 +593,11 @@ function FlagReviewForm({ projectId, detail }: { projectId: string; detail: Sche
     event.preventDefault();
     const trimmed = reason.trim();
     if (trimmed === "") {
-      setValidationError("请填写复核意见");
+      setValidationError(t("flags.review_validation_comment"));
       return;
     }
     if (decision === "dismiss" && dismissCategory === "") {
-      setValidationError("驳回必须选择驳回原因");
+      setValidationError(t("flags.review_validation_reason"));
       return;
     }
     setValidationError(null);
@@ -597,36 +610,36 @@ function FlagReviewForm({ projectId, detail }: { projectId: string; detail: Sche
   };
 
   return (
-    <Card size="small" title="提交复核">
+    <Card size="small" title={t("flags.review_card")}>
       <form onSubmit={submit}>
         <Space direction="vertical" size="small" style={{ width: "100%" }}>
           <Radio.Group
             value={decision}
             onChange={(event) => setDecision(event.target.value as ReviewDecision)}
-            options={decisions}
+            options={decisions.map((item) => ({ value: item.value, label: t(item.label) }))}
           />
 
           <Input.TextArea
             data-testid="review-reason"
             rows={3}
             value={reason}
-            placeholder="复核意见（必填）"
+            placeholder={t("flags.review_comment_placeholder")}
             onChange={(event) => setReason(event.target.value)}
           />
 
           {decision === "dismiss" ? (
             <label style={{ display: "block" }}>
-              <Typography.Text>驳回原因</Typography.Text>
+              <Typography.Text>{t("flags.review_reason")}</Typography.Text>
               <select
                 data-testid="dismiss-category"
                 value={dismissCategory}
                 onChange={(event) => setDismissCategory(event.target.value)}
                 style={{ display: "block", width: "100%", marginTop: 4, padding: "4px 8px" }}
               >
-                <option value="">请选择驳回原因</option>
+                <option value="">{t("flags.review_choose_reason")}</option>
                 {DISMISS_CATEGORIES.map((category) => (
                   <option key={category.value} value={category.value}>
-                    {category.label}
+                    {t(category.label as MessageKey)}
                   </option>
                 ))}
               </select>
@@ -643,7 +656,7 @@ function FlagReviewForm({ projectId, detail }: { projectId: string; detail: Sche
                 data-testid="flag-review-rules-rerunning"
                 type="warning"
                 showIcon
-                message={RULES_RERUNNING_MESSAGE}
+                message={t("flags.rules_rerunning")}
               />
             ) : (
               <ProblemAlert error={mutation.error} />
@@ -651,11 +664,11 @@ function FlagReviewForm({ projectId, detail }: { projectId: string; detail: Sche
           ) : null}
 
           {mutation.isSuccess ? (
-            <Alert data-testid="review-success" type="success" showIcon message="复核已提交" />
+            <Alert data-testid="review-success" type="success" showIcon message={t("flags.review_success")} />
           ) : null}
 
           <Button type="primary" htmlType="submit" data-testid="review-submit" loading={mutation.isPending}>
-            提交复核
+            {t("flags.review_submit")}
           </Button>
         </Space>
       </form>

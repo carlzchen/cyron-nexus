@@ -6,22 +6,24 @@ import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-
 import { isOidcMode, readOidcSession, submitOidcLogout } from "@/api/oidc";
 import { auth } from "@/api/client";
 import { useMe } from "@/api/hooks";
+import { LanguageSwitcher, useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 
 const { Header, Content, Sider } = Layout;
 
-const PROJECT_SECTIONS = [
-  { key: "overview", label: "概览", path: "" },
-  { key: "documents", label: "文档", path: "documents" },
-  { key: "facts", label: "事实", path: "facts" },
-  { key: "graph", label: "关系图", path: "graph" },
-  { key: "flags", label: "红旗", path: "flags" },
-  { key: "candidates", label: "候选复核", path: "candidates" },
-  { key: "uploads", label: "私有资料", path: "uploads" },
-  { key: "bank", label: "银行流水", path: "bank" },
-  { key: "qa", label: "案件问答", path: "qa" },
-  { key: "report", label: "核查报告", path: "report" },
-  { key: "exports", label: "底稿导出", path: "exports" },
-] as const;
+const PROJECT_SECTIONS: { key: string; labelKey: MessageKey; path: string }[] = [
+  { key: "overview", labelKey: "nav.overview", path: "" },
+  { key: "documents", labelKey: "nav.documents", path: "documents" },
+  { key: "facts", labelKey: "nav.facts", path: "facts" },
+  { key: "graph", labelKey: "nav.graph", path: "graph" },
+  { key: "flags", labelKey: "nav.flags", path: "flags" },
+  { key: "candidates", labelKey: "nav.candidates", path: "candidates" },
+  { key: "uploads", labelKey: "nav.uploads", path: "uploads" },
+  { key: "bank", labelKey: "nav.bank", path: "bank" },
+  { key: "qa", labelKey: "nav.qa", path: "qa" },
+  { key: "report", labelKey: "nav.report", path: "report" },
+  { key: "exports", labelKey: "nav.exports", path: "exports" },
+];
 
 function selectedKey(pathname: string, projectBase: string | null): string {
   for (const key of ["templates", "kyb", "settings", "system", "eval"]) {
@@ -44,6 +46,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const me = useMe();
+  const { t } = useI18n();
 
   const projectBase = id ? `/projects/${id}` : null;
 
@@ -51,17 +54,21 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   const orgAdmin = roles.includes("org_admin");
   const platformAdmin = roles.includes("platform_admin");
   const items: MenuProps["items"] = [
-    { key: "projects", label: <Link to="/projects">项目列表</Link> },
-    { key: "kyb", label: <Link to="/kyb">KYB 核查</Link> },
-    { key: "templates", label: <Link to="/templates">模板管理</Link> },
-    ...(orgAdmin ? [{ key: "settings", label: <Link to="/settings">机构设置</Link> }] : []),
-    ...(orgAdmin || platformAdmin ? [{ key: "system", label: <Link to="/system">系统健康</Link> }] : []),
-    ...(platformAdmin ? [{ key: "eval", label: <Link to="/eval">评测面板</Link> }] : []),
+    { key: "projects", label: <Link to="/projects">{t("nav.projects")}</Link> },
+    { key: "kyb", label: <Link to="/kyb">{t("nav.kyb")}</Link> },
+    { key: "templates", label: <Link to="/templates">{t("nav.templates")}</Link> },
+    ...(orgAdmin ? [{ key: "settings", label: <Link to="/settings">{t("nav.settings")}</Link> }] : []),
+    ...(orgAdmin || platformAdmin
+      ? [{ key: "system", label: <Link to="/system">{t("nav.system")}</Link> }]
+      : []),
+    ...(platformAdmin ? [{ key: "eval", label: <Link to="/eval">{t("nav.eval")}</Link> }] : []),
     ...(projectBase
       ? PROJECT_SECTIONS.map((section) => ({
           key: section.key,
           label: (
-            <Link to={section.path ? `${projectBase}/${section.path}` : projectBase}>{section.label}</Link>
+            <Link to={section.path ? `${projectBase}/${section.path}` : projectBase}>
+              {t(section.labelKey)}
+            </Link>
           ),
         }))
       : []),
@@ -101,11 +108,12 @@ export function AppLayout({ children }: { children?: ReactNode }) {
             </Typography.Text>
           ) : me.isError ? (
             <Typography.Text data-testid="me-error" style={{ color: "rgba(255,255,255,0.65)" }}>
-              用户信息加载失败
+              {t("shell.me_error")}
             </Typography.Text>
           ) : null}
+          <LanguageSwitcher />
           <Button size="small" onClick={logout} data-testid="logout-button">
-            退出
+            {t("shell.logout")}
           </Button>
         </Space>
       </Header>

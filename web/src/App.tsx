@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ConfigProvider, Result, Skeleton } from "antd";
 import type { ReactNode } from "react";
 import { useMe } from "@/api/hooks";
-import zhCN from "antd/locale/zh_CN";
+import { antdLocale, I18nProvider, useI18n } from "@/i18n";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout, RequireAuth } from "@/components";
 import CandidatesPage from "@/pages/candidates";
@@ -38,9 +38,10 @@ function ProtectedLayout() {
 
 function PlatformAdminRoute({ children }: { children: ReactNode }) {
   const me = useMe();
+  const { t } = useI18n();
   if (me.isLoading) return <Skeleton active />;
   if (!me.data?.roles.includes("platform_admin")) {
-    return <Result status="403" title="无权访问此页面" />;
+    return <Result status="403" title={t("app.forbidden")} />;
   }
   return <>{children}</>;
 }
@@ -81,7 +82,17 @@ export function AppRoutes() {
 
 export default function App() {
   return (
-    <ConfigProvider locale={zhCN}>
+    <I18nProvider>
+      <LocalizedApp />
+    </I18nProvider>
+  );
+}
+
+/** antd's component copy follows the selected display language. */
+function LocalizedApp() {
+  const { locale } = useI18n();
+  return (
+    <ConfigProvider locale={antdLocale(locale)}>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <AppRoutes />

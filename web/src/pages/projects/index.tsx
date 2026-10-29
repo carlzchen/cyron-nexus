@@ -19,6 +19,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { useMe } from "@/api/hooks";
 import { ProblemAlert, StatusTag } from "@/components";
+import { useI18n } from "@/i18n";
 
 export const PROJECTS_QUERY_KEY = ["projects"] as const;
 
@@ -58,6 +59,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
   });
 
   const groups = me.data?.groups ?? [];
+  const { t } = useI18n();
   const error = problemOf(create.error);
   const isProjectExists = error.code === "PROJECT_EXISTS";
 
@@ -78,14 +80,14 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
 
   return (
     <Modal
-      title="新建项目"
+      title={t("projects.new")}
       open={open}
       onCancel={close}
       width={720}
       data-testid="new-project-modal"
       footer={
         <Space>
-          <Button onClick={close}>取消</Button>
+          <Button onClick={close}>{t("projects.cancel")}</Button>
           <Button
             type="primary"
             onClick={submit}
@@ -93,7 +95,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
             disabled={!selectedIssuer || !groupId}
             data-testid="create-project-submit"
           >
-            创建并开始核查
+            {t("projects.create_start")}
           </Button>
         </Space>
       }
@@ -104,14 +106,14 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
             data-testid="project-exists"
             type="warning"
             showIcon
-            message="本机构已有该发行人的项目"
+            message={t("projects.exists_title")}
             description={
               error.existingProjectId ? (
                 <Link to={`/projects/${error.existingProjectId}`} data-testid="existing-project-link">
-                  打开已有项目
+                  {t("projects.open_existing")}
                 </Link>
               ) : (
-                "如需查看，请联系项目负责人把自己加入项目组。"
+                t("projects.exists_hint")
               )
             }
           />
@@ -119,34 +121,36 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
         <ProblemAlert error={isProjectExists ? undefined : create.error} />
 
         <div>
-          <Typography.Text strong>1. 搜索发行人</Typography.Text>
+          <Typography.Text strong>{t("projects.step1")}</Typography.Text>
           <Input.Search
             style={{ marginTop: 8 }}
-            placeholder="搜索发行人名称"
+            placeholder={t("projects.search_placeholder")}
             allowClear
-            enterButton="搜索"
+            enterButton={t("projects.search")}
             loading={search.isFetching}
             onSearch={(value) => {
               setQ(value.trim());
               setSelectedIssuer(null);
             }}
           />
-          {search.isFetching ? <Typography.Text type="secondary">搜索中…</Typography.Text> : null}
+          {search.isFetching ? <Typography.Text type="secondary">{t("projects.searching")}</Typography.Text> : null}
           {search.error ? <ProblemAlert error={search.error} /> : null}
           {search.data?.unavailable_exchanges?.length ? (
             <Alert
               type="warning"
               showIcon
               data-testid="issuer-search-partial"
-              message="部分交易所暂时无法查询"
-              description={`未能查询：${search.data.unavailable_exchanges.map((name) => name.toUpperCase()).join("、")}。结果可能不完整，请稍后重试。`}
+              message={t("projects.exchanges_unavailable")}
+              description={t("projects.exchanges_unavailable_desc", {
+                names: search.data.unavailable_exchanges.map((name) => name.toUpperCase()).join("、"),
+              })}
               style={{ marginTop: 8 }}
             />
           ) : null}
           {search.data ? (
             <div data-testid="issuer-results" style={{ marginTop: 8, maxHeight: 260, overflow: "auto" }}>
               {search.data.items.length === 0 ? (
-                <Typography.Text type="secondary">未找到匹配的 IPO 申请项目；目前此处不覆盖全部已上市公司。</Typography.Text>
+                <Typography.Text type="secondary">{t("projects.no_results")}</Typography.Text>
               ) : (
                 search.data.items.map((item) => {
                   const selected =
@@ -169,13 +173,13 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
                         <Typography.Text strong>{item.name}</Typography.Text>
                         <div>
                           <Typography.Text type="secondary">
-                            {item.exchange.toUpperCase()} · {item.external_ref} · 保荐机构：
+                            {item.exchange.toUpperCase()} · {item.external_ref} · {t("projects.sponsor")}
                             {item.sponsor ?? "—"}
                           </Typography.Text>
                         </div>
                       </div>
                       <Space>
-                        {selected ? <Tag color="blue">已选择</Tag> : null}
+                        {selected ? <Tag color="blue">{t("projects.selected")}</Tag> : null}
                         <Button
                           size="small"
                           type={selected ? "primary" : "default"}
@@ -185,7 +189,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
                             setTitle(item.name);
                           }}
                         >
-                          选择
+                          {t("projects.choose")}
                         </Button>
                       </Space>
                     </div>
@@ -197,10 +201,10 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
         </div>
 
         <div>
-          <Typography.Text strong>2. 选择项目组</Typography.Text>
+          <Typography.Text strong>{t("projects.step2")}</Typography.Text>
           <div style={{ marginTop: 8 }}>
             {groups.length === 0 ? (
-              <Typography.Text type="secondary">当前用户没有可用的项目组</Typography.Text>
+              <Typography.Text type="secondary">{t("projects.no_groups")}</Typography.Text>
             ) : (
               <Radio.Group
                 value={groupId}
@@ -219,13 +223,13 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
         </div>
 
         <div>
-          <Typography.Text strong>3. 项目名称</Typography.Text>
+          <Typography.Text strong>{t("projects.step3")}</Typography.Text>
           <Input
             style={{ marginTop: 8 }}
             data-testid="project-title-input"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="缺省使用发行人全称"
+            placeholder={t("projects.title_placeholder")}
           />
         </div>
       </Space>
@@ -235,6 +239,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
 
 export default function ProjectsPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [creating, setCreating] = useState(false);
 
   const list = useQuery({
@@ -245,29 +250,33 @@ export default function ProjectsPage() {
 
   const columns: TableProps<Schemas["Project"]>["columns"] = [
     {
-      title: "项目",
+      title: t("projects.col_project"),
       dataIndex: "title",
       render: (_, record) => <Link to={`/projects/${record.id}`}>{record.title}</Link>,
     },
     {
-      title: "发行人编号",
+      title: t("projects.col_issuer_ref"),
       dataIndex: "external_ref",
       render: (value: string | null | undefined, record) =>
         value ?? <Typography.Text type="secondary">{record.issuer_key}</Typography.Text>,
     },
     {
-      title: "状态",
+      title: t("projects.col_status"),
       dataIndex: "status",
       render: (status: Schemas["Project"]["status"]) => <StatusTag status={status} />,
     },
     {
-      title: "完整性",
+      title: t("projects.col_completeness"),
       dataIndex: "completeness",
       render: (value: Schemas["Project"]["completeness"]) =>
-        value === "complete" ? <Tag color="success">完整</Tag> : <Tag color="warning">不完整</Tag>,
+        value === "complete" ? (
+          <Tag color="success">{t("projects.complete")}</Tag>
+        ) : (
+          <Tag color="warning">{t("projects.incomplete")}</Tag>
+        ),
     },
     {
-      title: "更新时间",
+      title: t("projects.col_updated"),
       dataIndex: "updated_at",
       render: (value: string) => dayjs(value).format("YYYY-MM-DD HH:mm"),
     },
@@ -278,10 +287,10 @@ export default function ProjectsPage() {
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
         <Space style={{ width: "100%", justifyContent: "space-between" }}>
           <Typography.Title level={3} style={{ margin: 0 }}>
-            项目列表
+            {t("projects.page_title")}
           </Typography.Title>
           <Button type="primary" data-testid="new-project-button" onClick={() => setCreating(true)}>
-            新建项目
+            {t("projects.new")}
           </Button>
         </Space>
 

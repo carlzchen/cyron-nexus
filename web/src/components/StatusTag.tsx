@@ -1,46 +1,48 @@
 import { Tag } from "antd";
+import { hasMessage, translate, useI18n } from "@/i18n";
 
-type StatusMeta = { label: string; color: string };
-
-const STATUS_META: Record<string, StatusMeta> = {
+const STATUS_COLOR: Record<string, string> = {
   // Project status (contracts/ts/api.d.ts#ProjectStatus)
-  created: { label: "已创建", color: "default" },
-  ingesting: { label: "采集中", color: "processing" },
-  parsing: { label: "解析中", color: "processing" },
-  extracting: { label: "抽取中", color: "processing" },
-  enriching: { label: "工商查询中", color: "processing" },
-  graphing: { label: "建图中", color: "processing" },
-  ruling: { label: "规则计算中", color: "processing" },
-  reviewing: { label: "待复核", color: "gold" },
-  drafting: { label: "起草中", color: "processing" },
-  done: { label: "已完成", color: "success" },
-  partial: { label: "部分完成", color: "warning" },
-  failed: { label: "失败", color: "error" },
+  created: "default",
+  ingesting: "processing",
+  parsing: "processing",
+  extracting: "processing",
+  enriching: "processing",
+  graphing: "processing",
+  ruling: "processing",
+  reviewing: "gold",
+  drafting: "processing",
+  done: "success",
+  partial: "warning",
+  failed: "error",
   // Pipeline task status
-  queued: { label: "排队中", color: "default" },
-  running: { label: "运行中", color: "processing" },
-  succeeded: { label: "成功", color: "success" },
-  dead: { label: "死信", color: "error" },
-  skipped: { label: "已跳过", color: "default" },
-  cancelled: { label: "已取消", color: "default" },
+  queued: "default",
+  running: "processing",
+  succeeded: "success",
+  dead: "error",
+  skipped: "default",
+  cancelled: "default",
   // Parse / review / candidate status
-  pending: { label: "待处理", color: "default" },
-  parsed: { label: "已解析", color: "success" },
-  open: { label: "待复核", color: "gold" },
-  confirmed: { label: "已确认", color: "success" },
-  dismissed: { label: "已驳回", color: "default" },
+  pending: "default",
+  parsed: "success",
+  open: "gold",
+  confirmed: "success",
+  dismissed: "default",
 };
 
+/** zh-CN label for callers that are not React components (plain helpers). */
 export function statusLabel(status: string): string {
-  return STATUS_META[status]?.label ?? status;
+  const key = `status.${status}`;
+  return hasMessage(key) ? translate("zh-CN", key) : status;
 }
 
-/** Human-readable Chinese tag for project, task and review statuses. */
+/** Human-readable tag for project, task and review statuses, in the selected language. */
 export function StatusTag({ status }: { status: string }) {
-  const meta = STATUS_META[status] ?? { label: status, color: "default" };
+  const { t } = useI18n();
+  const key = `status.${status}`;
   return (
-    <Tag data-testid="status-tag" color={meta.color}>
-      {meta.label}
+    <Tag data-testid="status-tag" color={STATUS_COLOR[status] ?? "default"}>
+      {hasMessage(key) ? t(key) : status}
     </Tag>
   );
 }
