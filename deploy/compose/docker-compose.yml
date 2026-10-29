@@ -253,6 +253,9 @@ services:
     networks: [edge]
     logging: *logging
     mem_limit: 512m
+    # Docker Desktop restarts must bring the UI back with the API: this was the one service without
+    # the policy, so a daemon restart left :5173 refusing connections.
+    restart: unless-stopped
     profiles: [core, full]
 
   # ------------------------------------------------------------------ ops (Langfuse v3)
