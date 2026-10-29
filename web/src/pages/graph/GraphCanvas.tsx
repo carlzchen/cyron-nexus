@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import cytoscape from "cytoscape";
 import type { Core, EventObjectEdge } from "cytoscape";
+import { theme } from "antd";
 import type { Schemas } from "@/api/client";
 import { toElements } from "./elements";
 
@@ -73,6 +74,7 @@ export interface GraphCanvasProps {
 export function GraphCanvas({ subgraph, onEdgeSelect }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
+  const { token } = theme.useToken();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -85,6 +87,17 @@ export function GraphCanvas({ subgraph, onEdgeSelect }: GraphCanvasProps) {
       layout: { name: "cose", animate: false, padding: 28, nodeRepulsion: 8000 },
     });
 
+    // Cytoscape's stylesheet is static, so label colours are applied per theme here. Headless
+    // test doubles do not implement the style API; skipping keeps the canvas testable.
+    if (typeof cy.style === "function") {
+      cy.style()
+        .selector("node")
+        .style({ color: token.colorText })
+        .selector("edge")
+        .style({ "text-background-color": token.colorBgContainer, color: token.colorText })
+        .update();
+    }
+
     cy.on("tap", "edge", (event: EventObjectEdge) => {
       onEdgeSelect(event.target.id());
     });
@@ -94,13 +107,19 @@ export function GraphCanvas({ subgraph, onEdgeSelect }: GraphCanvasProps) {
       cy.destroy();
       cyRef.current = null;
     };
-  }, [subgraph, onEdgeSelect]);
+  }, [subgraph, onEdgeSelect, token.colorText, token.colorBgContainer]);
 
   return (
     <div
       ref={containerRef}
       data-testid="graph-canvas"
-      style={{ width: "100%", height: 520, background: "#fff", border: "1px solid #f0f0f0", borderRadius: 6 }}
+      style={{
+        width: "100%",
+        height: 520,
+        background: token.colorBgContainer,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: 6,
+      }}
     />
   );
 }

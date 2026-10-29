@@ -374,7 +374,7 @@ def review_candidate(
                 result = agent.rerun_rules(project.id)
             except NexusError as exc:
                 if exc.code == "UPSTREAM_UNAVAILABLE":
-                    raise NexusError("UPSTREAM_UNAVAILABLE", "决策已保存，请重试以同步红旗") from exc
+                    raise NexusError("UPSTREAM_UNAVAILABLE", "决策已保存，请重试以同步核查提示") from exc
                 raise
         finally:
             agent.close()

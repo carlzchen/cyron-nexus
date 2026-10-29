@@ -141,7 +141,7 @@ describe("project overview", () => {
 
     await user.click(await screen.findByTestId("complete-review"));
 
-    expect(await screen.findByTestId("complete-review-error")).toHaveTextContent("3 条红旗");
+    expect(await screen.findByTestId("complete-review-error")).toHaveTextContent("3 条核查提示");
   });
 
   test("review completion succeeds for a reviewer", async () => {

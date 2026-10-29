@@ -13,7 +13,7 @@
  *   suggested questions (derived from rule coverage; no extra endpoint).
  */
 import { useMemo, useState } from "react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import {
   Alert,
   Button,
@@ -26,6 +26,7 @@ import {
   Spin,
   Tag,
   Typography,
+  theme,
 } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -42,17 +43,6 @@ const FALLBACK_QUESTIONS = [
   "发行人有哪些主要股东和实际控制人？",
   "报告期内有哪些关联交易？",
 ];
-
-const ANSWER_BOX_STYLE: CSSProperties = {
-  maxHeight: 480,
-  overflowY: "auto",
-  whiteSpace: "pre-wrap",
-  lineHeight: 1.8,
-  background: "#fff",
-  border: "1px solid #f0f0f0",
-  borderRadius: 6,
-  padding: 12,
-};
 
 type QaSession = Schemas["QaSession"];
 type QaMessage = Schemas["QaMessage"];
@@ -234,7 +224,7 @@ export default function QaPage() {
 
   const newSessionMutation = useMutation({
     mutationFn: async (): Promise<QaSession> => {
-      const body: Schemas["QaSessionCreate"] = { title: flagId !== null ? "针对红旗的问答" : "新会话" };
+      const body: Schemas["QaSessionCreate"] = { title: flagId !== null ? "针对核查提示的问答" : "新会话" };
       if (flagId !== null) body.flag_id = flagId;
       return unwrap(
         await api.POST("/projects/{project_id}/qa/sessions", {
@@ -275,7 +265,7 @@ export default function QaPage() {
             </Typography.Title>
             {flagId !== null ? (
               <Tag data-testid="qa-flag-context" color="geekblue">
-                关联红旗 {flagId.slice(0, 8)}
+                关联核查提示 {flagId.slice(0, 8)}
               </Tag>
             ) : null}
           </Space>
@@ -345,7 +335,7 @@ export default function QaPage() {
                       <div>{session.title || "未命名会话"}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                         {new Date(session.created_at).toLocaleString("zh-CN")}
-                        {session.flag_id ? " · 红旗会话" : ""}
+                        {session.flag_id ? " · 核查提示会话" : ""}
                       </Typography.Text>
                     </div>
                   </List.Item>
@@ -437,9 +427,10 @@ export default function QaPage() {
 }
 
 function UserMessage({ message }: { message: QaMessage }) {
+  const { token } = theme.useToken();
   return (
     <div data-testid={`qa-message-${message.id}`} style={{ display: "flex", justifyContent: "flex-end" }}>
-      <div style={{ maxWidth: "80%", background: "#e6f4ff", borderRadius: 8, padding: "8px 12px" }}>
+      <div style={{ maxWidth: "80%", background: token.colorPrimaryBg, borderRadius: 8, padding: "8px 12px" }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           我
         </Typography.Text>
@@ -450,6 +441,7 @@ function UserMessage({ message }: { message: QaMessage }) {
 }
 
 function AssistantMessage({ projectId, message }: { projectId: string; message: QaMessage }) {
+  const { token } = theme.useToken();
   const noEvidence = message.content.trim() === NO_EVIDENCE_ANSWER;
   const reason = degradeReason(message.degraded_level);
   const linkedEntities = message.linked_entities ?? [];
@@ -490,7 +482,17 @@ function AssistantMessage({ projectId, message }: { projectId: string; message: 
           description="本项目资料中没有找到可以逐字校验的依据。可以试试换个问法，例如补充公司全称、时间范围或具体文件类型。"
         />
       ) : (
-        <div data-testid="qa-answer-content" style={ANSWER_BOX_STYLE}>
+        <div data-testid="qa-answer-content" style={{
+          maxHeight: 480,
+          overflowY: "auto",
+          whiteSpace: "pre-wrap",
+          lineHeight: 1.8,
+          background: token.colorBgContainer,
+          color: token.colorText,
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: 6,
+          padding: 12,
+        }}>
           <AnswerBody projectId={projectId} content={message.content} citations={message.citations} />
         </div>
       )}

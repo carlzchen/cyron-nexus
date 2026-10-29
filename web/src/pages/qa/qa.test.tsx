@@ -236,7 +236,7 @@ describe("QaPage", () => {
     );
     renderQaPage(`?flag_id=${QA_FLAG_ID}`);
 
-    expect(await screen.findByTestId("qa-flag-context")).toHaveTextContent("关联红旗");
+    expect(await screen.findByTestId("qa-flag-context")).toHaveTextContent("关联核查提示");
     const suggestion = (await screen.findAllByTestId("qa-suggestion"))[0];
     await user.click(suggestion);
 

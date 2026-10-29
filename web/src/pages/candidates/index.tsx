@@ -55,7 +55,7 @@ export default function CandidatesPage() {
             候选复核
           </Typography.Title>
           <Typography.Text type="secondary">
-            疑似同一人 / 同一公司候选；确认后同步重跑规则并更新红旗。
+            疑似同一人 / 同一公司候选；确认后同步重跑规则并更新核查提示。
           </Typography.Text>
         </div>
 
@@ -271,7 +271,7 @@ function CandidateReviewPanel({
                 data-testid="candidate-review-result"
                 type="success"
                 showIcon
-                message={`复核已提交；红旗新增 ${mutation.data.flags_created} 条，撤销 ${mutation.data.flags_retired} 条`}
+                message={`复核已提交；核查提示新增 ${mutation.data.flags_created} 条，撤销 ${mutation.data.flags_retired} 条`}
               />
             ) : null}
 

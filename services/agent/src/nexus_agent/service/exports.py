@@ -522,14 +522,14 @@ def _build_parent_item(item: Any, ctx: BuildContext, outcomes: Mapping[str, _Out
         confirmed = _flags_for(code, ctx.confirmed_flags)
         if confirmed:
             any_hit = True
-            findings = f"命中 {len(confirmed)} 项红旗"
+            findings = f"命中 {len(confirmed)} 项核查提示"
         elif outcome is not None and outcome.status == "manual_required":
             any_manual = True
             findings = "需人工补充"
         else:
             findings = NOT_FOUND_TEXT
         if confirmed:
-            conclusion = "已确认红旗，详见对应子项"
+            conclusion = "已确认核查提示，详见对应子项"
         elif outcome is not None and outcome.status == "manual_required":
             conclusion = outcome.reason or "需人工补充"
         elif outcome is not None and outcome.body:
@@ -540,7 +540,7 @@ def _build_parent_item(item: Any, ctx: BuildContext, outcomes: Mapping[str, _Out
             {
                 "subitem": code,
                 "method": "规则判定 + 图谱路径",
-                "scope": "本项目已校验事实与已确认红旗",
+                "scope": "本项目已校验事实与已确认核查提示",
                 "findings": findings,
                 "conclusion": conclusion,
             }
@@ -568,13 +568,13 @@ def _flags_for(code: str, flags: tuple[FlagView, ...]) -> tuple[FlagView, ...]:
 
 def _not_found_body(code: str, dismissed: tuple[FlagView, ...]) -> str:
     reasons = [flag.review_reason for flag in dismissed if code in flag.sac_refs and flag.review_reason]
-    note = "；".join(dict.fromkeys(str(reason) for reason in reasons)) or "复核人已确认不存在相关红旗"
+    note = "；".join(dict.fromkeys(str(reason) for reason in reasons)) or "复核人已确认不存在相关核查提示"
     return f"{NOT_FOUND_TEXT}；复核理由：{note}"
 
 
 def _flag_summary(flags: tuple[FlagView, ...]) -> str:
     parts = [f"{flag.rule_id}（{flag.severity}）{flag.summary}".strip() for flag in flags]
-    return f"已确认红旗 {len(flags)} 项：" + "；".join(parts)
+    return f"已确认核查提示 {len(flags)} 项：" + "；".join(parts)
 
 
 def _narrative(

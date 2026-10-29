@@ -91,7 +91,7 @@ describe("CandidatesPage", () => {
     await user.click(screen.getByTestId("candidate-review-submit"));
 
     const result = await screen.findByTestId("candidate-review-result");
-    expect(result).toHaveTextContent("红旗新增 2 条");
+    expect(result).toHaveTextContent("核查提示新增 2 条");
     expect(result).toHaveTextContent("撤销 1 条");
     expect(posted).toEqual({ decision: "confirm", reason: "确认同一人" });
   });
@@ -198,7 +198,7 @@ describe("CandidatesPage", () => {
     await user.click(screen.getByTestId("candidate-review-submit"));
 
     expect(await screen.findByTestId("candidate-review-result")).toHaveTextContent(
-      "红旗新增 0 条，撤销 0 条",
+      "核查提示新增 0 条，撤销 0 条",
     );
   });
 });

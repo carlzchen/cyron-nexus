@@ -195,9 +195,9 @@ export const completeReviewHandler = http.post(
 
 export const openFlagsProblem: Schemas["Problem"] = {
   type: "https://nexus.local/errors/open_flags_remain",
-  title: "仍有未复核红旗",
+  title: "仍有未复核核查提示",
   status: 409,
   code: "OPEN_FLAGS_REMAIN",
-  detail: "仍有 3 条 open 红旗未复核",
+  detail: "仍有 3 条 open 核查提示未复核",
   trace_id: "0123456789abcdef0123456789abcdef",
 };

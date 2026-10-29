@@ -9,7 +9,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
-import { Alert, Button, Card, Checkbox, Empty, Input, Progress, Skeleton, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Empty, Input, Progress, Skeleton, Space, Tag, Typography, theme } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { useParams } from "react-router-dom";
@@ -169,6 +169,7 @@ function mergeBatches(
 }
 
 export default function UploadsPage() {
+  const { token } = theme.useToken();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const queryClient = useQueryClient();
@@ -327,11 +328,11 @@ export default function UploadsPage() {
               onDragOver={(event) => event.preventDefault()}
               onDrop={handleDrop}
               style={{
-                border: "1px dashed #bfbfbf",
+                border: `1px dashed ${token.colorBorder}`,
                 borderRadius: 8,
                 padding: 24,
                 textAlign: "center",
-                background: "#fafafa",
+                background: token.colorFillQuaternary,
               }}
             >
               <Typography.Paragraph style={{ marginBottom: 8 }}>拖拽文件到此处，或</Typography.Paragraph>
@@ -539,7 +540,7 @@ export default function UploadsPage() {
                     <div
                       key={file.document_id}
                       data-testid={`batch-file-${file.document_id}`}
-                      style={{ padding: "8px 0", borderBottom: "1px solid #f5f5f5" }}
+                      style={{ padding: "8px 0", borderBottom: `1px solid ${token.colorSplit}` }}
                     >
                       <Space size={[8, 4]} wrap>
                         <Typography.Text strong>{file.title}</Typography.Text>
@@ -588,6 +589,7 @@ function BatchRow({
   active: boolean;
   onOpen: (batchId: string) => void;
 }) {
+  const { token } = theme.useToken();
   const retention = earliestRetention(batch);
   const expiring = isRetentionExpired(retention, today);
   const syntheticData = batchIsSynthetic(batch);
@@ -600,8 +602,8 @@ function BatchRow({
       data-status={batch.status}
       style={{
         padding: "10px 0",
-        borderBottom: "1px solid #f0f0f0",
-        background: active ? "#e6f4ff" : undefined,
+        borderBottom: `1px solid ${token.colorSplit}`,
+        background: active ? token.colorPrimaryBg : undefined,
       }}
     >
       <Space size={[8, 8]} wrap>

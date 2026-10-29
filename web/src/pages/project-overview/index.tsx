@@ -473,8 +473,8 @@ export default function ProjectOverviewPage() {
               data-testid="complete-review-error"
               message={
                 remaining === null
-                  ? "仍有红旗未复核"
-                  : `仍有 ${remaining} 条红旗未复核，请先处理红旗列表`
+                  ? "仍有核查提示未复核"
+                  : `仍有 ${remaining} 条核查提示未复核，请先处理核查提示列表`
               }
               description={completeError.detail}
             />
@@ -509,7 +509,7 @@ export default function ProjectOverviewPage() {
                 <Statistic title="事实" value={counts.facts} />
               </Col>
               <Col span={4}>
-                <Statistic title="红旗" value={counts.flags_total} />
+                <Statistic title="核查提示" value={counts.flags_total} />
               </Col>
               <Col span={4}>
                 <Statistic title="失败任务" value={counts.tasks_failed} />

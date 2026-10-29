@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button, Layout, Menu, Skeleton, Space, Typography } from "antd";
+import { Button, Layout, Menu, Skeleton, Space, Typography, theme } from "antd";
 import type { MenuProps } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -8,6 +8,7 @@ import { auth } from "@/api/client";
 import { useMe } from "@/api/hooks";
 import { LanguageSwitcher, useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/messages";
+import { useSystemDark } from "@/theme";
 
 const { Header, Content, Sider } = Layout;
 
@@ -47,6 +48,8 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   const queryClient = useQueryClient();
   const me = useMe();
   const { t } = useI18n();
+  const { token } = theme.useToken();
+  const dark = useSystemDark();
 
   const projectBase = id ? `/projects/${id}` : null;
 
@@ -91,7 +94,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
           justifyContent: "space-between",
           gap: 16,
           paddingInline: 24,
-          background: "#001529",
+          background: dark ? token.colorBgContainer : "#001529",
         }}
       >
         <Typography.Text style={{ color: "#fff", fontSize: 18, fontWeight: 600 }}>
@@ -118,15 +121,16 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         </Space>
       </Header>
       <Layout>
-        <Sider width={200} theme="light">
+        <Sider width={200} theme={dark ? "dark" : "light"}>
           <Menu
             mode="inline"
+            theme={dark ? "dark" : "light"}
             selectedKeys={[selectedKey(location.pathname, projectBase)]}
             items={items}
             style={{ height: "100%", borderInlineEnd: 0 }}
           />
         </Sider>
-        <Content style={{ padding: 24, background: "#f5f5f5" }}>{children ?? <Outlet />}</Content>
+        <Content style={{ padding: 24, background: token.colorBgLayout }}>{children ?? <Outlet />}</Content>
       </Layout>
     </Layout>
   );

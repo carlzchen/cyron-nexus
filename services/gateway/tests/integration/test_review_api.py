@@ -1052,7 +1052,7 @@ def test_candidate_rerun_failure_is_saved_and_retry_is_idempotent(seed: Seed) ->
         )
 
     _assert_problem(first, 502, "UPSTREAM_UNAVAILABLE")
-    assert first.json()["detail"] == "决策已保存，请重试以同步红旗"
+    assert first.json()["detail"] == "决策已保存，请重试以同步核查提示"
     with session_scope(seed.org_id) as session:
         links = (
             session.execute(
@@ -1068,7 +1068,7 @@ def test_candidate_rerun_failure_is_saved_and_retry_is_idempotent(seed: Seed) ->
     with _client() as client:
         retried = client.post(
             _candidate_url(seed, f"/{seed.candidate_id}/reviews"),
-            json={"decision": "confirm", "reason": "重试同步红旗"},
+            json={"decision": "confirm", "reason": "重试同步核查提示"},
             headers=_headers(token),
         )
 

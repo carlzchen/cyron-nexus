@@ -258,7 +258,7 @@ describe("FlagsPage", () => {
     await user.click(await screen.findByTestId("batch-acknowledge"));
 
     expect(await screen.findByTestId("batch-acknowledge-success")).toHaveTextContent(
-      "已确认 1 条数据不足红旗",
+      "已确认 1 条数据不足提示",
     );
     expect(reviewedIds).toEqual([openFlag.id]);
     expect(bodies).toHaveLength(1);

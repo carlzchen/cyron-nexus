@@ -5,7 +5,7 @@
  * the page image and highlight for the quote that led here. The facts page
  * deep-links with `?document_id=&page=&quote=` in the same shape.
  */
-import { Alert, Button, Card, Col, Empty, List, Row, Skeleton, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Col, Empty, List, Row, Skeleton, Space, Tag, Typography, theme } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
@@ -173,6 +173,7 @@ function PageViewer({
   doc: Schemas["ProjectDocument"] | null;
   onPageChange: (pageNo: number) => void;
 }) {
+  const { token } = theme.useToken();
   const page = useQuery({
     queryKey: ["document-page", projectId, documentId, pageNo],
     queryFn: async (): Promise<Schemas["Page"]> =>
@@ -242,9 +243,10 @@ function PageViewer({
             data-testid="page-text"
             style={{
               whiteSpace: "pre-wrap",
-              background: "#fff",
+              background: token.colorBgContainer,
+              color: token.colorText,
               padding: 12,
-              border: "1px solid #f0f0f0",
+              border: `1px solid ${token.colorBorderSecondary}`,
               borderRadius: 6,
               marginBottom: 16,
             }}
@@ -252,7 +254,7 @@ function PageViewer({
             {segments.length > 0 ? (
               segments.map((segment, index) =>
                 segment.highlighted ? (
-                  <mark key={index} data-testid="quote-highlight" style={{ background: "#ffe58f", padding: 0 }}>
+                  <mark key={index} data-testid="quote-highlight" style={{ background: token.colorWarningBg, color: token.colorText, padding: 0 }}>
                     {segment.text}
                   </mark>
                 ) : (

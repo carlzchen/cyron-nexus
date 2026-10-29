@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Alert, Button, Card, Input, Space, Typography } from "antd";
+import { Alert, Button, Card, Input, Space, Typography, theme } from "antd";
 import { useNavigate } from "react-router-dom";
 import { isOidcMode, prepareOidcLogin } from "@/api/oidc";
 import { auth } from "@/api/client";
@@ -15,6 +15,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const enterprise = isOidcMode();
   const { t } = useI18n();
+  const { token: themeToken } = theme.useToken();
   const login = async () => {
     setBusy(true); setError(null); auth.clear();
     try { location.assign(await prepareOidcLogin()); }
@@ -41,7 +42,7 @@ export default function LoginPage() {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "#f0f2f5",
+        background: themeToken.colorBgLayout,
       }}
     >
       <Card title={t("login.title")} style={{ width: 480 }} extra={<LanguageSwitcher />}>

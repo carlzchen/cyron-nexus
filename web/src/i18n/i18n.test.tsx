@@ -29,8 +29,8 @@ describe("i18n", () => {
   it("defaults to simplified Chinese", () => {
     renderProbe();
     expect(screen.getByTestId("probe-locale")).toHaveTextContent("zh-CN");
-    expect(screen.getByTestId("probe-flag")).toHaveTextContent("红旗");
-    expect(screen.getByTestId("probe-vars")).toHaveTextContent("命中红旗（3）");
+    expect(screen.getByTestId("probe-flag")).toHaveTextContent("核查提示");
+    expect(screen.getByTestId("probe-vars")).toHaveTextContent("规则命中（3）");
   });
 
   it("switches to English and persists the choice", async () => {
@@ -40,9 +40,9 @@ describe("i18n", () => {
     await user.click(screen.getByRole("combobox"));
     await user.click(await screen.findByText("English"));
 
-    await waitFor(() => expect(screen.getByTestId("probe-flag")).toHaveTextContent("Risk flags"));
+    await waitFor(() => expect(screen.getByTestId("probe-flag")).toHaveTextContent("Review alerts"));
     expect(screen.getByTestId("probe-locale")).toHaveTextContent("en");
-    expect(screen.getByTestId("probe-vars")).toHaveTextContent("Triggered (3)");
+    expect(screen.getByTestId("probe-vars")).toHaveTextContent("Rule hits (3)");
     expect(localStorage.getItem("nexus.locale")).toBe("en");
     expect(document.documentElement.lang).toBe("en");
   });
@@ -54,19 +54,19 @@ describe("i18n", () => {
     await user.click(screen.getByRole("combobox"));
     await user.click(await screen.findByText("繁體中文"));
 
-    await waitFor(() => expect(screen.getByTestId("probe-flag")).toHaveTextContent("紅旗"));
+    await waitFor(() => expect(screen.getByTestId("probe-flag")).toHaveTextContent("核查提示"));
     expect(screen.getByTestId("probe-locale")).toHaveTextContent("zh-TW");
   });
 
   it("restores the stored locale on the next mount", () => {
     localStorage.setItem("nexus.locale", "en");
     renderProbe();
-    expect(screen.getByTestId("probe-flag")).toHaveTextContent("Risk flags");
+    expect(screen.getByTestId("probe-flag")).toHaveTextContent("Review alerts");
   });
 
   it("falls back to the source language and then to the key", () => {
-    expect(translate("en", "nav.flags")).toBe("Risk flags");
+    expect(translate("en", "nav.flags")).toBe("Review alerts");
     expect(translate("en", "missing.key")).toBe("missing.key");
-    expect(translate("en", "flags.hit_group", { count: 2 })).toBe("Triggered (2)");
+    expect(translate("en", "flags.hit_group", { count: 2 })).toBe("Rule hits (2)");
   });
 });

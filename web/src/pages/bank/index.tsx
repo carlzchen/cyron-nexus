@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Alert, Button, Card, Drawer, Empty, Input, List, Space, Spin, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Drawer, Empty, Input, List, Space, Spin, Table, Tag, Typography, theme } from "antd";
 import type { TableProps } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
@@ -94,6 +94,7 @@ const TRANSACTION_COLUMNS: TableProps<Schemas["BankTransaction"]>["columns"] = [
 
 /** Bank statement imports, column-mapping confirmation and unified transactions. */
 export default function BankPage() {
+  const { token } = theme.useToken();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const validProject = UUID_RE.test(projectId);
@@ -216,7 +217,7 @@ export default function BankPage() {
                   columns={TRANSACTION_COLUMNS}
                   rowClassName={(record) => (record.balance_ok ? "bank-row" : "bank-row bank-row-balance-break")}
                   onRow={(record) => ({
-                    style: record.balance_ok ? undefined : { background: "#fff1f0" },
+                    style: record.balance_ok ? undefined : { background: token.colorErrorBg },
                   })}
                   locale={{ emptyText: <span data-testid="bank-tx-empty">无数据</span> }}
                   pagination={{

@@ -1,9 +1,10 @@
 /** Routes (planner-owned; architecture.md section 7). Pages live in src/pages/<name>/index.tsx. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConfigProvider, Result, Skeleton } from "antd";
-import type { ReactNode } from "react";
+import { ConfigProvider, Result, Skeleton, theme } from "antd";
+import { useEffect, type ReactNode } from "react";
 import { useMe } from "@/api/hooks";
 import { antdLocale, I18nProvider, useI18n } from "@/i18n";
+import { useSystemDark } from "@/theme";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout, RequireAuth } from "@/components";
 import CandidatesPage from "@/pages/candidates";
@@ -88,11 +89,21 @@ export default function App() {
   );
 }
 
-/** antd's component copy follows the selected display language. */
+/** antd's component copy and colour algorithm follow the display language and OS colour scheme. */
 function LocalizedApp() {
   const { locale } = useI18n();
+  const dark = useSystemDark();
+
+  useEffect(() => {
+    // Native controls, scrollbars and form widgets follow the same scheme as antd.
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  }, [dark]);
+
   return (
-    <ConfigProvider locale={antdLocale(locale)}>
+    <ConfigProvider
+      locale={antdLocale(locale)}
+      theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}
+    >
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <AppRoutes />
