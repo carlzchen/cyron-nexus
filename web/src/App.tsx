@@ -24,6 +24,7 @@ import SystemPage from "@/pages/system";
 import TemplatesPage from "@/pages/templates";
 import UploadsPage from "@/pages/uploads";
 import ProjectsPage from "@/pages/projects";
+import ReportPage from "@/pages/report";
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000 } } });
 
@@ -71,6 +72,7 @@ export function AppRoutes() {
         <Route path="bank" element={<BankPage />} />
         <Route path="qa" element={<QaPage />} />
         <Route path="exports" element={<ExportsPage />} />
+        <Route path="report" element={<ReportPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>

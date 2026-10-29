@@ -19,6 +19,7 @@ const PROJECT_SECTIONS = [
   { key: "uploads", label: "私有资料", path: "uploads" },
   { key: "bank", label: "银行流水", path: "bank" },
   { key: "qa", label: "案件问答", path: "qa" },
+  { key: "report", label: "核查报告", path: "report" },
   { key: "exports", label: "底稿导出", path: "exports" },
 ] as const;
 
