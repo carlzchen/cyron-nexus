@@ -66,3 +66,23 @@ def test_v1_ambiguous_table_is_retained_and_marked_for_review() -> None:
     assert pages[1].status == "needs_manual"
     assert "| 1 | 2 | 3 |" in pages[1].text
     assert pages[1].tables == []
+
+
+@respx.mock
+def test_v1_ocr_uses_basic_and_does_not_accept_ambiguous_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from nexus_parse_worker.service import ocr
+
+    monkeypatch.setattr(ocr, "get_settings", lambda: SimpleNamespace(
+        mineru_protocol="v1", mineru_url="http://mineru.test"
+    ))
+    payload = response([
+        {"page_idx": 0, "blocks": [{"type": "text", "content": "扫描文字"}]},
+        {"page_idx": 1, "blocks": [{"type": "table", "content": "| a | b |\n| 1 | 2 | 3 |"}]},
+    ])
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json=payload))
+    pages = ocr._mineru_ocr_request(pdf())
+    assert pages[1].text == "扫描文字"
+    assert 2 not in pages
+    assert route.calls.last.request.url.params["tier"] == "basic"

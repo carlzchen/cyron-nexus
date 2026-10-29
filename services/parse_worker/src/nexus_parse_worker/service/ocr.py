@@ -25,7 +25,7 @@ from loguru import logger
 from nexus_common.config import get_settings
 from nexus_common.errors import NexusError
 from nexus_common.resilience import call_with_breaker
-from nexus_parse_worker.service.parsers import ParsedDoc, ParsedPage, ParsedTable
+from nexus_parse_worker.service.parsers import ParsedDoc, ParsedPage, ParsedTable, _parse_with_mineru_v1
 
 OcrEngine = Literal["mineru", "easyocr"]
 PageStatus = Literal["ok", "low_confidence", "needs_manual"]
@@ -274,6 +274,16 @@ def _call_mineru_ocr(pdf_bytes: bytes) -> dict[int, EnginePage]:
 def _mineru_ocr_request(pdf_bytes: bytes) -> dict[int, EnginePage]:
     """POST the document to MinerU in OCR mode and normalise its content list per page."""
     settings = get_settings()
+    if settings.mineru_protocol == "v1":
+        # OCR requires the basic tier even if normal text-layer parsing uses flash.
+        # Unsupported tables must not become successful OCR results.
+        pages = _parse_with_mineru_v1(pdf_bytes, settings.mineru_url, "basic")
+        return {
+            page.page_no: EnginePage(
+                page_no=page.page_no, text=page.text, tables=page.tables, confidence=UNSCORED_CONFIDENCE
+            )
+            for page in pages if page.status == "ok" and (page.text or page.tables)
+        }
     url = f"{settings.mineru_url.rstrip('/')}/file_parse"
     timeout = httpx.Timeout(settings.http_read_timeout_s, connect=settings.http_connect_timeout_s)
     with httpx.Client(timeout=timeout) as client:
