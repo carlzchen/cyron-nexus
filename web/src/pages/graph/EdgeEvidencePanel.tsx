@@ -1,8 +1,9 @@
-import { Alert, Button, Card, Descriptions, Empty, Skeleton, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Descriptions, Empty, Skeleton, Space, Tag, Typography, theme } from "antd";
 import type { Schemas } from "@/api/client";
 import { ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
 import {
-  FACT_KIND_LABELS,
+  factKindLabel,
   formatPageRange,
   relTypeLabel,
   verifyStatusColor,
@@ -29,40 +30,46 @@ export function EdgeEvidencePanel({
   error,
   onClose,
 }: EdgeEvidencePanelProps) {
+  const { t } = useI18n();
+  const { token } = theme.useToken();
   return (
     <Card
       data-testid="edge-evidence-panel"
       size="small"
-      title="边证据"
+      title={t("graph.edge_evidence")}
       style={{ width: 420 }}
       extra={
         <Button size="small" type="link" onClick={onClose} data-testid="edge-evidence-close">
-          关闭
+          {t("graph.close")}
         </Button>
       }
     >
       <Descriptions size="small" column={1} bordered>
-        <Descriptions.Item label="关系">{relTypeLabel(edge.rel_type)}</Descriptions.Item>
-        <Descriptions.Item label="两端">
+        <Descriptions.Item label={t("graph.field_relation")}>
+          {relTypeLabel(edge.rel_type, t)}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("graph.field_pair")}>
           {srcName} → {dstName}
         </Descriptions.Item>
-        <Descriptions.Item label="强度">
+        <Descriptions.Item label={t("graph.field_strength")}>
           {edge.strength === "weak" ? (
             <Tag color="orange" data-testid="edge-strength">
-              弱关系
+              {t("graph.strength_weak")}
             </Tag>
           ) : (
             <Tag color="blue" data-testid="edge-strength">
-              强关系
+              {t("graph.strength_strong")}
             </Tag>
           )}
         </Descriptions.Item>
-        <Descriptions.Item label="来源">{edge.provider}</Descriptions.Item>
-        {edge.as_of ? <Descriptions.Item label="截至">{edge.as_of}</Descriptions.Item> : null}
+        <Descriptions.Item label={t("graph.field_source")}>{edge.provider}</Descriptions.Item>
+        {edge.as_of ? (
+          <Descriptions.Item label={t("graph.field_as_of")}>{edge.as_of}</Descriptions.Item>
+        ) : null}
       </Descriptions>
 
       <Typography.Title level={5} style={{ marginTop: 16 }}>
-        事实引用
+        {t("graph.facts")}
       </Typography.Title>
 
       {loading ? <Skeleton active paragraph={{ rows: 4 }} data-testid="edge-evidence-loading" /> : null}
@@ -75,11 +82,13 @@ export function EdgeEvidencePanel({
               <div
                 key={fact.id}
                 data-testid="evidence-fact"
-                style={{ borderTop: "1px solid #f0f0f0", paddingTop: 8, marginTop: 8 }}
+                style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 8, marginTop: 8 }}
               >
                 <Space size={4} wrap>
-                  <Tag color="geekblue">{FACT_KIND_LABELS[fact.kind] ?? fact.kind}</Tag>
-                  <Tag color={verifyStatusColor(fact.verify_status)}>{verifyStatusLabel(fact.verify_status)}</Tag>
+                  <Tag color="geekblue">{factKindLabel(fact.kind, t)}</Tag>
+                  <Tag color={verifyStatusColor(fact.verify_status)}>
+                    {verifyStatusLabel(fact.verify_status, t)}
+                  </Tag>
                   <Typography.Text type="secondary" data-testid="fact-id">
                     {fact.id}
                   </Typography.Text>
@@ -91,7 +100,9 @@ export function EdgeEvidencePanel({
                   {fact.quote.text}
                 </blockquote>
                 <Space size={8} wrap>
-                  <Typography.Text data-testid="fact-pages">{formatPageRange(fact.quote)}</Typography.Text>
+                  <Typography.Text data-testid="fact-pages">
+                    {formatPageRange(fact.quote, t)}
+                  </Typography.Text>
                   {fact.quote.document_title ? (
                     <Typography.Text type="secondary" data-testid="fact-document">
                       {fact.quote.document_title}
@@ -102,14 +113,14 @@ export function EdgeEvidencePanel({
             ))}
           </div>
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该边暂无事实引用" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("graph.no_facts")} />
         )
       ) : null}
 
       {!loading && evidence && evidence.registry.length > 0 ? (
         <>
           <Typography.Title level={5} style={{ marginTop: 16 }}>
-            工商来源
+            {t("graph.registry")}
           </Typography.Title>
           <ul data-testid="evidence-registry" style={{ margin: 0, paddingLeft: 18 }}>
             {evidence.registry.map((item, index) => (
@@ -128,8 +139,8 @@ export function EdgeEvidencePanel({
           style={{ marginTop: 12 }}
           type="info"
           showIcon
-          message="没有可展示的证据"
-          description="该边可能来自工商快照或规则推导，M1 暂无事实引用。"
+          message={t("graph.no_evidence_title")}
+          description={t("graph.no_evidence_desc")}
         />
       ) : null}
     </Card>

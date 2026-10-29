@@ -12,38 +12,46 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 
-export const FACT_KIND_LABELS: Record<Schemas["FactKind"], string> = {
-  shareholder: "股东",
-  officer: "董监高",
-  subsidiary: "子公司",
-  disclosed_related_party: "已披露关联方",
-  top_customer: "前五大客户",
-  top_supplier: "前五大供应商",
-  related_transaction: "关联交易",
-  concert_party: "一致行动人",
-  voting_proxy: "表决权委托",
-  trust_or_platform: "信托/平台",
-  cornerstone_investor: "基石投资者",
-  inquiry_verification: "问询核查",
-  alias: "别名",
-  contract_term: "合同条款",
-  visit_record: "走访记录",
-  confirmation: "函证",
-  connected_transaction: "港股关连交易",
-  control_arrangement: "控制安排",
-  underwriter: "承销团",
+const FACT_KIND_KEYS: Record<Schemas["FactKind"], MessageKey> = {
+  shareholder: "facts.kind.shareholder",
+  officer: "facts.kind.officer",
+  subsidiary: "facts.kind.subsidiary",
+  disclosed_related_party: "facts.kind.disclosed_related_party",
+  top_customer: "facts.kind.top_customer",
+  top_supplier: "facts.kind.top_supplier",
+  related_transaction: "facts.kind.related_transaction",
+  concert_party: "facts.kind.concert_party",
+  voting_proxy: "facts.kind.voting_proxy",
+  trust_or_platform: "facts.kind.trust_or_platform",
+  cornerstone_investor: "facts.kind.cornerstone_investor",
+  inquiry_verification: "facts.kind.inquiry_verification",
+  alias: "facts.kind.alias",
+  contract_term: "facts.kind.contract_term",
+  visit_record: "facts.kind.visit_record",
+  confirmation: "facts.kind.confirmation",
+  connected_transaction: "facts.kind.connected_transaction",
+  control_arrangement: "facts.kind.control_arrangement",
+  underwriter: "facts.kind.underwriter",
 };
 
-const VERIFY_META: Record<Schemas["VerifyStatus"], { label: string; color: string }> = {
-  verified: { label: "已校验", color: "green" },
-  verified_fuzzy: { label: "模糊校验", color: "gold" },
-  unverified: { label: "未验证", color: "red" },
+const VERIFY_KEYS: Record<Schemas["VerifyStatus"], MessageKey> = {
+  verified: "facts.verify.verified",
+  verified_fuzzy: "facts.verify.verified_fuzzy",
+  unverified: "facts.verify.unverified",
 };
 
-const FACT_KIND_OPTIONS = (Object.keys(FACT_KIND_LABELS) as Schemas["FactKind"][]).map((kind) => ({
+const VERIFY_COLORS: Record<Schemas["VerifyStatus"], string> = {
+  verified: "green",
+  verified_fuzzy: "gold",
+  unverified: "red",
+};
+
+const FACT_KIND_OPTIONS = (Object.keys(FACT_KIND_KEYS) as Schemas["FactKind"][]).map((kind) => ({
   value: kind,
-  label: FACT_KIND_LABELS[kind],
+  labelKey: FACT_KIND_KEYS[kind],
 }));
 
 const SUMMARY_KEYS = ["name", "position", "ratio", "amount", "year", "share", "relation", "note"];
@@ -71,18 +79,19 @@ function documentLink(projectId: string | undefined, quote: Schemas["Quote"]): s
 }
 
 function VerifyStatusTag({ status }: { status: Schemas["VerifyStatus"] }) {
-  const meta = VERIFY_META[status] ?? { label: status, color: "default" };
+  const { t } = useI18n();
   return (
     <Tag
-      color={meta.color}
+      color={VERIFY_COLORS[status] ?? "default"}
       data-testid={status === "unverified" ? "fact-unverified" : "fact-verify-status"}
     >
-      {meta.label}
+      {t(VERIFY_KEYS[status] ?? status)}
     </Tag>
   );
 }
 
 export default function FactsPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const [kind, setKind] = useState<Schemas["FactKind"] | undefined>();
   const [verifyStatus, setVerifyStatus] = useState<Schemas["VerifyStatus"] | undefined>();
@@ -112,14 +121,16 @@ export default function FactsPage() {
 
   const columns: ColumnsType<Schemas["Fact"]> = [
     {
-      title: "类型",
+      title: t("facts.col.kind"),
       dataIndex: "kind",
       key: "kind",
       width: 130,
-      render: (value: Schemas["FactKind"]) => <Tag data-testid="fact-kind">{FACT_KIND_LABELS[value] ?? value}</Tag>,
+      render: (value: Schemas["FactKind"]) => (
+        <Tag data-testid="fact-kind">{t(FACT_KIND_KEYS[value] ?? value)}</Tag>
+      ),
     },
     {
-      title: "主体 / 客体",
+      title: t("facts.col.entities"),
       key: "entities",
       render: (_, fact) => (
         <Space direction="vertical" size={0}>
@@ -131,7 +142,7 @@ export default function FactsPage() {
       ),
     },
     {
-      title: "内容",
+      title: t("facts.col.payload"),
       key: "payload",
       render: (_, fact) => (
         <Typography.Text style={{ maxWidth: 320 }} ellipsis={{ tooltip: JSON.stringify(fact.payload) }}>
@@ -140,30 +151,32 @@ export default function FactsPage() {
       ),
     },
     {
-      title: "引用",
+      title: t("facts.col.quote"),
       key: "quote",
       render: (_, fact) => (
         <Link data-testid={`fact-quote-${fact.id}`} to={documentLink(id, fact.quote)}>
-          {fact.quote.document_title ?? "查看原文"} · 第 {fact.quote.page_start}
-          {fact.quote.page_end > fact.quote.page_start ? `–${fact.quote.page_end}` : ""} 页
+          {fact.quote.document_title ?? t("facts.view_source")} ·{" "}
+          {fact.quote.page_end > fact.quote.page_start
+            ? t("facts.quote_page_range", { start: fact.quote.page_start, end: fact.quote.page_end })
+            : t("facts.quote_page", { page: fact.quote.page_start })}
         </Link>
       ),
     },
     {
-      title: "校验",
+      title: t("facts.col.verify"),
       dataIndex: "verify_status",
       key: "verify_status",
       width: 110,
       render: (value: Schemas["VerifyStatus"]) => <VerifyStatusTag status={value} />,
     },
     {
-      title: "其他",
+      title: t("facts.col.flags"),
       key: "flags",
       width: 90,
       render: (_, fact) =>
         fact.conflict ? (
           <Tag color="red" data-testid={`fact-conflict-${fact.id}`}>
-            冲突
+            {t("facts.conflict")}
           </Tag>
         ) : null,
     },
@@ -171,16 +184,16 @@ export default function FactsPage() {
 
   return (
     <div data-testid="page-facts">
-      <Typography.Title level={4}>事实</Typography.Title>
+      <Typography.Title level={4}>{t("facts.title")}</Typography.Title>
       <Card size="small" style={{ marginBottom: 16 }}>
         <Space size="middle" wrap>
           <Select<Schemas["FactKind"]>
             allowClear
-            placeholder="事实类型"
+            placeholder={t("facts.kind_placeholder")}
             style={{ width: 200 }}
             value={kind}
             data-testid="fact-kind-filter"
-            options={FACT_KIND_OPTIONS}
+            options={FACT_KIND_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
             onChange={(value) => {
               setKind(value);
               setPage(1);
@@ -195,10 +208,10 @@ export default function FactsPage() {
               setPage(1);
             }}
           >
-            <Radio.Button value="all">全部</Radio.Button>
-            <Radio.Button value="verified">已校验</Radio.Button>
-            <Radio.Button value="verified_fuzzy">模糊校验</Radio.Button>
-            <Radio.Button value="unverified">未验证</Radio.Button>
+            <Radio.Button value="all">{t("facts.filter.all")}</Radio.Button>
+            <Radio.Button value="verified">{t("facts.verify.verified")}</Radio.Button>
+            <Radio.Button value="verified_fuzzy">{t("facts.verify.verified_fuzzy")}</Radio.Button>
+            <Radio.Button value="unverified">{t("facts.verify.unverified")}</Radio.Button>
           </Radio.Group>
         </Space>
       </Card>
@@ -211,7 +224,7 @@ export default function FactsPage() {
           loading={facts.isPending || facts.isFetching}
           columns={columns}
           dataSource={facts.data?.items ?? []}
-          locale={{ emptyText: "暂无事实" }}
+          locale={{ emptyText: t("facts.empty") }}
           pagination={{
             current: page,
             pageSize: size,

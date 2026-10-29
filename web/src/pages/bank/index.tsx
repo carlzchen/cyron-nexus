@@ -6,6 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 import {
   DIRECTION_LABELS,
   IMPORT_STATUS_META,
@@ -18,6 +20,7 @@ import {
   lastFour,
   missingRequiredMapping,
   problemCode,
+  type Translate,
 } from "./format";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,71 +33,81 @@ const FIELD_INPUT_STYLE: CSSProperties = {
   padding: "4px 8px",
 };
 
-const TRANSACTION_COLUMNS: TableProps<Schemas["BankTransaction"]>["columns"] = [
-  {
-    title: "账号",
-    dataIndex: "account_last4",
-    render: (value: string, record) => (
-      <span data-testid={`txn-account-${record.id}`}>{formatAccount(value)}</span>
-    ),
-  },
-  {
-    title: "日期",
-    dataIndex: "txn_at",
-    render: (value: string, record) => <span data-testid={`txn-date-${record.id}`}>{formatTxnAt(value)}</span>,
-  },
-  {
-    title: "方向",
-    dataIndex: "direction",
-    render: (value: Schemas["BankTransaction"]["direction"]) => (
-      <Tag color={value === "in" ? "green" : "red"}>{DIRECTION_LABELS[value]}</Tag>
-    ),
-  },
-  {
-    title: "金额",
-    dataIndex: "amount",
-    align: "right",
-    render: (value: string, record) => (
-      <span data-testid={`txn-amount-${record.id}`}>
-        {formatAmount(value)} {record.currency}
-      </span>
-    ),
-  },
-  {
-    title: "余额",
-    dataIndex: "balance",
-    align: "right",
-    render: (value: string | null | undefined, record) => (
-      <Space size={4} wrap>
-        <span data-testid={`txn-balance-${record.id}`}>{value === null || value === undefined ? "—" : formatAmount(value)}</span>
-        {!record.balance_ok ? (
-          <Tag data-testid={`balance-break-${record.id}`} color="error">
-            余额不连续
-          </Tag>
-        ) : null}
-      </Space>
-    ),
-  },
-  {
-    title: "对手方",
-    key: "counterparty",
-    render: (_value, record) => <span data-testid={`txn-counterparty-${record.id}`}>{counterpartyLabel(record)}</span>,
-  },
-  {
-    title: "摘要",
-    dataIndex: "summary",
-    render: (value: string | null | undefined) => value ?? "—",
-  },
-  {
-    title: "来源行号",
-    dataIndex: "source_row",
-    render: (value: number, record) => <span data-testid={`txn-source-row-${record.id}`}>第 {value} 行</span>,
-  },
-];
+/** Table columns are built per render so their headers follow the display language. */
+function transactionColumns(t: Translate): TableProps<Schemas["BankTransaction"]>["columns"] {
+  return [
+    {
+      title: t("bank.col_account"),
+      dataIndex: "account_last4",
+      render: (value: string, record) => (
+        <span data-testid={`txn-account-${record.id}`}>{formatAccount(value, t)}</span>
+      ),
+    },
+    {
+      title: t("bank.col_date"),
+      dataIndex: "txn_at",
+      render: (value: string, record) => <span data-testid={`txn-date-${record.id}`}>{formatTxnAt(value)}</span>,
+    },
+    {
+      title: t("bank.col_direction"),
+      dataIndex: "direction",
+      render: (value: Schemas["BankTransaction"]["direction"]) => (
+        <Tag color={value === "in" ? "green" : "red"}>{t(DIRECTION_LABELS[value])}</Tag>
+      ),
+    },
+    {
+      title: t("bank.col_amount"),
+      dataIndex: "amount",
+      align: "right",
+      render: (value: string, record) => (
+        <span data-testid={`txn-amount-${record.id}`}>
+          {formatAmount(value)} {record.currency}
+        </span>
+      ),
+    },
+    {
+      title: t("bank.col_balance"),
+      dataIndex: "balance",
+      align: "right",
+      render: (value: string | null | undefined, record) => (
+        <Space size={4} wrap>
+          <span data-testid={`txn-balance-${record.id}`}>
+            {value === null || value === undefined ? "—" : formatAmount(value)}
+          </span>
+          {!record.balance_ok ? (
+            <Tag data-testid={`balance-break-${record.id}`} color="error">
+              {t("bank.balance_break")}
+            </Tag>
+          ) : null}
+        </Space>
+      ),
+    },
+    {
+      title: t("bank.col_counterparty"),
+      key: "counterparty",
+      render: (_value, record) => (
+        <span data-testid={`txn-counterparty-${record.id}`}>{counterpartyLabel(record, t)}</span>
+      ),
+    },
+    {
+      title: t("bank.col_summary"),
+      dataIndex: "summary",
+      render: (value: string | null | undefined) => value ?? "—",
+    },
+    {
+      title: t("bank.col_source_row"),
+      dataIndex: "source_row",
+      render: (value: number, record) => (
+        <span data-testid={`txn-source-row-${record.id}`}>{t("bank.source_row", { row: value })}</span>
+      ),
+    },
+  ];
+}
 
 /** Bank statement imports, column-mapping confirmation and unified transactions. */
 export default function BankPage() {
   const { token } = theme.useToken();
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const validProject = UUID_RE.test(projectId);
@@ -138,15 +151,13 @@ export default function BankPage() {
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
         <div>
           <Typography.Title level={3} style={{ marginBottom: 4 }}>
-            银行流水
+            {t("bank.title")}
           </Typography.Title>
-          <Typography.Text type="secondary">
-            未知银行格式需确认列映射后才会导入；账号只显示后四位，余额不连续的行会高亮并保留。
-          </Typography.Text>
+          <Typography.Text type="secondary">{t("bank.subtitle")}</Typography.Text>
         </div>
 
         {!validProject ? (
-          <Alert data-testid="bank-invalid-project" type="warning" showIcon message="无效的项目 ID" />
+          <Alert data-testid="bank-invalid-project" type="warning" showIcon message={t("bank.invalid_project")} />
         ) : null}
 
         {successMessage !== null ? (
@@ -155,16 +166,20 @@ export default function BankPage() {
 
         {validProject && importsQuery.isPending ? (
           <div data-testid="bank-imports-loading">
-            <Spin /> <Typography.Text type="secondary">加载流水导入…</Typography.Text>
+            <Spin /> <Typography.Text type="secondary">{t("bank.imports_loading")}</Typography.Text>
           </div>
         ) : null}
 
         {validProject && importsQuery.isError ? <ProblemAlert error={importsQuery.error} /> : null}
 
         {validProject && importsQuery.isSuccess ? (
-          <Card data-testid="bank-imports" size="small" title={`流水导入（${imports.length}）`}>
+          <Card
+            data-testid="bank-imports"
+            size="small"
+            title={t("bank.imports_title", { count: imports.length })}
+          >
             {imports.length === 0 ? (
-              <Empty data-testid="bank-imports-empty" description="暂无流水导入" />
+              <Empty data-testid="bank-imports-empty" description={t("bank.imports_empty")} />
             ) : (
               <List
                 dataSource={imports}
@@ -182,18 +197,18 @@ export default function BankPage() {
           <Card
             data-testid="bank-transactions"
             size="small"
-            title="交易明细"
+            title={t("bank.transactions_title")}
             extra={
               transactionsQuery.data ? (
                 <Typography.Text data-testid="bank-tx-total" type="secondary">
-                  共 {transactionsQuery.data.total} 条
+                  {t("bank.tx_total", { total: transactionsQuery.data.total })}
                 </Typography.Text>
               ) : null
             }
           >
             {transactionsQuery.isPending ? (
               <div data-testid="bank-transactions-loading">
-                <Spin /> <Typography.Text type="secondary">加载交易明细…</Typography.Text>
+                <Spin /> <Typography.Text type="secondary">{t("bank.transactions_loading")}</Typography.Text>
               </div>
             ) : null}
 
@@ -206,7 +221,7 @@ export default function BankPage() {
                     data-testid="bank-balance-break-summary"
                     type="warning"
                     showIcon
-                    message={`本页 ${balanceBreaks} 行余额不连续，已高亮并保留，未丢弃任何行`}
+                    message={t("bank.balance_break_summary", { count: balanceBreaks })}
                   />
                 ) : null}
 
@@ -214,12 +229,12 @@ export default function BankPage() {
                   rowKey="id"
                   size="small"
                   dataSource={transactions}
-                  columns={TRANSACTION_COLUMNS}
+                  columns={transactionColumns(t)}
                   rowClassName={(record) => (record.balance_ok ? "bank-row" : "bank-row bank-row-balance-break")}
                   onRow={(record) => ({
                     style: record.balance_ok ? undefined : { background: token.colorErrorBg },
                   })}
-                  locale={{ emptyText: <span data-testid="bank-tx-empty">无数据</span> }}
+                  locale={{ emptyText: <span data-testid="bank-tx-empty">{t("bank.tx_empty")}</span> }}
                   pagination={{
                     current: page,
                     pageSize: PAGE_SIZE,
@@ -242,7 +257,7 @@ export default function BankPage() {
           onConfirmed={(updated) => {
             setConfirmImport(null);
             setSuccessMessage(
-              `列映射已确认：共 ${updated.row_count} 行，余额不连续 ${updated.balance_breaks} 行`,
+              t("bank.confirm_success", { rows: updated.row_count, breaks: updated.balance_breaks }),
             );
           }}
         />
@@ -252,6 +267,7 @@ export default function BankPage() {
 }
 
 function ImportRow({ item, onConfirm }: { item: Schemas["BankImport"]; onConfirm: () => void }) {
+  const { t } = useI18n();
   const meta = IMPORT_STATUS_META[item.status];
   const canConfirm = item.status === "proposed" || item.status === "confirmed";
 
@@ -260,21 +276,23 @@ function ImportRow({ item, onConfirm }: { item: Schemas["BankImport"]; onConfirm
       <Space direction="vertical" size={4} style={{ width: "100%" }}>
         <Space wrap size={8}>
           <Tag data-testid={`import-status-${item.id}`} color={meta.color}>
-            {meta.label}
+            {t(meta.labelKey)}
           </Tag>
-          <Typography.Text strong>{item.document_title ?? "未命名流水"}</Typography.Text>
+          <Typography.Text strong>{item.document_title ?? t("bank.import_untitled")}</Typography.Text>
           {item.account_last4 ? (
-            <Typography.Text type="secondary">{formatAccount(item.account_last4)}</Typography.Text>
+            <Typography.Text type="secondary">{formatAccount(item.account_last4, t)}</Typography.Text>
           ) : null}
           {item.mapping_bank_code ? <Tag>{item.mapping_bank_code}</Tag> : null}
-          {item.status === "proposed" ? <Tag>未知银行格式</Tag> : null}
+          {item.status === "proposed" ? <Tag>{t("bank.unknown_format")}</Tag> : null}
         </Space>
 
         {item.status === "imported" ? (
           <Space wrap size="large">
-            <Typography.Text data-testid={`import-row-count-${item.id}`}>共 {item.row_count} 行</Typography.Text>
+            <Typography.Text data-testid={`import-row-count-${item.id}`}>
+              {t("bank.row_count", { count: item.row_count })}
+            </Typography.Text>
             <Typography.Text data-testid={`import-balance-breaks-${item.id}`}>
-              余额不连续 {item.balance_breaks} 行
+              {t("bank.balance_breaks", { count: item.balance_breaks })}
             </Typography.Text>
           </Space>
         ) : null}
@@ -284,17 +302,17 @@ function ImportRow({ item, onConfirm }: { item: Schemas["BankImport"]; onConfirm
             data-testid={`import-error-${item.id}`}
             type="error"
             showIcon
-            message={`导入失败：${item.error ?? "未知错误"}`}
+            message={t("bank.import_failed", { error: item.error ?? t("bank.import_unknown_error") })}
           />
         ) : null}
 
         {item.status === "confirmed" ? (
-          <Typography.Text type="secondary">列映射已确认，等待导入</Typography.Text>
+          <Typography.Text type="secondary">{t("bank.mapping_confirmed_waiting")}</Typography.Text>
         ) : null}
 
         {canConfirm ? (
           <Button data-testid={`bank-confirm-open-${item.id}`} type="primary" onClick={onConfirm}>
-            {item.status === "proposed" ? "确认列映射" : "继续导入"}
+            {item.status === "proposed" ? t("bank.confirm_mapping") : t("bank.continue_import")}
           </Button>
         ) : null}
       </Space>
@@ -313,6 +331,7 @@ function ConfirmDrawer({
   onClose: () => void;
   onConfirmed: (updated: Schemas["BankImport"]) => void;
 }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const proposed = bankImport.proposed_mapping ?? null;
   // A known bank format may submit mapping_id; unknown formats must confirm
@@ -348,14 +367,16 @@ function ConfirmDrawer({
   );
 
   const accountMissing = useMemo(() => {
-    const missing: string[] = [];
-    if (holderName.trim() === "") missing.push("开户人名称");
-    if (bankName.trim() === "") missing.push("开户银行");
-    if (accountNo.trim() === "") missing.push("账号");
-    else if (accountNo.trim().length < 4) missing.push("账号（至少 4 位）");
-    if (!/^[A-Z]{3}$/.test(currency.trim())) missing.push("币种（3 位大写字母）");
+    const missing: MessageKey[] = [];
+    if (holderName.trim() === "") missing.push("bank.account_holder_missing");
+    if (bankName.trim() === "") missing.push("bank.account_bank_missing");
+    if (accountNo.trim() === "") missing.push("bank.account_no_missing");
+    else if (accountNo.trim().length < 4) missing.push("bank.account_no_too_short");
+    if (!/^[A-Z]{3}$/.test(currency.trim())) missing.push("bank.currency_invalid");
     return missing;
   }, [holderName, bankName, accountNo, currency]);
+
+  const joinFields = (keys: MessageKey[]) => keys.map((key) => t(key)).join(t("bank.list_separator"));
 
   const last4 = lastFour(accountNo);
   const submitDisabled = missingFields.length > 0 || accountMissing.length > 0;
@@ -411,7 +432,7 @@ function ConfirmDrawer({
       open
       width={760}
       onClose={onClose}
-      title={`确认列映射 · ${bankImport.document_title ?? bankImport.id.slice(0, 8)}`}
+      title={t("bank.drawer_title", { name: bankImport.document_title ?? bankImport.id.slice(0, 8) })}
       data-testid="bank-confirm-drawer"
     >
       <form onSubmit={submit}>
@@ -421,30 +442,33 @@ function ConfirmDrawer({
               data-testid="bank-known-mapping"
               type="info"
               showIcon
-              message={`使用已知银行映射模板${bankImport.mapping_bank_code ? `（${bankImport.mapping_bank_code}）` : ""}`}
+              message={
+                bankImport.mapping_bank_code
+                  ? t("bank.known_mapping_with_code", { code: bankImport.mapping_bank_code })
+                  : t("bank.known_mapping")
+              }
             />
           ) : (
             <section>
               <Typography.Title level={5} style={{ marginTop: 0 }}>
-                列映射
+                {t("bank.mapping_title")}
               </Typography.Title>
               <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-                统一字段 ↔ 源列名（已预填 LLM 建议，可逐列下拉或输入修改）。
-                表头行：第 {proposed?.header_row ?? 1} 行。
+                {t("bank.mapping_hint")} {t("bank.mapping_header_row", { row: proposed?.header_row ?? 1 })}
               </Typography.Paragraph>
 
               <Space direction="vertical" size="small" style={{ width: "100%" }}>
                 {MAPPING_FIELDS.map((field) => (
                   <label key={field.key} data-testid={`mapping-field-${field.key}`} style={{ display: "block" }}>
                     <span>
-                      {field.label}
+                      {t(field.labelKey)}
                       {field.required ? <span style={{ color: "#cf1322" }}> *</span> : null}
                     </span>
                     <input
                       data-testid={`mapping-input-${field.key}`}
                       list={datalistId}
                       value={columns[field.key] ?? ""}
-                      placeholder="选择或输入源列名"
+                      placeholder={t("bank.column_placeholder")}
                       onChange={(event) =>
                         setColumns((previous) => ({ ...previous, [field.key]: event.target.value }))
                       }
@@ -461,23 +485,23 @@ function ConfirmDrawer({
 
                 <Space size="middle" style={{ width: "100%" }}>
                   <label style={{ display: "block", flex: 1 }}>
-                    <span>借方列（debit）</span>
+                    <span>{t("bank.debit_column")}</span>
                     <input
                       data-testid="mapping-input-debit"
                       list={datalistId}
                       value={debit}
-                      placeholder="借贷分列时填写"
+                      placeholder={t("bank.debit_credit_placeholder")}
                       onChange={(event) => setDebit(event.target.value)}
                       style={FIELD_INPUT_STYLE}
                     />
                   </label>
                   <label style={{ display: "block", flex: 1 }}>
-                    <span>贷方列（credit）</span>
+                    <span>{t("bank.credit_column")}</span>
                     <input
                       data-testid="mapping-input-credit"
                       list={datalistId}
                       value={credit}
-                      placeholder="借贷分列时填写"
+                      placeholder={t("bank.debit_credit_placeholder")}
                       onChange={(event) => setCredit(event.target.value)}
                       style={FIELD_INPUT_STYLE}
                     />
@@ -491,7 +515,7 @@ function ConfirmDrawer({
                   style={{ marginTop: 12 }}
                   type="warning"
                   showIcon
-                  message={`缺少必填列：${missingFields.join("、")}`}
+                  message={t("bank.mapping_missing", { fields: joinFields(missingFields) })}
                 />
               ) : null}
             </section>
@@ -499,15 +523,15 @@ function ConfirmDrawer({
 
           <section>
             <Typography.Title level={5} style={{ marginTop: 0 }}>
-              账号信息
+              {t("bank.account_title")}
             </Typography.Title>
             <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-              完整账号仅用于服务端加密存储，页面只回显后四位。
+              {t("bank.account_hint")}
             </Typography.Paragraph>
 
             <Space direction="vertical" size="small" style={{ width: "100%" }}>
               <label style={{ display: "block" }}>
-                <span>开户人名称 *</span>
+                <span>{t("bank.account_holder_label")}</span>
                 <Input
                   data-testid="bank-account-holder"
                   value={holderName}
@@ -515,7 +539,7 @@ function ConfirmDrawer({
                 />
               </label>
               <label style={{ display: "block" }}>
-                <span>开户银行 *</span>
+                <span>{t("bank.account_bank_label")}</span>
                 <Input
                   data-testid="bank-account-bank"
                   value={bankName}
@@ -523,7 +547,7 @@ function ConfirmDrawer({
                 />
               </label>
               <label style={{ display: "block" }}>
-                <span>账号 *</span>
+                <span>{t("bank.account_no_label")}</span>
                 <Input
                   data-testid="bank-account-no"
                   value={accountNo}
@@ -532,24 +556,24 @@ function ConfirmDrawer({
                 />
               </label>
               <Typography.Text data-testid="bank-account-last4" type="secondary">
-                {last4 === "" ? "输入账号后显示尾号" : `回显：尾号 ${last4}`}
+                {last4 === "" ? t("bank.account_last4_empty") : t("bank.account_last4_echo", { last4 })}
               </Typography.Text>
 
               <Space size="middle" style={{ width: "100%" }}>
                 <label style={{ display: "block" }}>
-                  <span>账户类型</span>
+                  <span>{t("bank.account_type_label")}</span>
                   <select
                     data-testid="bank-account-type"
                     value={accountType}
                     onChange={(event) => setAccountType(event.target.value as "corporate" | "personal")}
                     style={FIELD_INPUT_STYLE}
                   >
-                    <option value="corporate">对公</option>
-                    <option value="personal">对私</option>
+                    <option value="corporate">{t("bank.account_type_corporate")}</option>
+                    <option value="personal">{t("bank.account_type_personal")}</option>
                   </select>
                 </label>
                 <label style={{ display: "block" }}>
-                  <span>币种</span>
+                  <span>{t("bank.currency_label")}</span>
                   <Input
                     data-testid="bank-account-currency"
                     value={currency}
@@ -561,7 +585,7 @@ function ConfirmDrawer({
 
             {accountMissing.length > 0 ? (
               <Typography.Text data-testid="bank-account-missing" type="secondary">
-                请填写：{accountMissing.join("、")}
+                {t("bank.account_missing", { fields: joinFields(accountMissing) })}
               </Typography.Text>
             ) : null}
           </section>
@@ -575,7 +599,7 @@ function ConfirmDrawer({
             loading={mutation.isPending}
             disabled={submitDisabled}
           >
-            确认并导入
+            {t("bank.confirm_submit")}
           </Button>
         </Space>
       </form>
@@ -585,6 +609,7 @@ function ConfirmDrawer({
 
 /** 422 INVALID_BANK_MAPPING renders each field error separately. */
 function ConfirmError({ error }: { error: unknown }) {
+  const { t } = useI18n();
   if (problemCode(error) !== "INVALID_BANK_MAPPING") return <ProblemAlert error={error} />;
 
   const problem = error as Partial<Schemas["Problem"]>;
@@ -594,7 +619,7 @@ function ConfirmError({ error }: { error: unknown }) {
       data-testid="bank-mapping-errors"
       type="error"
       showIcon
-      message="列映射不完整，请逐项修正"
+      message={t("bank.mapping_error_title")}
       description={
         <div>
           <div data-testid="bank-mapping-error-code">{problem.code}</div>

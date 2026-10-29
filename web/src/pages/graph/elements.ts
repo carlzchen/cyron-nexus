@@ -1,53 +1,65 @@
 import type { ElementDefinition } from "cytoscape";
 import type { Schemas } from "@/api/client";
+import { translate } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 
-/** Chinese labels for relationship types (contracts/ts/api.d.ts#RelType). */
-export const REL_TYPE_LABELS: Record<Schemas["RelType"], string> = {
-  HOLDS: "持股",
-  DIRECTOR_OF: "董事",
-  SUPERVISOR_OF: "监事",
-  EXECUTIVE_OF: "高管",
-  LEGAL_REP_OF: "法定代表人",
-  CUSTOMER_OF: "客户",
-  SUPPLIER_OF: "供应商",
-  ACTS_IN_CONCERT: "一致行动",
-  VOTING_PROXY: "表决权委托",
-  FAMILY_OF: "亲属",
-  CONTROLS: "控制",
-  SAME_ADDRESS: "同地址",
-  SAME_CONTACT: "同联系方式",
-  POSSIBLY_SAME_PERSON: "疑似同一人",
-  POSSIBLY_SAME_COMPANY: "疑似同一公司",
-  SAME_PERSON: "同一人",
-  SAME_COMPANY: "同一公司",
+/** Message variables supported by the dictionaries. */
+export type MessageVars = Record<string, string | number>;
+
+/** Translator signature shared by `useI18n().t` and the plain helpers below. */
+export type Translate = (key: MessageKey, vars?: MessageVars) => string;
+
+/** zh-CN translator used by callers outside React (tests, module-level helpers). */
+const sourceLanguage: Translate = (key, vars) => translate("zh-CN", key, vars);
+
+/** Message keys for relationship types (contracts/ts/api.d.ts#RelType). */
+export const REL_TYPE_KEYS: Record<Schemas["RelType"], MessageKey> = {
+  HOLDS: "graph.rel.HOLDS",
+  DIRECTOR_OF: "graph.rel.DIRECTOR_OF",
+  SUPERVISOR_OF: "graph.rel.SUPERVISOR_OF",
+  EXECUTIVE_OF: "graph.rel.EXECUTIVE_OF",
+  LEGAL_REP_OF: "graph.rel.LEGAL_REP_OF",
+  CUSTOMER_OF: "graph.rel.CUSTOMER_OF",
+  SUPPLIER_OF: "graph.rel.SUPPLIER_OF",
+  ACTS_IN_CONCERT: "graph.rel.ACTS_IN_CONCERT",
+  VOTING_PROXY: "graph.rel.VOTING_PROXY",
+  FAMILY_OF: "graph.rel.FAMILY_OF",
+  CONTROLS: "graph.rel.CONTROLS",
+  SAME_ADDRESS: "graph.rel.SAME_ADDRESS",
+  SAME_CONTACT: "graph.rel.SAME_CONTACT",
+  POSSIBLY_SAME_PERSON: "graph.rel.POSSIBLY_SAME_PERSON",
+  POSSIBLY_SAME_COMPANY: "graph.rel.POSSIBLY_SAME_COMPANY",
+  SAME_PERSON: "graph.rel.SAME_PERSON",
+  SAME_COMPANY: "graph.rel.SAME_COMPANY",
 };
 
-export const FACT_KIND_LABELS: Record<Schemas["FactKind"], string> = {
-  shareholder: "股东",
-  officer: "董监高",
-  subsidiary: "子公司",
-  disclosed_related_party: "已披露关联方",
-  top_customer: "前五大客户",
-  top_supplier: "前五大供应商",
-  related_transaction: "关联交易",
-  concert_party: "一致行动人",
-  voting_proxy: "表决权委托",
-  trust_or_platform: "信托/资管",
-  cornerstone_investor: "基石投资者",
-  inquiry_verification: "问询回复核实",
-  alias: "别名",
-  contract_term: "合同条款",
-  visit_record: "走访记录",
-  confirmation: "函证",
-  connected_transaction: "港股关连交易",
-  control_arrangement: "控制安排",
-  underwriter: "承销团",
+/** Message keys for fact kinds (contracts/ts/api.d.ts#FactKind). */
+export const FACT_KIND_KEYS: Record<Schemas["FactKind"], MessageKey> = {
+  shareholder: "graph.fact_kind.shareholder",
+  officer: "graph.fact_kind.officer",
+  subsidiary: "graph.fact_kind.subsidiary",
+  disclosed_related_party: "graph.fact_kind.disclosed_related_party",
+  top_customer: "graph.fact_kind.top_customer",
+  top_supplier: "graph.fact_kind.top_supplier",
+  related_transaction: "graph.fact_kind.related_transaction",
+  concert_party: "graph.fact_kind.concert_party",
+  voting_proxy: "graph.fact_kind.voting_proxy",
+  trust_or_platform: "graph.fact_kind.trust_or_platform",
+  cornerstone_investor: "graph.fact_kind.cornerstone_investor",
+  inquiry_verification: "graph.fact_kind.inquiry_verification",
+  alias: "graph.fact_kind.alias",
+  contract_term: "graph.fact_kind.contract_term",
+  visit_record: "graph.fact_kind.visit_record",
+  confirmation: "graph.fact_kind.confirmation",
+  connected_transaction: "graph.fact_kind.connected_transaction",
+  control_arrangement: "graph.fact_kind.control_arrangement",
+  underwriter: "graph.fact_kind.underwriter",
 };
 
-const VERIFY_LABELS: Record<Schemas["VerifyStatus"], string> = {
-  verified: "已核实",
-  verified_fuzzy: "模糊核实",
-  unverified: "未核实",
+const VERIFY_KEYS: Record<Schemas["VerifyStatus"], MessageKey> = {
+  verified: "graph.verify.verified",
+  verified_fuzzy: "graph.verify.verified_fuzzy",
+  unverified: "graph.verify.unverified",
 };
 
 const VERIFY_COLORS: Record<Schemas["VerifyStatus"], string> = {
@@ -56,12 +68,25 @@ const VERIFY_COLORS: Record<Schemas["VerifyStatus"], string> = {
   unverified: "red",
 };
 
-export function relTypeLabel(relType: Schemas["RelType"]): string {
-  return REL_TYPE_LABELS[relType] ?? relType;
+/** Translate a relationship type; falls back to the raw contract value. */
+export function relTypeLabel(relType: Schemas["RelType"], t: Translate = sourceLanguage): string {
+  const key = REL_TYPE_KEYS[relType];
+  return key ? t(key) : relType;
 }
 
-export function verifyStatusLabel(status: Schemas["VerifyStatus"]): string {
-  return VERIFY_LABELS[status] ?? status;
+/** Translate a fact kind; falls back to the raw contract value. */
+export function factKindLabel(kind: Schemas["FactKind"], t: Translate = sourceLanguage): string {
+  const key = FACT_KIND_KEYS[kind];
+  return key ? t(key) : kind;
+}
+
+/** Translate a quote verification status; falls back to the raw contract value. */
+export function verifyStatusLabel(
+  status: Schemas["VerifyStatus"],
+  t: Translate = sourceLanguage,
+): string {
+  const key = VERIFY_KEYS[status];
+  return key ? t(key) : status;
 }
 
 export function verifyStatusColor(status: Schemas["VerifyStatus"]): string {
@@ -86,8 +111,12 @@ function edgeClasses(edge: Schemas["GraphEdge"]): string[] {
  *
  * Weak edges get the `weak` class (dashed in the stylesheet) and issuer nodes
  * get the `issuer` class. Private nodes are additionally marked `private`.
+ * Edge labels are translated here, so the canvas follows the display language.
  */
-export function toElements(subgraph: Schemas["Subgraph"]): ElementDefinition[] {
+export function toElements(
+  subgraph: Schemas["Subgraph"],
+  t: Translate = sourceLanguage,
+): ElementDefinition[] {
   const nodes: ElementDefinition[] = subgraph.nodes.map((node) => ({
     group: "nodes",
     data: {
@@ -107,7 +136,7 @@ export function toElements(subgraph: Schemas["Subgraph"]): ElementDefinition[] {
       id: edge.edge_key,
       source: edge.src,
       target: edge.dst,
-      label: relTypeLabel(edge.rel_type),
+      label: relTypeLabel(edge.rel_type, t),
       relType: edge.rel_type,
       provider: edge.provider,
       strength: edge.strength,
@@ -120,10 +149,12 @@ export function toElements(subgraph: Schemas["Subgraph"]): ElementDefinition[] {
 }
 
 /** Human readable page range for a quote, including the printed page when known. */
-export function formatPageRange(quote: Schemas["Quote"]): string {
+export function formatPageRange(quote: Schemas["Quote"], t: Translate = sourceLanguage): string {
   const pages =
     quote.page_start === quote.page_end
-      ? `第 ${quote.page_start} 页`
-      : `第 ${quote.page_start}–${quote.page_end} 页`;
-  return quote.printed_page ? `${pages}（印刷页 ${quote.printed_page}）` : pages;
+      ? t("graph.page_one", { page: quote.page_start })
+      : t("graph.page_range", { start: quote.page_start, end: quote.page_end });
+  return quote.printed_page
+    ? `${pages}${t("graph.printed_page", { printed: quote.printed_page })}`
+    : pages;
 }

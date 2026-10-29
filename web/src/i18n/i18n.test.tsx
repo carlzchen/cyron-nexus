@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { I18nProvider, LanguageSwitcher, translate, useI18n } from "./index";
+import { MESSAGES } from "./messages";
 
 function Probe() {
   const { t, locale } = useI18n();
@@ -62,6 +63,20 @@ describe("i18n", () => {
     localStorage.setItem("nexus.locale", "en");
     renderProbe();
     expect(screen.getByTestId("probe-flag")).toHaveTextContent("Review alerts");
+  });
+
+  it("keeps every translation complete and placeholder-compatible", () => {
+    const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    const source = MESSAGES["zh-CN"] as Record<string, string>;
+    for (const locale of ["zh-TW", "en"] as const) {
+      const dict = MESSAGES[locale] as Record<string, string>;
+      for (const [key, value] of Object.entries(source)) {
+        expect(dict[key], `${key} is missing in ${locale}`).toBeTruthy();
+        expect(placeholders(dict[key]), `${key} has different placeholders in ${locale}`).toEqual(
+          placeholders(value),
+        );
+      }
+    }
   });
 
   it("falls back to the source language and then to the key", () => {

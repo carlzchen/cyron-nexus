@@ -36,66 +36,67 @@ export const LEVEL_COLORS: Record<number, string> = {
   4: "magenta",
 };
 
+/** Message keys (not copy): render through `t()` so every display language works. */
 export const LEVEL_LABELS: Record<number, string> = {
-  0: "正常",
-  1: "轻度降级",
-  2: "中度降级",
-  3: "重度降级",
-  4: "严重降级",
+  0: "system.level_0",
+  1: "system.level_1",
+  2: "system.level_2",
+  3: "system.level_3",
+  4: "system.level_4",
 };
 
 type BreakerStatus = DegradeState["breakers"][string];
 
 export const BREAKER_META: Record<BreakerStatus, { label: string; color: string }> = {
-  closed: { label: "closed（正常）", color: "green" },
-  open: { label: "open（熔断）", color: "red" },
-  half_open: { label: "half_open（半开）", color: "orange" },
+  closed: { label: "system.breaker_closed", color: "green" },
+  open: { label: "system.breaker_open", color: "red" },
+  half_open: { label: "system.breaker_half_open", color: "orange" },
 };
 
 export const MODEL_KIND_LABELS: Record<ModelVersion["kind"], string> = {
-  base_chat: "底座对话模型",
-  lora_adapter: "LoRA adapter",
-  embedding: "Embedding",
-  reranker: "Reranker",
+  base_chat: "system.kind_base_chat",
+  lora_adapter: "system.kind_lora_adapter",
+  embedding: "system.kind_embedding",
+  reranker: "system.kind_reranker",
 };
 
 export const MODEL_PROVIDER_LABELS: Record<ModelVersion["provider"], string> = {
-  vllm: "vLLM（本地）",
-  deepseek: "DeepSeek（云端）",
-  model_server: "model_server（本地）",
+  vllm: "system.provider_vllm",
+  deepseek: "system.provider_deepseek",
+  model_server: "system.provider_model_server",
 };
 
 export const MODEL_STATUS_META: Record<ModelVersion["status"], { label: string; color: string }> = {
-  available: { label: "可用", color: "green" },
-  unavailable: { label: "不可用", color: "red" },
-  disabled: { label: "已停用", color: "default" },
+  available: { label: "system.model_status_available", color: "green" },
+  unavailable: { label: "system.model_status_unavailable", color: "red" },
+  disabled: { label: "system.model_status_disabled", color: "default" },
 };
 
 export const ROUTE_PURPOSE_LABELS: Record<ModelRoute["purpose"], string> = {
-  extract: "抽取",
-  qa: "问答",
-  draft: "底稿生成",
-  map_columns: "列映射",
+  extract: "system.purpose_extract",
+  qa: "system.purpose_qa",
+  draft: "system.purpose_draft",
+  map_columns: "system.purpose_map_columns",
 };
 
 export const DATA_CLASS_LABELS: Record<ModelRoute["data_class"], string> = {
-  public: "公开资料",
-  private: "私有资料",
+  public: "system.data_class_public",
+  private: "system.data_class_private",
 };
 
 export const TRIGGER_LABELS: Record<DegradeEvent["trigger"], string> = {
-  auto: "自动触发",
-  manual: "手动设置",
-  fault_injection: "故障注入",
+  auto: "system.trigger_auto",
+  manual: "system.trigger_manual",
+  fault_injection: "system.trigger_fault_injection",
 };
 
 export const PROVIDER_LABELS: Record<ProviderQuota["provider"], string> = {
-  qcc_mcp: "企查查",
-  tianyancha_mcp: "天眼查",
-  akshare: "AKShare",
-  gleif: "GLEIF",
-  document: "文档解析",
-  fixture: "测试 fixture",
+  qcc_mcp: "system.provider_qcc_mcp",
+  tianyancha_mcp: "system.provider_tianyancha_mcp",
+  akshare: "system.provider_akshare",
+  gleif: "system.provider_gleif",
+  document: "system.provider_document",
+  fixture: "system.provider_fixture",
 };
 
 /** Components accepted by `FaultInjectionCreate.component` (contract order). */
@@ -123,11 +124,11 @@ export const FAULT_MODES = ["off", "timeout", "error", "circuit_open", "slow"] a
 export type FaultMode = (typeof FAULT_MODES)[number];
 
 export const FAULT_MODE_LABELS: Record<FaultMode, string> = {
-  off: "关闭（off）",
-  timeout: "超时（timeout）",
-  error: "报错（error）",
-  circuit_open: "熔断（circuit_open）",
-  slow: "变慢（slow）",
+  off: "system.fault_mode_off",
+  timeout: "system.fault_mode_timeout",
+  error: "system.fault_mode_error",
+  circuit_open: "system.fault_mode_circuit_open",
+  slow: "system.fault_mode_slow",
 };
 
 /** Only vLLM and model_server run on this machine; deepseek is the cloud provider. */

@@ -12,6 +12,26 @@ const STORAGE_KEY = "nexus.locale";
 
 type Vars = Record<string, string | number>;
 
+// Non-React modules (API clients, error builders) still need the active language. The provider
+// keeps this in sync; before the provider mounts it mirrors the persisted choice.
+let activeLocale: Locale | null = null;
+
+function currentLocaleValue(): Locale {
+  if (activeLocale !== null) return activeLocale;
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (isLocale(stored)) return stored;
+  } catch {
+    // Storage unavailable: fall through to the default.
+  }
+  return "zh-CN";
+}
+
+/** Translate a message from non-React code using the currently selected language. */
+export function translateCurrent(key: MessageKey | string, vars?: Vars): string {
+  return translate(currentLocaleValue(), key, vars);
+}
+
 export function translate(locale: Locale, key: MessageKey | string, vars?: Vars): string {
   const dict = MESSAGES[locale] as Record<string, string>;
   const fallback = MESSAGES["zh-CN"] as Record<string, string>;
@@ -61,6 +81,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(storedLocale);
 
   const setLocale = useCallback((next: Locale) => {
+    activeLocale = next;
     setLocaleState(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
@@ -70,6 +91,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    activeLocale = locale;
     document.documentElement.lang = locale;
   }, [locale]);
 

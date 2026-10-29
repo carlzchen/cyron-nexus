@@ -10,29 +10,31 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert, StatusTag } from "@/components";
+import { useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 import { highlightQuote } from "./highlight";
 
-const DOC_TYPE_LABELS: Record<Schemas["DocType"], string> = {
-  prospectus_filing: "招股说明书（申报稿）",
-  prospectus_hearing: "招股说明书（上会稿）",
-  prospectus_registration: "招股说明书（注册稿）",
-  prospectus_hk: "港股招股书",
-  phip: "聆讯后资料集",
-  inquiry_letter: "问询函",
-  inquiry_response: "问询回复",
-  allotment_result: "配售结果",
-  announcement: "公告",
-  bank_statement: "银行流水",
-  contract: "合同",
-  visit_record: "走访记录",
-  confirmation: "函证",
-  other: "其他",
+const DOC_TYPE_KEYS: Record<Schemas["DocType"], MessageKey> = {
+  prospectus_filing: "documents.doc_type.prospectus_filing",
+  prospectus_hearing: "documents.doc_type.prospectus_hearing",
+  prospectus_registration: "documents.doc_type.prospectus_registration",
+  prospectus_hk: "documents.doc_type.prospectus_hk",
+  phip: "documents.doc_type.phip",
+  inquiry_letter: "documents.doc_type.inquiry_letter",
+  inquiry_response: "documents.doc_type.inquiry_response",
+  allotment_result: "documents.doc_type.allotment_result",
+  announcement: "documents.doc_type.announcement",
+  bank_statement: "documents.doc_type.bank_statement",
+  contract: "documents.doc_type.contract",
+  visit_record: "documents.doc_type.visit_record",
+  confirmation: "documents.doc_type.confirmation",
+  other: "documents.doc_type.other",
 };
 
-const PAGE_STATUS_LABELS: Record<Schemas["PageStatus"], string> = {
-  ok: "正常",
-  low_confidence: "低置信度",
-  needs_manual: "需人工处理",
+const PAGE_STATUS_KEYS: Record<Schemas["PageStatus"], MessageKey> = {
+  ok: "documents.page_status.ok",
+  low_confidence: "documents.page_status.low_confidence",
+  needs_manual: "documents.page_status.needs_manual",
 };
 
 const PAGE_STATUS_COLORS: Record<Schemas["PageStatus"], string> = {
@@ -41,13 +43,14 @@ const PAGE_STATUS_COLORS: Record<Schemas["PageStatus"], string> = {
   needs_manual: "red",
 };
 
-const TEXT_SOURCE_LABELS: Record<Schemas["TextSource"], string> = {
-  text_layer: "文本层",
-  ocr: "OCR",
-  none: "无文本",
+const TEXT_SOURCE_KEYS: Record<Schemas["TextSource"], MessageKey> = {
+  text_layer: "documents.text_source.text_layer",
+  ocr: "documents.text_source.ocr",
+  none: "documents.text_source.none",
 };
 
 export default function DocumentsPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -80,10 +83,10 @@ export default function DocumentsPage() {
 
   return (
     <div data-testid="page-documents">
-      <Typography.Title level={4}>文档</Typography.Title>
+      <Typography.Title level={4}>{t("documents.title")}</Typography.Title>
       <Row gutter={16}>
         <Col xs={24} lg={8}>
-          <Card title="文档列表" size="small">
+          <Card title={t("documents.list_title")} size="small">
             {documents.isPending ? (
               <Skeleton active paragraph={{ rows: 4 }} />
             ) : documents.isError ? (
@@ -91,7 +94,7 @@ export default function DocumentsPage() {
             ) : (
               <List
                 dataSource={documents.data ?? []}
-                locale={{ emptyText: <Empty description="暂无文档" /> }}
+                locale={{ emptyText: <Empty description={t("documents.empty")} /> }}
                 renderItem={(doc) => (
                   <List.Item
                     key={doc.id}
@@ -104,7 +107,7 @@ export default function DocumentsPage() {
                         data-testid={`open-document-${doc.id}`}
                         onClick={() => openPage(doc.id, 1)}
                       >
-                        查看
+                        {t("documents.open")}
                       </Button>,
                     ]}
                   >
@@ -112,20 +115,22 @@ export default function DocumentsPage() {
                       title={doc.title}
                       description={
                         <Space size={[4, 4]} wrap>
-                          <Tag>{DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type}</Tag>
+                          <Tag>{t(DOC_TYPE_KEYS[doc.doc_type] ?? doc.doc_type)}</Tag>
                           {doc.published_at ? (
                             <Typography.Text type="secondary">{doc.published_at}</Typography.Text>
                           ) : null}
                           {doc.page_count ? (
-                            <Typography.Text type="secondary">{doc.page_count} 页</Typography.Text>
+                            <Typography.Text type="secondary">
+                              {t("documents.page_count", { count: doc.page_count })}
+                            </Typography.Text>
                           ) : null}
                           <StatusTag status={doc.parse_status} />
                           {doc.pages_needing_attention > 0 ? (
                             <Tag color="warning" data-testid={`pages-attention-${doc.id}`}>
-                              {doc.pages_needing_attention} 页需处理
+                              {t("documents.pages_attention", { count: doc.pages_needing_attention })}
                             </Tag>
                           ) : null}
-                          {doc.is_synthetic ? <Tag color="blue">合成样本</Tag> : null}
+                          {doc.is_synthetic ? <Tag color="blue">{t("documents.synthetic")}</Tag> : null}
                         </Space>
                       }
                     />
@@ -148,7 +153,7 @@ export default function DocumentsPage() {
           ) : (
             <Card size="small">
               <div data-testid="page-viewer-empty">
-                <Empty description="从左侧文档列表选择一页查看" />
+                <Empty description={t("documents.viewer_empty")} />
               </div>
             </Card>
           )}
@@ -173,6 +178,7 @@ function PageViewer({
   doc: Schemas["ProjectDocument"] | null;
   onPageChange: (pageNo: number) => void;
 }) {
+  const { t } = useI18n();
   const { token } = theme.useToken();
   const page = useQuery({
     queryKey: ["document-page", projectId, documentId, pageNo],
@@ -191,14 +197,16 @@ function PageViewer({
   return (
     <Card
       size="small"
-      title={doc?.title ?? "页面查看器"}
+      title={doc?.title ?? t("documents.viewer_title")}
       extra={
         <Space size="small">
           <Button size="small" data-testid="prev-page" disabled={pageNo <= 1} onClick={() => onPageChange(pageNo - 1)}>
-            上一页
+            {t("documents.prev_page")}
           </Button>
           <Typography.Text data-testid="page-indicator">
-            第 {pageNo} 页{totalPages ? ` / ${totalPages}` : ""}
+            {totalPages
+              ? t("documents.page_indicator_total", { page: pageNo, total: totalPages })
+              : t("documents.page_indicator", { page: pageNo })}
           </Typography.Text>
           <Button
             size="small"
@@ -206,7 +214,7 @@ function PageViewer({
             disabled={totalPages !== null && pageNo >= totalPages}
             onClick={() => onPageChange(pageNo + 1)}
           >
-            下一页
+            {t("documents.next_page")}
           </Button>
         </Space>
       }
@@ -218,14 +226,18 @@ function PageViewer({
       ) : page.data ? (
         <>
           <Space size={[8, 8]} wrap style={{ marginBottom: 12 }}>
-            <Typography.Text>第 {page.data.page_no} 页</Typography.Text>
-            {page.data.printed_page_no ? <Tag>印刷页码 {page.data.printed_page_no}</Tag> : null}
+            <Typography.Text>{t("documents.page_indicator", { page: page.data.page_no })}</Typography.Text>
+            {page.data.printed_page_no ? (
+              <Tag>{t("documents.printed_page_no", { value: page.data.printed_page_no })}</Tag>
+            ) : null}
             <Tag color={PAGE_STATUS_COLORS[page.data.status]} data-testid="page-status">
-              {PAGE_STATUS_LABELS[page.data.status] ?? page.data.status}
+              {t(PAGE_STATUS_KEYS[page.data.status] ?? page.data.status)}
             </Tag>
             <Tag>{page.data.parser}</Tag>
-            <Tag>{TEXT_SOURCE_LABELS[page.data.text_source] ?? page.data.text_source}</Tag>
-            {page.data.ocr_confidence ? <Tag>OCR 置信度 {page.data.ocr_confidence}</Tag> : null}
+            <Tag>{t(TEXT_SOURCE_KEYS[page.data.text_source] ?? page.data.text_source)}</Tag>
+            {page.data.ocr_confidence ? (
+              <Tag>{t("documents.ocr_confidence", { value: page.data.ocr_confidence })}</Tag>
+            ) : null}
           </Space>
 
           {page.data.status === "needs_manual" ? (
@@ -234,8 +246,8 @@ function PageViewer({
               type="warning"
               showIcon
               style={{ marginBottom: 12 }}
-              message="该页需要人工处理"
-              description="解析器未能可靠识别本页内容，请对照页面图像人工核对后再使用本页事实。"
+              message={t("documents.needs_manual_title")}
+              description={t("documents.needs_manual_description")}
             />
           ) : null}
 
@@ -262,18 +274,23 @@ function PageViewer({
                 ),
               )
             ) : (
-              <Typography.Text type="secondary">本页没有可提取的文本</Typography.Text>
+              <Typography.Text type="secondary">{t("documents.no_text")}</Typography.Text>
             )}
           </Typography.Paragraph>
 
           {page.data.image_url ? (
             <div data-testid="page-image-wrap">
-              <Typography.Text type="secondary">页面图像</Typography.Text>
+              <Typography.Text type="secondary">{t("documents.image_label")}</Typography.Text>
               <img
                 data-testid="page-image"
                 src={page.data.image_url}
-                alt={`第 ${page.data.page_no} 页图像`}
-                style={{ display: "block", maxWidth: "100%", marginTop: 8, border: "1px solid #f0f0f0" }}
+                alt={t("documents.image_alt", { page: page.data.page_no })}
+                style={{
+                  display: "block",
+                  maxWidth: "100%",
+                  marginTop: 8,
+                  border: `1px solid ${token.colorBorderSecondary}`,
+                }}
               />
             </div>
           ) : null}

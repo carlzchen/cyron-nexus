@@ -15,17 +15,18 @@ export const EVAL_SUITES: Schemas["EvalSuite"][] = [
   "E10",
 ];
 
+/** Message keys (not copy): render through `t()` so every display language works. */
 export const SUITE_LABELS: Record<Schemas["EvalSuite"], string> = {
-  E1: "关联方识别",
-  E2: "事实抽取",
-  E3: "实体消解",
-  E4: "抽取模型对比",
-  E5: "港股基石",
-  E6: "KYB",
-  E7: "降级",
-  E8: "限流",
-  E9: "私有资料规则",
-  E10: "OCR",
+  E1: "eval.suite_e1",
+  E2: "eval.suite_e2",
+  E3: "eval.suite_e3",
+  E4: "eval.suite_e4",
+  E5: "eval.suite_e5",
+  E6: "eval.suite_e6",
+  E7: "eval.suite_e7",
+  E8: "eval.suite_e8",
+  E9: "eval.suite_e9",
+  E10: "eval.suite_e10",
 };
 
 /**
@@ -115,10 +116,11 @@ export function trendSeries(
   return { metric_key: key, points };
 }
 
+/** Label is a message key: callers pass it through `t()`. */
 export function metricStatus(passed: boolean | undefined): { label: string; color: string } {
-  if (passed === true) return { label: "达标", color: "green" };
-  if (passed === false) return { label: "未达标", color: "red" };
-  return { label: "未判定", color: "default" };
+  if (passed === true) return { label: "eval.status_pass", color: "green" };
+  if (passed === false) return { label: "eval.status_fail", color: "red" };
+  return { label: "eval.status_unknown", color: "default" };
 }
 
 export function formatDateTime(value: string | null | undefined): string {

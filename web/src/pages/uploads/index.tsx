@@ -15,39 +15,47 @@ import dayjs from "dayjs";
 import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert } from "@/components";
+import { translate, useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 
 export const MAX_FILES = 20;
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const SUPPORTED_EXTENSIONS = ["xlsx", "csv", "pdf", "docx", "jpg", "jpeg", "png"] as const;
-export const SUPPORTED_TYPES_LABEL = "xlsx、csv、pdf、docx、jpg、png";
 
 type UploadDocType = Schemas["UploadBatchCreate"]["doc_type"];
 
-const DOC_TYPE_OPTIONS: { value: UploadDocType; label: string }[] = [
-  { value: "bank_statement", label: "银行流水" },
-  { value: "contract", label: "合同" },
-  { value: "visit_record", label: "走访记录" },
-  { value: "confirmation", label: "函证" },
-  { value: "other", label: "其他" },
+/** Translator shape accepted by the helpers below (matches `useI18n().t`). */
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+/** zh-CN fallback keeps the exported helpers usable outside a provider. */
+const zhTranslate: Translate = (key, vars) => translate("zh-CN", key, vars);
+
+const DOC_TYPE_OPTIONS: { value: UploadDocType; labelKey: MessageKey }[] = [
+  { value: "bank_statement", labelKey: "uploads.doc_bank_statement" },
+  { value: "contract", labelKey: "uploads.doc_contract" },
+  { value: "visit_record", labelKey: "uploads.doc_visit_record" },
+  { value: "confirmation", labelKey: "uploads.doc_confirmation" },
+  { value: "other", labelKey: "uploads.doc_other" },
 ];
 
-export const DOC_TYPE_LABELS: Record<string, string> = Object.fromEntries(
-  DOC_TYPE_OPTIONS.map((option) => [option.value, option.label]),
+/** doc_type → message key; callers translate at render time. */
+export const DOC_TYPE_LABELS: Record<string, MessageKey> = Object.fromEntries(
+  DOC_TYPE_OPTIONS.map((option) => [option.value, option.labelKey]),
 );
 
-const BATCH_STATUS_META: Record<Schemas["UploadBatchStatus"], { label: string; color: string }> = {
-  open: { label: "待处理", color: "default" },
-  processing: { label: "处理中", color: "processing" },
-  imported: { label: "已导入", color: "success" },
-  failed: { label: "失败", color: "error" },
+const BATCH_STATUS_META: Record<Schemas["UploadBatchStatus"], { labelKey: MessageKey; color: string }> = {
+  open: { labelKey: "uploads.status_open", color: "default" },
+  processing: { labelKey: "uploads.status_processing", color: "processing" },
+  imported: { labelKey: "uploads.status_imported", color: "success" },
+  failed: { labelKey: "uploads.status_failed", color: "error" },
 };
 
-const PARSE_STATUS_META: Record<Schemas["ParseStatus"], { label: string; color: string }> = {
-  pending: { label: "待解析", color: "default" },
-  parsing: { label: "解析中", color: "processing" },
-  parsed: { label: "已解析", color: "success" },
-  partial: { label: "部分解析", color: "warning" },
-  failed: { label: "解析失败", color: "error" },
+const PARSE_STATUS_META: Record<Schemas["ParseStatus"], { labelKey: MessageKey; color: string }> = {
+  pending: { labelKey: "uploads.parse_pending", color: "default" },
+  parsing: { labelKey: "uploads.parse_parsing", color: "processing" },
+  parsed: { labelKey: "uploads.parse_parsed", color: "success" },
+  partial: { labelKey: "uploads.parse_partial", color: "warning" },
+  failed: { labelKey: "uploads.parse_failed", color: "error" },
 };
 
 export function extensionOf(name: string): string {
@@ -62,7 +70,11 @@ export type FileValidation = { files: File[]; messages: string[] };
  * file and at most 20 files per batch. Files that fail stay out of the
  * selection; files already selected are always kept.
  */
-export function validateFiles(incoming: File[], existing: File[] = []): FileValidation {
+export function validateFiles(
+  incoming: File[],
+  existing: File[] = [],
+  t: Translate = zhTranslate,
+): FileValidation {
   const kept = [...existing];
   const unsupported: string[] = [];
   const tooLarge: string[] = [];
@@ -84,15 +96,21 @@ export function validateFiles(incoming: File[], existing: File[] = []): FileVali
 
   const truncated = kept.length > MAX_FILES;
   const files = truncated ? kept.slice(0, MAX_FILES) : kept;
+  const separator = t("uploads.list_separator");
   const messages: string[] = [];
   if (unsupported.length > 0) {
-    messages.push(`不支持的文件类型：${unsupported.join("、")}。支持的类型：${SUPPORTED_TYPES_LABEL}`);
+    messages.push(
+      t("uploads.invalid_type", {
+        names: unsupported.join(separator),
+        types: t("uploads.supported_types"),
+      }),
+    );
   }
   if (tooLarge.length > 0) {
-    messages.push(`文件过大：${tooLarge.join("、")}（单文件上限 100 MiB）`);
+    messages.push(t("uploads.too_large", { names: tooLarge.join(separator) }));
   }
   if (truncated) {
-    messages.push(`一次最多上传 ${MAX_FILES} 个文件，已截断为前 ${MAX_FILES} 个`);
+    messages.push(t("uploads.too_many", { max: MAX_FILES }));
   }
   return { files, messages };
 }
@@ -170,6 +188,7 @@ function mergeBatches(
 
 export default function UploadsPage() {
   const { token } = theme.useToken();
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const queryClient = useQueryClient();
@@ -237,7 +256,7 @@ export default function UploadsPage() {
     setUploadError(null);
     setUploadFailed(false);
     setUploadedBatch(null);
-    const result = validateFiles(incoming, files);
+    const result = validateFiles(incoming, files, t);
     setFiles(result.files);
     setValidationMessages(result.messages);
   };
@@ -306,22 +325,20 @@ export default function UploadsPage() {
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
         <div>
           <Typography.Title level={3} style={{ marginBottom: 4 }}>
-            私有资料上传
+            {t("uploads.title")}
           </Typography.Title>
-          <Typography.Text type="secondary">
-            上传发行人提供的银行流水、合同、走访记录、函证等资料，作为本项目内的核查信源。
-          </Typography.Text>
+          <Typography.Text type="secondary">{t("uploads.subtitle")}</Typography.Text>
         </div>
 
         <Alert
           data-testid="local-model-notice"
           type="info"
           showIcon
-          message="私有资料默认只由本地模型处理"
-          description="资料存放于本机构的私有加密存储；机构未开启“允许私有资料使用云端模型”时，抽取只会路由到本地模型，不会发往云端。"
+          message={t("uploads.local_model_title")}
+          description={t("uploads.local_model_desc")}
         />
 
-        <Card title="上传新批次" size="small">
+        <Card title={t("uploads.new_batch")} size="small">
           <Space direction="vertical" size="middle" style={{ width: "100%" }}>
             <div
               data-testid="upload-dropzone"
@@ -335,9 +352,9 @@ export default function UploadsPage() {
                 background: token.colorFillQuaternary,
               }}
             >
-              <Typography.Paragraph style={{ marginBottom: 8 }}>拖拽文件到此处，或</Typography.Paragraph>
+              <Typography.Paragraph style={{ marginBottom: 8 }}>{t("uploads.dropzone_hint")}</Typography.Paragraph>
               <Button data-testid="upload-pick-files" onClick={() => inputRef.current?.click()}>
-                选择文件
+                {t("uploads.pick_files")}
               </Button>
               <input
                 ref={inputRef}
@@ -348,7 +365,7 @@ export default function UploadsPage() {
                 style={{ position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden" }}
               />
               <Typography.Paragraph type="secondary" style={{ margin: "8px 0 0" }}>
-                支持 {SUPPORTED_TYPES_LABEL}；单文件不超过 100 MiB，一次最多 {MAX_FILES} 个文件。
+                {t("uploads.limits", { types: t("uploads.supported_types"), max: MAX_FILES })}
               </Typography.Paragraph>
             </div>
 
@@ -357,7 +374,7 @@ export default function UploadsPage() {
                 data-testid="upload-validation"
                 type="warning"
                 showIcon
-                message="部分文件未被加入"
+                message={t("uploads.invalid_title")}
                 description={
                   <ul style={{ margin: 0, paddingLeft: 18 }}>
                     {validationMessages.map((message) => (
@@ -371,7 +388,7 @@ export default function UploadsPage() {
             {files.length > 0 ? (
               <div data-testid="selected-files">
                 <Typography.Text strong data-testid="selected-count">
-                  已选 {files.length} 个文件
+                  {t("uploads.selected_count", { count: files.length })}
                 </Typography.Text>
                 <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                   {files.map((file, index) => (
@@ -389,7 +406,7 @@ export default function UploadsPage() {
                           data-testid={`remove-file-${index}`}
                           onClick={() => removeFile(index)}
                         >
-                          移除
+                          {t("uploads.remove")}
                         </Button>
                       </Space>
                     </li>
@@ -400,7 +417,7 @@ export default function UploadsPage() {
 
             <Space size={[16, 12]} wrap align="center">
               <label htmlFor="upload-doc-type" style={{ display: "inline-flex", flexDirection: "column", gap: 4 }}>
-                <Typography.Text>资料类型</Typography.Text>
+                <Typography.Text>{t("uploads.doc_type_label")}</Typography.Text>
                 <select
                   id="upload-doc-type"
                   data-testid="upload-doc-type"
@@ -410,7 +427,7 @@ export default function UploadsPage() {
                 >
                   {DOC_TYPE_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.label}
+                      {t(option.labelKey)}
                     </option>
                   ))}
                 </select>
@@ -420,7 +437,7 @@ export default function UploadsPage() {
                 checked={synthetic}
                 onChange={(event) => setSynthetic(event.target.checked)}
               >
-                该批次为合成数据（演示 / 评测用）
+                {t("uploads.synthetic_checkbox")}
               </Checkbox>
             </Space>
 
@@ -429,7 +446,7 @@ export default function UploadsPage() {
               value={note}
               maxLength={1000}
               rows={2}
-              placeholder="来源说明（例如：发行人 2025 年度银行流水，2026-01-10 由财务部提供）"
+              placeholder={t("uploads.note_placeholder")}
               onChange={(event) => setNote(event.target.value)}
             />
 
@@ -440,12 +457,14 @@ export default function UploadsPage() {
                 disabled={uploading || files.length === 0}
                 onClick={submitUpload}
               >
-                {files.length > 0 ? `上传（${files.length} 个文件）` : "上传"}
+                {files.length > 0 ? t("uploads.submit_count", { count: files.length }) : t("uploads.submit")}
               </Button>
               {uploading ? (
                 <div data-testid="upload-progress" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                   <Progress percent={progress} status="active" size="small" style={{ width: 180, margin: 0 }} />
-                  <Typography.Text type="secondary">正在上传 {files.length} 个文件…</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {t("uploads.uploading", { count: files.length })}
+                  </Typography.Text>
                 </div>
               ) : null}
             </Space>
@@ -455,8 +474,8 @@ export default function UploadsPage() {
                 data-testid="upload-success"
                 type="success"
                 showIcon
-                message="上传成功"
-                description={`批次已创建（${uploadedBatch.file_count} 个文件），解析与抽取将在后台异步进行。`}
+                message={t("uploads.success_title")}
+                description={t("uploads.success_desc", { count: uploadedBatch.file_count })}
               />
             ) : null}
 
@@ -464,7 +483,7 @@ export default function UploadsPage() {
           </Space>
         </Card>
 
-        <Card title="上传批次" size="small">
+        <Card title={t("uploads.batches_title")} size="small">
           {batchesQuery.isPending ? (
             <div data-testid="batches-loading">
               <Skeleton active paragraph={{ rows: 3 }} />
@@ -472,19 +491,23 @@ export default function UploadsPage() {
           ) : batchesQuery.isError ? (
             <ProblemAlert error={batchesQuery.error} />
           ) : batches.length === 0 && !uploadFailed ? (
-            <Empty data-testid="batches-empty" description="暂无上传批次" />
+            <Empty data-testid="batches-empty" description={t("uploads.batches_empty")} />
           ) : (
             <div data-testid="batch-list">
               {uploadFailed ? (
                 <div
                   data-testid="failed-upload"
-                  style={{ padding: "10px 0", borderBottom: "1px solid #f0f0f0", color: "#cf1322" }}
+                  style={{
+                    padding: "10px 0",
+                    borderBottom: `1px solid ${token.colorSplit}`,
+                    color: token.colorError,
+                  }}
                 >
                   <Space size={[8, 4]} wrap>
-                    <Typography.Text strong>上传失败（本次批次未创建）</Typography.Text>
-                    <Typography.Text type="secondary">已选文件与类型均已保留，可直接重试。</Typography.Text>
+                    <Typography.Text strong>{t("uploads.failed_title")}</Typography.Text>
+                    <Typography.Text type="secondary">{t("uploads.failed_desc")}</Typography.Text>
                     <Button size="small" danger data-testid="retry-upload" onClick={submitUpload}>
-                      重试该批次
+                      {t("uploads.retry")}
                     </Button>
                   </Space>
                 </div>
@@ -505,25 +528,29 @@ export default function UploadsPage() {
         {activeBatchId !== null && detailBatch !== null ? (
           <Card
             size="small"
-            title="批次详情"
+            title={t("uploads.detail_title")}
             extra={
               <Button size="small" data-testid="close-batch-detail" onClick={() => setActiveBatchId(null)}>
-                关闭
+                {t("uploads.close")}
               </Button>
             }
           >
             <div data-testid="batch-detail">
               <Space size={[8, 8]} wrap>
                 <Tag data-testid="detail-status" color={BATCH_STATUS_META[detailBatch.status].color}>
-                  {BATCH_STATUS_META[detailBatch.status].label}
+                  {t(BATCH_STATUS_META[detailBatch.status].labelKey)}
                 </Tag>
-                <Typography.Text>共 {detailBatch.file_count} 个文件</Typography.Text>
+                <Typography.Text>{t("uploads.file_count", { count: detailBatch.file_count })}</Typography.Text>
                 {earliestRetention(detailBatch) !== null ? (
                   <Typography.Text type="secondary">
-                    保留期至 {earliestRetention(detailBatch)}
+                    {t("uploads.retention_until", { date: earliestRetention(detailBatch) ?? "" })}
                   </Typography.Text>
                 ) : null}
-                {detailBatch.note ? <Typography.Text type="secondary">来源：{detailBatch.note}</Typography.Text> : null}
+                {detailBatch.note ? (
+                  <Typography.Text type="secondary">
+                    {t("uploads.source", { note: detailBatch.note })}
+                  </Typography.Text>
+                ) : null}
               </Space>
 
               {detailQuery.isError ? <ProblemAlert error={detailQuery.error} /> : null}
@@ -544,17 +571,19 @@ export default function UploadsPage() {
                     >
                       <Space size={[8, 4]} wrap>
                         <Typography.Text strong>{file.title}</Typography.Text>
-                        <Tag>{DOC_TYPE_LABELS[file.doc_type] ?? file.doc_type}</Tag>
+                        <Tag>{t(DOC_TYPE_LABELS[file.doc_type] ?? file.doc_type)}</Tag>
                         <Tag data-testid={`file-parse-${file.document_id}`} color={parseMeta.color}>
-                          {parseMeta.label}
+                          {t(parseMeta.labelKey)}
                         </Tag>
                         <Typography.Text data-testid={`file-pages-${file.document_id}`} type="secondary">
                           {file.page_count !== null && file.page_count !== undefined
-                            ? `${file.page_count} 页`
-                            : "页数待统计"}
+                            ? t("uploads.pages", { count: file.page_count })
+                            : t("uploads.pages_pending")}
                         </Typography.Text>
                         {file.retention_until ? (
-                          <Typography.Text type="secondary">保留期至 {file.retention_until}</Typography.Text>
+                          <Typography.Text type="secondary">
+                            {t("uploads.retention_until", { date: file.retention_until })}
+                          </Typography.Text>
                         ) : null}
                         {file.is_synthetic ? (
                           <Tag
@@ -562,7 +591,7 @@ export default function UploadsPage() {
                             color="#cf1322"
                             style={{ color: "#fff", backgroundColor: "#cf1322", fontWeight: 700 }}
                           >
-                            合成数据
+                            {t("uploads.synthetic_badge")}
                           </Tag>
                         ) : null}
                       </Space>
@@ -590,6 +619,7 @@ function BatchRow({
   onOpen: (batchId: string) => void;
 }) {
   const { token } = theme.useToken();
+  const { t } = useI18n();
   const retention = earliestRetention(batch);
   const expiring = isRetentionExpired(retention, today);
   const syntheticData = batchIsSynthetic(batch);
@@ -607,20 +637,22 @@ function BatchRow({
       }}
     >
       <Space size={[8, 8]} wrap>
-        <Typography.Text strong>批次 {batch.id.slice(0, 8)}</Typography.Text>
+        <Typography.Text strong>{t("uploads.batch_label", { id: batch.id.slice(0, 8) })}</Typography.Text>
         <Tag data-testid={`batch-status-${batch.id}`} color={statusMeta.color}>
-          {statusMeta.label}
+          {t(statusMeta.labelKey)}
         </Tag>
-        <Tag data-testid={`batch-file-count-${batch.id}`}>{batch.file_count} 个文件</Tag>
+        <Tag data-testid={`batch-file-count-${batch.id}`}>
+          {t("uploads.batch_file_count", { count: batch.file_count })}
+        </Tag>
         {docTypes.map((label) => (
-          <Tag key={label}>{label}</Tag>
+          <Tag key={label}>{t(label)}</Tag>
         ))}
         {retention !== null ? (
           <Typography.Text
             data-testid={`batch-retention-${batch.id}`}
             type={expiring ? "danger" : "secondary"}
           >
-            保留期至 {retention}
+            {t("uploads.retention_until", { date: retention })}
           </Typography.Text>
         ) : null}
         {expiring ? (
@@ -629,7 +661,7 @@ function BatchRow({
             color="volcano"
             style={{ fontWeight: 700, display: "inline-block", visibility: "visible", opacity: 1 }}
           >
-            即将删除
+            {t("uploads.expiring")}
           </Tag>
         ) : null}
         {syntheticData ? (
@@ -646,13 +678,15 @@ function BatchRow({
               opacity: 1,
             }}
           >
-            合成数据
+            {t("uploads.synthetic_badge")}
           </Tag>
         ) : null}
         <Typography.Text type="secondary">{formatDateTime(batch.created_at)}</Typography.Text>
-        {batch.note ? <Typography.Text type="secondary">来源：{batch.note}</Typography.Text> : null}
+        {batch.note ? (
+          <Typography.Text type="secondary">{t("uploads.source", { note: batch.note })}</Typography.Text>
+        ) : null}
         <Button size="small" data-testid={`open-batch-${batch.id}`} onClick={() => onOpen(batch.id)}>
-          查看
+          {t("uploads.open")}
         </Button>
       </Space>
     </div>

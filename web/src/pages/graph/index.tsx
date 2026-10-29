@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { DegradeBadge, ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
 import { EdgeEvidencePanel } from "./EdgeEvidencePanel";
 import { GraphCanvas } from "./GraphCanvas";
 import { relTypeLabel } from "./elements";
@@ -16,6 +17,7 @@ import { relTypeLabel } from "./elements";
  * Weak edges are dashed on the canvas; selecting one opens the evidence panel.
  */
 export default function GraphPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null);
@@ -69,25 +71,28 @@ export default function GraphPage() {
   );
 
   if (projectId.length === 0) {
-    return <Alert type="error" showIcon message="缺少项目 id" />;
+    return <Alert type="error" showIcon message={t("graph.missing_project_id")} />;
   }
 
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Space align="center" wrap>
         <Typography.Title level={4} style={{ margin: 0 }}>
-          关系图
+          {t("graph.title")}
         </Typography.Title>
         {subgraph ? (
           <>
             <Tag data-testid="graph-backend">{subgraph.backend}</Tag>
             <Typography.Text type="secondary" data-testid="graph-counts">
-              {subgraph.nodes.length} 个实体 · {subgraph.edges.length} 条关系
+              {t("graph.counts", {
+                entities: subgraph.nodes.length,
+                relations: subgraph.edges.length,
+              })}
             </Typography.Text>
           </>
         ) : null}
         <Button size="small" onClick={() => void graphQuery.refetch()} data-testid="graph-refresh">
-          刷新
+          {t("graph.refresh")}
         </Button>
       </Space>
 
@@ -104,20 +109,20 @@ export default function GraphPage() {
           data-testid="graph-truncated"
           type="warning"
           showIcon
-          message="子图已截断"
-          description="节点超过 500 个，或 PG 快照把深度限制为 2 跳；图中只显示部分关系。"
+          message={t("graph.truncated_title")}
+          description={t("graph.truncated_desc")}
         />
       ) : null}
 
       {subgraph?.backend === "pg_snapshot" ? (
         <div data-testid="graph-degrade">
-          <DegradeBadge level={3} reasons={["graph: Neo4j 不可用，使用 PG 快照（pg_snapshot）降级，最多 2 跳"]} />
+          <DegradeBadge level={3} reasons={[t("graph.degrade_reason")]} />
         </div>
       ) : null}
 
       {subgraph && subgraph.nodes.length === 0 ? (
         <Card>
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关系数据" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("graph.empty")} />
         </Card>
       ) : null}
 
@@ -127,7 +132,7 @@ export default function GraphPage() {
             <GraphCanvas subgraph={subgraph} onEdgeSelect={handleEdgeSelect} />
             <Card
               size="small"
-              title="边列表（点击查看证据）"
+              title={t("graph.edge_list")}
               style={{ marginTop: 12 }}
               data-testid="graph-edge-list"
             >
@@ -142,9 +147,9 @@ export default function GraphPage() {
                     data-testid="graph-edge-item"
                     onClick={() => handleEdgeSelect(edge.edge_key)}
                   >
-                    {nodeNames.get(edge.src) ?? edge.src} —{relTypeLabel(edge.rel_type)}→{" "}
+                    {nodeNames.get(edge.src) ?? edge.src} —{relTypeLabel(edge.rel_type, t)}→{" "}
                     {nodeNames.get(edge.dst) ?? edge.dst}
-                    {edge.strength === "weak" ? "（弱关系）" : ""}
+                    {edge.strength === "weak" ? t("graph.weak_suffix") : ""}
                   </Button>
                 ))}
               </Space>
@@ -163,7 +168,7 @@ export default function GraphPage() {
             />
           ) : (
             <Card size="small" style={{ width: 420 }} data-testid="graph-hint">
-              <Typography.Text type="secondary">点击关系图中的边，或下方边列表，查看事实引用与页码。</Typography.Text>
+              <Typography.Text type="secondary">{t("graph.hint")}</Typography.Text>
             </Card>
           )}
         </div>

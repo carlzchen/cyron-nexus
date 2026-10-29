@@ -30,7 +30,6 @@ import {
   formatPath,
   problemCode,
   severityColor,
-  severityLabel,
   severityRank,
 } from "./format";
 
@@ -300,7 +299,7 @@ function FlagSummary({ flag }: { flag: Schemas["Flag"] }) {
   return (
     <Space direction="vertical" size={4} style={{ width: "100%" }}>
       <Space wrap size={8}>
-        <Tag color={severityColor(flag.severity)}>{severityLabel(flag.severity)}</Tag>
+        <Tag color={severityColor(flag.severity)}>{t(`flags.severity_${flag.severity}`)}</Tag>
         <Typography.Text strong>{flag.rule_id}</Typography.Text>
         <Typography.Text>{flag.title}</Typography.Text>
         <StatusTag status={flag.review_status} />
@@ -452,7 +451,7 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Space wrap size={8}>
-        <Tag color={severityColor(detail.severity)}>{severityLabel(detail.severity)}</Tag>
+        <Tag color={severityColor(detail.severity)}>{t(`flags.severity_${detail.severity}`)}</Tag>
         <StatusTag status={detail.review_status} />
         <Tag color={detail.outcome === "hit" ? "volcano" : "blue"}>
           {detail.outcome === "hit" ? t("flags.detail_hit") : t("flags.coverage_insufficient")}
@@ -483,7 +482,7 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
         <Typography.Title level={5}>{t("flags.path")}</Typography.Title>
         {detail.path.length > 0 ? (
           <Typography.Paragraph data-testid="flag-path" style={{ marginBottom: 8, fontSize: 15 }}>
-            {formatPath(detail.path)}
+            {formatPath(detail.path, t)}
           </Typography.Paragraph>
         ) : (
           <Typography.Text type="secondary">{t("flags.no_path")}</Typography.Text>
@@ -492,7 +491,7 @@ function FlagDetailContent({ projectId, detail }: { projectId: string; detail: S
           <ul style={{ margin: 0, paddingLeft: 20 }}>
             {detail.alt_paths.map((path, index) => (
               <li key={`alt-${index}`} data-testid={`flag-alt-path-${index}`}>
-                {formatPath(path)}
+                {formatPath(path, t)}
               </li>
             ))}
           </ul>

@@ -19,6 +19,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert, StatusTag } from "@/components";
+import { useI18n } from "@/i18n";
 import {
   EVAL_SUITES,
   SUITE_LABELS,
@@ -39,6 +40,7 @@ type CaseFilter = "all" | "failed";
 /** Evaluation panel: SC cards, per-suite trends, run history, trigger, detail. */
 export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
   const queryClient = useQueryClient();
+  const { t } = useI18n();
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [suite, setSuite] = useState<Schemas["EvalSuite"]>("E1");
   const [datasetVersion, setDatasetVersion] = useState("");
@@ -83,7 +85,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
 
     const version = datasetVersion.trim();
     if (version === "") {
-      setTriggerValidation("请填写数据集版本");
+      setTriggerValidation(t("eval.dataset_required"));
       return;
     }
     setTriggerValidation(null);
@@ -104,18 +106,16 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
         <div>
           <Typography.Title level={3} style={{ marginBottom: 4 }}>
-            评测面板
+            {t("eval.title")}
           </Typography.Title>
-          <Typography.Text type="secondary">
-            SC-1～SC-4 的最新结果、每个 suite 的历史趋势与逐例期望 / 实际对比。
-          </Typography.Text>
+          <Typography.Text type="secondary">{t("eval.subtitle")}</Typography.Text>
         </div>
 
-        <Card data-testid="eval-trigger" size="small" title="触发评测">
+        <Card data-testid="eval-trigger" size="small" title={t("eval.trigger_card")}>
           <form onSubmit={submitTrigger}>
             <Space wrap size={12} align="end">
               <label style={{ display: "block" }}>
-                <Typography.Text>评测 suite</Typography.Text>
+                <Typography.Text>{t("eval.suite_label")}</Typography.Text>
                 <select
                   data-testid="eval-suite-select"
                   value={suite}
@@ -124,18 +124,18 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                 >
                   {EVAL_SUITES.map((item) => (
                     <option key={item} value={item}>
-                      {item} · {SUITE_LABELS[item]}
+                      {item} · {t(SUITE_LABELS[item])}
                     </option>
                   ))}
                 </select>
               </label>
 
               <label style={{ display: "block" }}>
-                <Typography.Text>数据集版本</Typography.Text>
+                <Typography.Text>{t("eval.dataset_label")}</Typography.Text>
                 <Input
                   data-testid="eval-dataset-version"
                   value={datasetVersion}
-                  placeholder="如 2026-10"
+                  placeholder={t("eval.dataset_placeholder")}
                   maxLength={40}
                   onChange={(event) => setDatasetVersion(event.target.value)}
                   style={{ display: "block", width: 200, marginTop: 4 }}
@@ -143,7 +143,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
               </label>
 
               <label style={{ display: "block" }}>
-                <Typography.Text>模型版本（可选）</Typography.Text>
+                <Typography.Text>{t("eval.model_label")}</Typography.Text>
                 <Input
                   data-testid="eval-model-version"
                   value={modelVersionId}
@@ -160,7 +160,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                 loading={trigger.isPending}
                 disabled={trigger.isPending}
               >
-                触发评测
+                {t("eval.trigger_submit")}
               </Button>
             </Space>
 
@@ -185,7 +185,10 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                 data-testid="eval-trigger-success"
                 type="success"
                 showIcon
-                message={`已提交评测 ${trigger.data.suite}（数据集 ${trigger.data.dataset_version}）`}
+                message={t("eval.trigger_success", {
+                  suite: trigger.data.suite,
+                  dataset: trigger.data.dataset_version,
+                })}
                 style={{ marginTop: 12 }}
               />
             ) : null}
@@ -194,20 +197,20 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
 
         {summaryQuery.isPending ? (
           <div data-testid="eval-summary-loading">
-            <Spin /> <Typography.Text type="secondary">加载评测结果…</Typography.Text>
+            <Spin /> <Typography.Text type="secondary">{t("eval.loading_summary")}</Typography.Text>
           </div>
         ) : null}
 
         {summaryQuery.isError ? <ProblemAlert error={summaryQuery.error} /> : null}
 
         {noEvalData ? (
-          <Empty data-testid="eval-empty" description="还没有评测结果" />
+          <Empty data-testid="eval-empty" description={t("eval.empty")} />
         ) : null}
 
         {summary !== undefined && !noEvalData ? (
           <section data-testid="eval-sc-section">
             <Typography.Title level={4} style={{ marginTop: 0 }}>
-              达标情况（SC-1～SC-4）
+              {t("eval.sc_section")}
             </Typography.Title>
             <Row gutter={[16, 16]}>
               {summary.sc.map((metric) => {
@@ -225,10 +228,10 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                           {formatMetricValue(metric.value)}
                         </Typography.Title>
                         <Typography.Text type="secondary">
-                          目标：{metric.target ?? "—"}
+                          {t("eval.target", { target: metric.target ?? "—" })}
                         </Typography.Text>
                         <Tag data-testid={`sc-status-${metric.key}`} color={status.color}>
-                          {status.label}
+                          {t(status.label)}
                         </Tag>
                       </Space>
                     </Card>
@@ -242,7 +245,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
         {summary !== undefined && summary.suites.length > 0 ? (
           <section data-testid="eval-trend-section">
             <Typography.Title level={4} style={{ marginTop: 0 }}>
-              历史趋势
+              {t("eval.trend_section")}
             </Typography.Title>
             <Row gutter={[16, 16]}>
               {summary.suites.map((entry) => (
@@ -254,10 +257,10 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
           </section>
         ) : null}
 
-        <Card data-testid="eval-runs-card" size="small" title="运行历史">
+        <Card data-testid="eval-runs-card" size="small" title={t("eval.runs_card")}>
           {runsQuery.isPending ? (
             <div data-testid="eval-runs-loading">
-              <Spin /> <Typography.Text type="secondary">加载运行历史…</Typography.Text>
+              <Spin /> <Typography.Text type="secondary">{t("eval.loading_runs")}</Typography.Text>
             </div>
           ) : null}
 
@@ -267,7 +270,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
             <Empty
               data-testid="eval-runs-empty"
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="还没有评测结果"
+              description={t("eval.empty")}
             />
           ) : null}
 
@@ -285,13 +288,13 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                   render: (value: Schemas["EvalSuite"], record) => (
                     <span data-testid={`eval-run-suite-${record.id}`}>
                       <Typography.Text strong>{value}</Typography.Text>{" "}
-                      <Typography.Text type="secondary">{SUITE_LABELS[value]}</Typography.Text>
+                      <Typography.Text type="secondary">{t(SUITE_LABELS[value])}</Typography.Text>
                     </span>
                   ),
                 },
-                { title: "数据集版本", dataIndex: "dataset_version" },
+                { title: t("eval.col_dataset"), dataIndex: "dataset_version" },
                 {
-                  title: "状态",
+                  title: t("eval.col_status"),
                   dataIndex: "status",
                   render: (value: string, record) => (
                     <span data-testid={`eval-run-status-${record.id}`}>
@@ -300,7 +303,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                   ),
                 },
                 {
-                  title: "开始时间",
+                  title: t("eval.col_started"),
                   dataIndex: "started_at",
                   render: (value: string) => formatDateTime(value),
                 },
@@ -313,7 +316,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
                       data-testid={`eval-run-open-${record.id}`}
                       onClick={() => setSelectedRunId(record.id)}
                     >
-                      查看
+                      {t("eval.open")}
                     </Button>
                   ),
                 },
@@ -335,6 +338,7 @@ export default function EvalPage({ pollIntervalMs = 1000 }: EvalPageProps) {
 }
 
 function TrendCard({ entry }: { entry: Schemas["EvalSummary"]["suites"][number] }) {
+  const { t } = useI18n();
   const { metric_key: metricKey, points } = trendSeries(entry);
   const latest = entry.latest_run;
 
@@ -342,10 +346,10 @@ function TrendCard({ entry }: { entry: Schemas["EvalSummary"]["suites"][number] 
     <Card
       data-testid={`trend-card-${entry.suite}`}
       size="small"
-      title={`${entry.suite} · ${SUITE_LABELS[entry.suite]}`}
+      title={`${entry.suite} · ${t(SUITE_LABELS[entry.suite])}`}
       extra={
         <Typography.Text type="secondary">
-          {latest ? formatDateTime(latest.started_at) : "暂无运行"}
+          {latest ? formatDateTime(latest.started_at) : t("eval.no_runs")}
         </Typography.Text>
       }
     >
@@ -353,12 +357,12 @@ function TrendCard({ entry }: { entry: Schemas["EvalSummary"]["suites"][number] 
         <Empty
           data-testid={`trend-empty-${entry.suite}`}
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无趋势"
+          description={t("eval.no_trend")}
         />
       ) : (
         <Space direction="vertical" size={4} style={{ width: "100%" }}>
           <Typography.Text type="secondary">
-            {metricKey} · 最新 {formatMetricValue(points[points.length - 1].value)}
+            {metricKey} · {t("eval.latest", { value: formatMetricValue(points[points.length - 1].value) })}
           </Typography.Text>
           <TrendChart suite={entry.suite} points={points} />
         </Space>
@@ -374,6 +378,7 @@ function TrendChart({
   suite: Schemas["EvalSuite"];
   points: { started_at: string; value: number }[];
 }) {
+  const { t } = useI18n();
   const width = 280;
   const height = 88;
   const padding = 8;
@@ -390,7 +395,7 @@ function TrendChart({
     <svg
       data-testid={`trend-${suite}`}
       role="img"
-      aria-label={`${suite} 趋势`}
+      aria-label={t("eval.trend_aria", { suite })}
       viewBox={`0 0 ${width} ${height}`}
       width="100%"
       height={100}
@@ -425,6 +430,7 @@ function EvalRunDrawer({
   pollIntervalMs: number;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const detailQuery = useQuery({
     queryKey: ["eval-run", runId],
     queryFn: async (): Promise<Schemas["EvalRunDetail"]> =>
@@ -438,12 +444,12 @@ function EvalRunDrawer({
       open
       width={900}
       onClose={onClose}
-      title="评测详情"
+      title={t("eval.drawer_title")}
       data-testid="eval-run-drawer"
     >
       {detailQuery.isPending ? (
         <div data-testid="eval-run-detail-loading">
-          <Spin /> <Typography.Text type="secondary">加载评测详情…</Typography.Text>
+          <Spin /> <Typography.Text type="secondary">{t("eval.loading_detail")}</Typography.Text>
         </div>
       ) : null}
       {detailQuery.isError ? <ProblemAlert error={detailQuery.error} /> : null}
@@ -453,6 +459,7 @@ function EvalRunDrawer({
 }
 
 function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<CaseFilter>("all");
   const cases = detail.cases;
   const failedCount = cases.filter((item) => !item.passed).length;
@@ -463,11 +470,15 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Space wrap size={8}>
         <Tag color="blue">
-          {detail.suite} · {SUITE_LABELS[detail.suite]}
+          {detail.suite} · {t(SUITE_LABELS[detail.suite])}
         </Tag>
         <StatusTag status={detail.status} />
-        <Tag>数据集 {detail.dataset_version}</Tag>
-        <Tag>{detail.model_version_id ? `模型 ${detail.model_version_id}` : "未指定模型版本"}</Tag>
+        <Tag>{t("eval.dataset_tag", { version: detail.dataset_version })}</Tag>
+        <Tag>
+          {detail.model_version_id
+            ? t("eval.model_tag", { id: detail.model_version_id })
+            : t("eval.no_model")}
+        </Tag>
         <Typography.Text type="secondary">
           {formatDateTime(detail.started_at)}
           {detail.finished_at ? ` → ${formatDateTime(detail.finished_at)}` : ""}
@@ -475,9 +486,9 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
       </Space>
 
       <section>
-        <Typography.Title level={5}>指标</Typography.Title>
+        <Typography.Title level={5}>{t("eval.metrics_section")}</Typography.Title>
         {metrics.length === 0 ? (
-          <Typography.Text type="secondary">本次运行没有指标</Typography.Text>
+          <Typography.Text type="secondary">{t("eval.no_metrics")}</Typography.Text>
         ) : (
           <Table<{ key: string; value: unknown }>
             data-testid="eval-run-metrics"
@@ -486,9 +497,9 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
             pagination={false}
             dataSource={metrics.map(([key, value]) => ({ key, value }))}
             columns={[
-              { title: "指标", dataIndex: "key" },
+              { title: t("eval.col_metric"), dataIndex: "key" },
               {
-                title: "值",
+                title: t("eval.col_value"),
                 key: "value",
                 render: (_value, record) => (
                   <span data-testid={`eval-metric-value-${record.key}`}>
@@ -504,21 +515,21 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
       <section>
         <Space wrap size={12} align="center" style={{ justifyContent: "space-between", width: "100%" }}>
           <Typography.Title level={5} style={{ margin: 0 }}>
-            逐例结果
+            {t("eval.cases_section")}
           </Typography.Title>
           <Radio.Group
             data-testid="eval-case-filter"
             optionType="button"
             value={filter}
             options={[
-              { value: "all", label: "全部例" },
-              { value: "failed", label: "仅失败例" },
+              { value: "all", label: t("eval.filter_all") },
+              { value: "failed", label: t("eval.filter_failed") },
             ]}
             onChange={(event) => setFilter(event.target.value as CaseFilter)}
           />
         </Space>
         <Typography.Text type="secondary" data-testid="eval-case-count">
-          共 {cases.length} 例，失败 {failedCount} 例
+          {t("eval.case_count", { total: cases.length, failed: failedCount })}
         </Typography.Text>
 
         <Table<Schemas["EvalCase"]>
@@ -527,7 +538,9 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
           size="small"
           pagination={false}
           dataSource={visibleCases}
-          locale={{ emptyText: filter === "failed" ? "没有失败例" : "没有逐例结果" }}
+          locale={{
+            emptyText: filter === "failed" ? t("eval.case_empty_failed") : t("eval.case_empty_all"),
+          }}
           columns={[
             {
               title: "case_key",
@@ -537,7 +550,7 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
               ),
             },
             {
-              title: "期望",
+              title: t("eval.col_expected"),
               dataIndex: "expected",
               render: (value: unknown, record) => (
                 <CollapsibleText
@@ -547,7 +560,7 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
               ),
             },
             {
-              title: "实际",
+              title: t("eval.col_actual"),
               dataIndex: "actual",
               render: (value: unknown, record) => (
                 <CollapsibleText
@@ -557,14 +570,14 @@ function EvalRunDetailContent({ detail }: { detail: Schemas["EvalRunDetail"] }) 
               ),
             },
             {
-              title: "结果",
+              title: t("eval.col_result"),
               dataIndex: "passed",
               render: (value: boolean, record) => (
                 <Tag
                   data-testid={`case-passed-${record.case_key}`}
                   color={value ? "green" : "red"}
                 >
-                  {value ? "通过" : "未通过"}
+                  {value ? t("eval.passed") : t("eval.not_passed")}
                 </Tag>
               ),
             },
@@ -598,6 +611,7 @@ function CollapsibleText({
   testId: string;
   limit?: number;
 }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const isLong = text.length > limit;
 
@@ -613,7 +627,7 @@ function CollapsibleText({
           data-testid={`${testId}-toggle`}
           onClick={() => setExpanded((current) => !current)}
         >
-          {expanded ? "收起" : "展开"}
+          {expanded ? t("eval.collapse") : t("eval.expand")}
         </Button>
       ) : null}
     </div>

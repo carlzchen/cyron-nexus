@@ -1,15 +1,27 @@
 import type { Schemas } from "@/api/client";
+import type { MessageKey } from "@/i18n/messages";
 
-const CONTROL_TYPE_META: Record<Schemas["UboControlType"], { label: string; color: string; rank: number }> = {
-  equity_25: { label: "间接持股 ≥25%", color: "blue", rank: 0 },
-  voting_proxy: { label: "表决权委托", color: "purple", rank: 1 },
-  concert_action: { label: "一致行动", color: "geekblue", rank: 2 },
-  agreement_control: { label: "协议控制", color: "cyan", rank: 3 },
-  senior_management_fallback: { label: "高管兜底（无法识别）", color: "default", rank: 4 },
+/** Callers pass their `t()` so every label follows the selected display language. */
+type Translator = (key: MessageKey | string, vars?: Record<string, string | number>) => string;
+
+const CONTROL_TYPE_META: Record<
+  Schemas["UboControlType"],
+  { label: MessageKey; color: string; rank: number }
+> = {
+  equity_25: { label: "kyb.control.equity_25", color: "blue", rank: 0 },
+  voting_proxy: { label: "kyb.control.voting_proxy", color: "purple", rank: 1 },
+  concert_action: { label: "kyb.control.concert_action", color: "geekblue", rank: 2 },
+  agreement_control: { label: "kyb.control.agreement_control", color: "cyan", rank: 3 },
+  senior_management_fallback: {
+    label: "kyb.control.senior_management_fallback",
+    color: "default",
+    rank: 4,
+  },
 };
 
-export function controlTypeLabel(value: Schemas["UboControlType"]): string {
-  return CONTROL_TYPE_META[value]?.label ?? value;
+export function controlTypeLabel(value: Schemas["UboControlType"], t: Translator): string {
+  const meta = CONTROL_TYPE_META[value];
+  return meta === undefined ? value : t(meta.label);
 }
 
 export function controlTypeColor(value: Schemas["UboControlType"]): string {
@@ -19,6 +31,22 @@ export function controlTypeColor(value: Schemas["UboControlType"]): string {
 /** Tie-breaker when two owners have the same aggregate ratio. */
 export function controlTypeRank(value: Schemas["UboControlType"]): number {
   return CONTROL_TYPE_META[value]?.rank ?? 99;
+}
+
+const PROVIDER_KEYS: Record<Schemas["PathStep"]["provider"], MessageKey> = {
+  document: "kyb.provider.document",
+  qcc_mcp: "kyb.provider.qcc_mcp",
+  tianyancha_mcp: "kyb.provider.tianyancha_mcp",
+  akshare: "kyb.provider.akshare",
+  gleif: "kyb.provider.gleif",
+  fixture: "kyb.provider.fixture",
+  review: "kyb.provider.review",
+};
+
+/** Display name for a data provider; unknown providers fall back to the contract value. */
+export function providerLabel(value: Schemas["PathStep"]["provider"], t: Translator): string {
+  const key = PROVIDER_KEYS[value];
+  return key === undefined ? value : t(key);
 }
 
 const USCC_PATTERN = /^[0-9A-HJ-NPQRTUWXY]{2}[0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}$/;
@@ -115,28 +143,29 @@ export function formatRatioPercent(value: unknown): string | null {
   return `${sign}${integer || "0"}${decimals ? `.${decimals}` : ""}`;
 }
 
-const REL_LABELS: Record<Schemas["RelType"], string> = {
-  HOLDS: "持股",
-  DIRECTOR_OF: "董事",
-  SUPERVISOR_OF: "监事",
-  EXECUTIVE_OF: "高管",
-  LEGAL_REP_OF: "法定代表人",
-  CUSTOMER_OF: "客户",
-  SUPPLIER_OF: "供应商",
-  ACTS_IN_CONCERT: "一致行动",
-  VOTING_PROXY: "表决权委托",
-  FAMILY_OF: "亲属",
-  CONTROLS: "控制",
-  SAME_ADDRESS: "同地址",
-  SAME_CONTACT: "同联系方式",
-  POSSIBLY_SAME_PERSON: "疑似同一人",
-  POSSIBLY_SAME_COMPANY: "疑似同一公司",
-  SAME_PERSON: "同一人",
-  SAME_COMPANY: "同一公司",
+const REL_KEYS: Record<Schemas["RelType"], MessageKey> = {
+  HOLDS: "kyb.rel.HOLDS",
+  DIRECTOR_OF: "kyb.rel.DIRECTOR_OF",
+  SUPERVISOR_OF: "kyb.rel.SUPERVISOR_OF",
+  EXECUTIVE_OF: "kyb.rel.EXECUTIVE_OF",
+  LEGAL_REP_OF: "kyb.rel.LEGAL_REP_OF",
+  CUSTOMER_OF: "kyb.rel.CUSTOMER_OF",
+  SUPPLIER_OF: "kyb.rel.SUPPLIER_OF",
+  ACTS_IN_CONCERT: "kyb.rel.ACTS_IN_CONCERT",
+  VOTING_PROXY: "kyb.rel.VOTING_PROXY",
+  FAMILY_OF: "kyb.rel.FAMILY_OF",
+  CONTROLS: "kyb.rel.CONTROLS",
+  SAME_ADDRESS: "kyb.rel.SAME_ADDRESS",
+  SAME_CONTACT: "kyb.rel.SAME_CONTACT",
+  POSSIBLY_SAME_PERSON: "kyb.rel.POSSIBLY_SAME_PERSON",
+  POSSIBLY_SAME_COMPANY: "kyb.rel.POSSIBLY_SAME_COMPANY",
+  SAME_PERSON: "kyb.rel.SAME_PERSON",
+  SAME_COMPANY: "kyb.rel.SAME_COMPANY",
 };
 
-export function pathStepLabel(step: Schemas["PathStep"]): string {
-  const label = REL_LABELS[step.rel_type] ?? step.rel_type;
+export function pathStepLabel(step: Schemas["PathStep"], t: Translator): string {
+  const key = REL_KEYS[step.rel_type];
+  const label = key === undefined ? step.rel_type : t(key);
   if (step.rel_type !== "HOLDS") return label;
 
   const ratio = formatRatioPercent(step.props?.ratio);
@@ -144,11 +173,11 @@ export function pathStepLabel(step: Schemas["PathStep"]): string {
 }
 
 /** Render a penetration path as chained text, e.g. "张三 —持股 60%→ A 公司 —持股 50%→ 目标公司". */
-export function formatUboPath(steps: Schemas["PathStep"][]): string {
+export function formatUboPath(steps: Schemas["PathStep"][], t: Translator): string {
   if (steps.length === 0) return "";
   let text = steps[0].src_ref.name;
   for (const step of steps) {
-    text += ` —${pathStepLabel(step)}→ ${step.dst_ref.name}`;
+    text += ` —${pathStepLabel(step, t)}→ ${step.dst_ref.name}`;
   }
   return text;
 }

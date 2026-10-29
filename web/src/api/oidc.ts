@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { translateCurrent } from "@/i18n";
 /** Keycloak public-client authorization-code flow. No credentials are accepted from a URL. */
 const PENDING = "nexus.oidc.pending";
 const SESSION = "nexus.oidc.session";
@@ -19,14 +20,14 @@ function trustedUrl(value: string): URL {
   const u = new URL(value);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
   if ((u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) || u.username || u.password || u.hash || u.search) {
-    throw new Error("登录服务配置无效：需要 HTTPS（本机调试允许回环地址）。");
+    throw new Error(translateCurrent("api.oidc_https"));
   }
   return u;
 }
 function config(): Config {
   const issuer = (import.meta.env.VITE_OIDC_ISSUER ?? "").replace(/\/$/, "");
   const clientId = import.meta.env.VITE_OIDC_CLIENT_ID ?? "nexus-web";
-  if (!issuer || !clientId) throw new Error("企业登录配置缺失，请联系管理员配置身份服务。");
+  if (!issuer || !clientId) throw new Error(translateCurrent("api.oidc_missing_config"));
   trustedUrl(issuer);
   return { issuer, clientId, redirectUri: `${location.origin}/login/callback` };
 }
@@ -37,16 +38,16 @@ async function json(url: string, init?: RequestInit): Promise<Record<string, unk
     const body: unknown = await response.json();
     if (typeof body !== "object" || body === null || Array.isArray(body)) throw new Error();
     return body as Record<string, unknown>;
-  } catch (cause) { throw new Error("登录服务暂不可用或登录已失效，请重新登录。", { cause }); }
+  } catch (cause) { throw new Error(translateCurrent("api.oidc_unavailable"), { cause }); }
 }
 async function discover(c: Config): Promise<Discovery> {
   const d = await json(`${c.issuer}/.well-known/openid-configuration`);
-  if (d.issuer !== c.issuer) throw new Error("登录服务 issuer 配置不匹配。");
+  if (d.issuer !== c.issuer) throw new Error(translateCurrent("api.oidc_issuer_mismatch"));
   for (const name of ["authorization_endpoint", "token_endpoint", "jwks_uri", "end_session_endpoint"]) {
     const value = d[name];
     if (name === "end_session_endpoint" && value === undefined) continue;
     if (typeof value !== "string" || trustedUrl(value).origin !== trustedUrl(c.issuer).origin) {
-      throw new Error("登录服务端点配置不可信。");
+      throw new Error(translateCurrent("api.oidc_untrusted_endpoint"));
     }
   }
   return d as unknown as Discovery;
@@ -98,7 +99,7 @@ async function validateIdToken(token: string, t: Transaction, d: Discovery): Pro
       || typeof body.iat !== "number" || !Number.isFinite(body.iat) || body.iat > now + 60
       || (body.nbf !== undefined && (typeof body.nbf !== "number" || body.nbf > now + 60))) throw new Error();
     return body.exp * 1000;
-  } catch { throw new Error("登录身份验证失败，请重新登录。"); }
+  } catch { throw new Error(translateCurrent("api.oidc_verify_failed")); }
 }
 export async function completeOidcLogin(search: string): Promise<OidcSession> {
   const raw = sessionStorage.getItem(PENDING);
@@ -125,7 +126,7 @@ export async function completeOidcLogin(search: string): Promise<OidcSession> {
       expiresAt: Math.min(idExpiry, Date.now() + tokens.expires_in * 1000),
       refreshToken: typeof tokens.refresh_token === "string" && tokens.refresh_token ? tokens.refresh_token : undefined,
       logoutEndpoint: d.end_session_endpoint ?? "" };
-  } catch { throw new Error("登录未完成或验证失败，请返回登录页重试。"); }
+  } catch { throw new Error(translateCurrent("api.oidc_incomplete")); }
 }
 export function saveOidcSession(session: OidcSession): void {
   localStorage.removeItem("nexus.token");

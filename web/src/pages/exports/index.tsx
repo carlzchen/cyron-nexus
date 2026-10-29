@@ -21,6 +21,7 @@ import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { useMe } from "@/api/hooks";
 import { DegradeBadge, ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
 import {
   exportItemStatusMeta,
   exportStatusMeta,
@@ -44,6 +45,7 @@ function byCode(left: Schemas["ExportItem"], right: Schemas["ExportItem"]): numb
 
 /** Exports page: list, create, inspect items/manifest and approve a draft package. */
 export default function ExportsPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const validProject = UUID_RE.test(projectId);
@@ -91,25 +93,25 @@ export default function ExportsPage() {
 
   const columns: TableProps<Schemas["Export"]>["columns"] = [
     {
-      title: "模板",
+      title: t("exports.template"),
       key: "template",
       render: (_value, record) => (
         <Space direction="vertical" size={0}>
           <Typography.Text strong>{record.template_code}</Typography.Text>
           <Typography.Text type="secondary">
             {record.template_version === null || record.template_version === undefined
-              ? "版本未知"
+              ? t("exports.version_unknown")
               : `v${record.template_version}`}
           </Typography.Text>
         </Space>
       ),
     },
     {
-      title: "状态",
+      title: t("exports.status"),
       dataIndex: "status",
       key: "status",
       render: (status: Schemas["ExportStatus"]) => {
-        const meta = exportStatusMeta(status);
+        const meta = exportStatusMeta(status, t);
         return (
           <Tag color={meta.color} data-testid={`export-status-${status}`}>
             {meta.label}
@@ -118,23 +120,23 @@ export default function ExportsPage() {
       },
     },
     {
-      title: "目录项",
+      title: t("exports.item_counts"),
       key: "counts",
-      render: (_value, record) => formatItemCounts(record.item_counts),
+      render: (_value, record) => formatItemCounts(record.item_counts, t),
     },
     {
-      title: "生成时间",
+      title: t("exports.created_at"),
       dataIndex: "created_at",
       key: "created_at",
       render: (value: string) => formatDateTime(value),
     },
     {
-      title: "降级",
+      title: t("exports.degrade"),
       key: "degrade",
       render: (_value, record) => <DegradeBadge level={record.degraded_level} />,
     },
     {
-      title: "操作",
+      title: t("exports.actions"),
       key: "actions",
       render: (_value, record) => (
         <Space size="small" onClick={(event) => event.stopPropagation()}>
@@ -143,7 +145,7 @@ export default function ExportsPage() {
             data-testid={`export-detail-${record.id}`}
             onClick={() => setSelectedExportId(record.id)}
           >
-            详情
+            {t("exports.detail")}
           </Button>
           {record.status === "awaiting_approval" && canApprove ? (
             <Button
@@ -152,7 +154,7 @@ export default function ExportsPage() {
               data-testid={`approve-export-${record.id}`}
               onClick={() => setApproveTarget(record)}
             >
-              批准导出
+              {t("exports.approve")}
             </Button>
           ) : null}
         </Space>
@@ -168,14 +170,14 @@ export default function ExportsPage() {
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
           <div>
             <Typography.Title level={3} style={{ marginBottom: 4 }}>
-              底稿包
+              {t("exports.title")}
             </Typography.Title>
             <Typography.Text type="secondary">
-              按中证协目录组装底稿包；生成完成后由名单内的复核人批准导出。
+              {t("exports.subtitle")}
             </Typography.Text>
           </div>
           <Button type="primary" data-testid="create-export-open" onClick={() => setCreateOpen(true)}>
-            新建底稿包
+            {t("exports.create")}
           </Button>
           <span data-testid="exports-viewer-roles" hidden>
             {me.data?.roles.join(",") ?? ""}
@@ -186,7 +188,7 @@ export default function ExportsPage() {
 
         {validProject && exportsQuery.isPending ? (
           <div data-testid="exports-loading">
-            <Spin /> <Typography.Text type="secondary">加载底稿包…</Typography.Text>
+            <Spin /> <Typography.Text type="secondary">{t("exports.loading")}</Typography.Text>
           </div>
         ) : null}
 
@@ -194,9 +196,9 @@ export default function ExportsPage() {
           isEmpty ? (
             <Card>
               <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-                <Empty data-testid="exports-empty" description="还没有底稿包" />
+                <Empty data-testid="exports-empty" description={t("exports.empty")} />
                 <Button type="primary" data-testid="create-export-empty" onClick={() => setCreateOpen(true)}>
-                  新建底稿包
+                  {t("exports.create")}
                 </Button>
               </Space>
             </Card>
@@ -243,6 +245,7 @@ export default function ExportsPage() {
 }
 
 function CreateExportModal({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [templateId, setTemplateId] = useState<string | undefined>();
   const [note, setNote] = useState("");
@@ -269,7 +272,7 @@ function CreateExportModal({ projectId, onClose }: { projectId: string; onClose:
 
   const submit = () => {
     if (!templateId) {
-      setValidationError("请选择底稿模板");
+      setValidationError(t("exports.template_required"));
       return;
     }
     setValidationError(null);
@@ -282,17 +285,27 @@ function CreateExportModal({ projectId, onClose }: { projectId: string; onClose:
   const templates = (templatesQuery.data?.items ?? []).filter((template) => template.status !== "disabled");
   const options = templates.map((template) => ({
     value: template.id,
-    label: `${template.name}（${template.code} v${template.version}${template.is_builtin ? " · 内置" : ""}）`,
+    label: template.is_builtin
+      ? t("exports.template_option_builtin", {
+          name: template.name,
+          code: template.code,
+          version: template.version,
+        })
+      : t("exports.template_option", {
+          name: template.name,
+          code: template.code,
+          version: template.version,
+        }),
   }));
 
   return (
     <Modal
       open
-      title="新建底稿包"
+      title={t("exports.create_title")}
       onCancel={onClose}
       footer={[
         <Button key="cancel" onClick={onClose}>
-          取消
+          {t("exports.cancel")}
         </Button>,
         <Button
           key="submit"
@@ -301,29 +314,29 @@ function CreateExportModal({ projectId, onClose }: { projectId: string; onClose:
           data-testid="create-export-submit"
           onClick={submit}
         >
-          开始生成
+          {t("exports.create_submit")}
         </Button>,
       ]}
     >
       <div data-testid="create-export-modal">
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
           <Typography.Text type="secondary">
-            组装任务在后台执行；生成完成后状态变为“待批准”，需要名单内的复核人批准才能导出。
+            {t("exports.create_hint")}
           </Typography.Text>
 
           {templatesQuery.isPending ? (
             <div data-testid="templates-loading">
-              <Spin /> <Typography.Text type="secondary">加载模板…</Typography.Text>
+              <Spin /> <Typography.Text type="secondary">{t("exports.templates_loading")}</Typography.Text>
             </div>
           ) : null}
           <ProblemAlert error={templatesQuery.error} />
 
           <label style={{ display: "block" }}>
-            <Typography.Text>底稿模板</Typography.Text>
+            <Typography.Text>{t("exports.template_label")}</Typography.Text>
             <Select
               style={{ display: "block", width: "100%", marginTop: 4 }}
               data-testid="create-export-template"
-              placeholder="选择模板"
+              placeholder={t("exports.template_placeholder")}
               value={templateId}
               options={options}
               onChange={(value) => setTemplateId(value)}
@@ -331,7 +344,7 @@ function CreateExportModal({ projectId, onClose }: { projectId: string; onClose:
           </label>
 
           <label style={{ display: "block" }}>
-            <Typography.Text>备注（可选）</Typography.Text>
+            <Typography.Text>{t("exports.note_label")}</Typography.Text>
             <Input.TextArea
               data-testid="create-export-note"
               rows={3}
@@ -364,6 +377,7 @@ function ExportDetailDrawer({
   onClose: () => void;
   onApprove: (record: Schemas["Export"]) => void;
 }) {
+  const { t } = useI18n();
   const detailQuery = useQuery({
     queryKey: ["export", projectId, exportId],
     queryFn: async (): Promise<Schemas["Export"]> =>
@@ -393,32 +407,32 @@ function ExportDetailDrawer({
       width={980}
       onClose={onClose}
       data-testid="export-detail-drawer"
-      title={detail ? `底稿包 ${detail.template_code}` : "底稿包详情"}
+      title={detail ? t("exports.drawer_title", { code: detail.template_code }) : t("exports.drawer_title_generic")}
     >
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
         <ProblemAlert error={detailQuery.error} />
 
         {detail ? (
-          <Card size="small" title="概览" data-testid="export-detail-overview">
+          <Card size="small" title={t("exports.overview")} data-testid="export-detail-overview">
             <Descriptions size="small" column={2}>
-              <Descriptions.Item label="模板">
+              <Descriptions.Item label={t("exports.template")}>
                 {detail.template_code}
                 {detail.template_version === null || detail.template_version === undefined
                   ? ""
                   : ` v${detail.template_version}`}
               </Descriptions.Item>
-              <Descriptions.Item label="状态">
+              <Descriptions.Item label={t("exports.status")}>
                 {(() => {
-                  const meta = exportStatusMeta(detail.status);
+                  const meta = exportStatusMeta(detail.status, t);
                   return <Tag color={meta.color}>{meta.label}</Tag>;
                 })()}
               </Descriptions.Item>
-              <Descriptions.Item label="目录项">{formatItemCounts(detail.item_counts)}</Descriptions.Item>
-              <Descriptions.Item label="生成时间">{formatDateTime(detail.created_at)}</Descriptions.Item>
-              <Descriptions.Item label="降级">
+              <Descriptions.Item label={t("exports.item_counts")}>{formatItemCounts(detail.item_counts, t)}</Descriptions.Item>
+              <Descriptions.Item label={t("exports.created_at")}>{formatDateTime(detail.created_at)}</Descriptions.Item>
+              <Descriptions.Item label={t("exports.degrade")}>
                 <DegradeBadge level={detail.degraded_level} />
               </Descriptions.Item>
-              <Descriptions.Item label="批准时间">{formatDateTime(detail.approved_at)}</Descriptions.Item>
+              <Descriptions.Item label={t("exports.approved_at")}>{formatDateTime(detail.approved_at)}</Descriptions.Item>
             </Descriptions>
             {detail.error ? (
               <Alert data-testid="export-detail-error" type="error" showIcon message={detail.error} />
@@ -430,7 +444,7 @@ function ExportDetailDrawer({
                   data-testid={`approve-export-detail-${detail.id}`}
                   onClick={() => onApprove(detail)}
                 >
-                  批准导出
+                  {t("exports.approve")}
                 </Button>
               </div>
             ) : null}
@@ -456,6 +470,7 @@ function ManifestCard({
   canPreview: boolean;
   manifestQuery: UseQueryResult<Schemas["ExportManifest"], Error>;
 }) {
+  const { t } = useI18n();
   const [previewCode, setPreviewCode] = useState<string | null>(null);
   const previewQuery = useQuery({
     queryKey: ["export-item-preview", projectId, exportId, previewCode],
@@ -501,9 +516,9 @@ function ManifestCard({
   };
 
   const itemColumns: TableProps<Schemas["ExportItem"]>["columns"] = [
-    { title: "目录编号", dataIndex: "code", key: "code", width: 150 },
+    { title: t("exports.col.code"), dataIndex: "code", key: "code", width: 150 },
     {
-      title: "名称",
+      title: t("exports.col.name"),
       dataIndex: "title",
       key: "title",
       render: (value: string, item) => (
@@ -516,12 +531,12 @@ function ManifestCard({
       ),
     },
     {
-      title: "状态",
+      title: t("exports.status"),
       dataIndex: "status",
       key: "status",
       width: 120,
       render: (status: Schemas["ExportItemStatus"], item) => {
-        const meta = exportItemStatusMeta(status);
+        const meta = exportItemStatusMeta(status, t);
         return (
           <Tag color={meta.color} data-testid={`export-item-status-${item.code}`}>
             {meta.label}
@@ -530,41 +545,41 @@ function ManifestCard({
       },
     },
     {
-      title: "草稿预览",
+      title: t("exports.col.preview"),
       key: "preview",
       render: (_value, item) => canPreview && item.status === "generated" ? (
         <Button size="small" data-testid={`preview-item-${item.code}`} onClick={() => setPreviewCode(item.code)}>
-          查看文本
+          {t("exports.view_text")}
         </Button>
       ) : null,
     },
     {
-      title: "原因 / 位置",
+      title: t("exports.col.reason"),
       key: "reason",
       render: (_value, item) => (
-        <Typography.Text data-testid={`export-item-reason-${item.code}`}>{itemReason(item)}</Typography.Text>
+        <Typography.Text data-testid={`export-item-reason-${item.code}`}>{itemReason(item, t)}</Typography.Text>
       ),
     },
   ];
 
   return (
-    <Card size="small" title="manifest 与目录项" data-testid="manifest-card">
+    <Card size="small" title={t("exports.manifest_title")} data-testid="manifest-card">
       {manifestQuery.isPending ? (
         <div data-testid="manifest-loading">
-          <Spin /> <Typography.Text type="secondary">加载 manifest…</Typography.Text>
+          <Spin /> <Typography.Text type="secondary">{t("exports.manifest_loading")}</Typography.Text>
         </div>
       ) : null}
 
       <ProblemAlert error={manifestQuery.error} />
-      <Modal open={previewCode !== null} onCancel={() => setPreviewCode(null)} footer={null} title="待批准底稿：文本预览" width={800}>
-        <Alert type="info" showIcon message="这是待复核的文本预览，版式和图像可能未展示；不能作为正式底稿。" />
+      <Modal open={previewCode !== null} onCancel={() => setPreviewCode(null)} footer={null} title={t("exports.preview_title")} width={800}>
+        <Alert type="info" showIcon message={t("exports.preview_notice")} />
         {previewQuery.isFetching ? <Spin /> : null}
         <ProblemAlert error={previewQuery.error} />
         {previewQuery.data ? (
           <div data-testid="export-preview-content">
             <Typography.Title level={5}>{previewQuery.data.title}</Typography.Title>
-            {previewQuery.data.truncated ? <Alert type="warning" message="内容过长，预览已截断。" /> : null}
-            {previewQuery.data.images_omitted ? <Alert type="warning" message="原文件包含图像，本预览不显示图像。" /> : null}
+            {previewQuery.data.truncated ? <Alert type="warning" message={t("exports.preview_truncated")} /> : null}
+            {previewQuery.data.images_omitted ? <Alert type="warning" message={t("exports.preview_images_omitted")} /> : null}
             <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{previewQuery.data.text}</Typography.Paragraph>
           </div>
         ) : null}
@@ -573,35 +588,35 @@ function ManifestCard({
       {manifest ? (
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
           <Descriptions size="small" column={2} data-testid="manifest-summary">
-            <Descriptions.Item label="manifest SHA-256">
+            <Descriptions.Item label={t("exports.manifest_sha")}>
               <Typography.Text code>{manifest.manifest_sha256}</Typography.Text>
             </Descriptions.Item>
-            <Descriptions.Item label="生成时间">{formatDateTime(manifest.generated_at)}</Descriptions.Item>
-            <Descriptions.Item label="模板">
+            <Descriptions.Item label={t("exports.created_at")}>{formatDateTime(manifest.generated_at)}</Descriptions.Item>
+            <Descriptions.Item label={t("exports.template")}>
               {manifest.template_code} v{manifest.template_version}
             </Descriptions.Item>
-            <Descriptions.Item label="规则集版本">
-              {formatRuleSetVersions(manifest.rule_set_versions)}
+            <Descriptions.Item label={t("exports.rule_set_versions")}>
+              {formatRuleSetVersions(manifest.rule_set_versions, t)}
             </Descriptions.Item>
-            <Descriptions.Item label="降级">
+            <Descriptions.Item label={t("exports.degrade")}>
               <DegradeBadge level={manifest.degraded_level} />
             </Descriptions.Item>
-            <Descriptions.Item label="文件数">{manifest.files.length}</Descriptions.Item>
+            <Descriptions.Item label={t("exports.file_count")}>{manifest.files.length}</Descriptions.Item>
           </Descriptions>
 
           <div data-testid="manifest-download">
             <Space wrap>
               <Button type="primary" data-testid="manifest-download-button" disabled={!manifest.download_url} onClick={() => void download()}>
-                下载底稿包
+                {t("exports.download")}
               </Button>
               <Typography.Text type="secondary" data-testid="manifest-download-countdown">
                 {!manifest.download_url
-                  ? "正式底稿需批准后由项目复核人下载"
+                  ? t("exports.download_needs_approval")
                   : remaining === null
-                    ? "下载地址准备中"
+                    ? t("exports.download_preparing")
                     : remaining > 0
-                    ? `下载地址剩余 ${remaining} 秒`
-                    : "下载地址已过期，点击下载将重新获取"}
+                    ? t("exports.download_remaining", { seconds: remaining })
+                    : t("exports.download_expired")}
               </Typography.Text>
             </Space>
           </div>
@@ -612,7 +627,7 @@ function ManifestCard({
               loading={manifestQuery.isFetching}
               onClick={() => void revalidate()}
             >
-              复验 manifest
+              {t("exports.revalidate")}
             </Button>
             {verification !== null ? (
               <Alert
@@ -621,8 +636,8 @@ function ManifestCard({
                 showIcon
                 message={
                   verification.mismatched === 0
-                    ? `复验完成：${verification.checked} 个目录项与 manifest 的 SHA-256 一致`
-                    : `复验完成：${verification.mismatched} 个目录项的 SHA-256 与 manifest 不一致`
+                    ? t("exports.revalidate_ok", { checked: verification.checked })
+                    : t("exports.revalidate_mismatch", { mismatched: verification.mismatched })
                 }
               />
             ) : null}
@@ -630,7 +645,7 @@ function ManifestCard({
 
           <div>
             <Typography.Title level={5} style={{ marginBottom: 8 }}>
-              目录项（按编号排序）
+              {t("exports.items_title")}
             </Typography.Title>
             <Table<Schemas["ExportItem"]>
               rowKey="code"
@@ -645,7 +660,7 @@ function ManifestCard({
 
           <div>
             <Typography.Title level={5} style={{ marginBottom: 8 }}>
-              manifest 文件
+              {t("exports.manifest_files_title")}
             </Typography.Title>
             <Table<Schemas["ExportManifestEntry"]>
               rowKey="path"
@@ -654,9 +669,9 @@ function ManifestCard({
               pagination={false}
               dataSource={manifest.files}
               columns={[
-                { title: "路径", dataIndex: "path", key: "path" },
+                { title: t("exports.col.path"), dataIndex: "path", key: "path" },
                 {
-                  title: "大小",
+                  title: t("exports.col.size"),
                   dataIndex: "bytes",
                   key: "bytes",
                   width: 120,
@@ -674,7 +689,7 @@ function ManifestCard({
           </div>
 
           <Typography.Text type="secondary" data-testid="manifest-project">
-            项目 {projectId}
+            {t("exports.project", { projectId })}
           </Typography.Text>
         </Space>
       ) : null}
@@ -705,6 +720,7 @@ function ApproveExportModal({
   exportRecord: Schemas["Export"];
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -730,7 +746,7 @@ function ApproveExportModal({
   const submit = () => {
     const trimmed = reason.trim();
     if (trimmed === "") {
-      setValidationError("请填写批准理由");
+      setValidationError(t("exports.approve_reason_required"));
       return;
     }
     setValidationError(null);
@@ -740,11 +756,11 @@ function ApproveExportModal({
   return (
     <Modal
       open
-      title="批准导出"
+      title={t("exports.approve_title")}
       onCancel={onClose}
       footer={[
         <Button key="cancel" onClick={onClose}>
-          取消
+          {t("exports.cancel")}
         </Button>,
         <Button
           key="submit"
@@ -753,7 +769,7 @@ function ApproveExportModal({
           data-testid="approve-export-submit"
           onClick={submit}
         >
-          确认批准
+          {t("exports.approve_submit")}
         </Button>,
       ]}
     >
@@ -762,17 +778,17 @@ function ApproveExportModal({
           <Alert
             type="warning"
             showIcon
-            message="批准后底稿包状态变为“已批准”，不能再修改。"
-            description={`模板：${exportRecord.template_code}`}
+            message={t("exports.approve_warning")}
+            description={t("exports.approve_template", { code: exportRecord.template_code })}
           />
 
           <label style={{ display: "block" }}>
-            <Typography.Text>批准理由（必填）</Typography.Text>
+            <Typography.Text>{t("exports.approve_reason_label")}</Typography.Text>
             <Input.TextArea
               data-testid="approve-export-reason"
               rows={3}
               value={reason}
-              placeholder="说明复核结论与批准依据"
+              placeholder={t("exports.approve_reason_placeholder")}
               onChange={(event) => setReason(event.target.value)}
             />
           </label>

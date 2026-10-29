@@ -25,7 +25,7 @@ export default function LoginCallbackPage() {
         const session = await completeOidcLogin(search);
         // The gateway remains authoritative for token signature and organisation membership.
         const response = await fetch("/api/v1/me", { headers: { Authorization: `Bearer ${session.accessToken}` }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) });
-        if (!response.ok) throw new Error("登录未获授权，请确认账号所属机构已配置。");
+        if (!response.ok) throw new Error(t("login.callback_denied"));
         return session;
       })();
     }

@@ -17,6 +17,7 @@ import type { TableProps } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { ProblemAlert } from "@/components";
+import { translate, useI18n, type Locale } from "@/i18n";
 
 export const TEMPLATES_QUERY_KEY = ["templates"] as const;
 
@@ -25,18 +26,19 @@ export const MAX_TEMPLATE_BYTES = 20 * 1024 * 1024;
 
 const DOCX_EXTENSION = ".docx";
 
+/** Message keys (not copy): render through `t()` so every display language works. */
 const KIND_LABELS: Record<Schemas["TemplateKind"], string> = {
-  sac_ipo: "中证协底稿",
-  cicpa_1323: "审计 1323",
-  kyb_ubo: "KYB 受益所有人",
-  generic_dd: "通用尽调",
-  custom: "机构自定义",
+  sac_ipo: "templates.kind_sac_ipo",
+  cicpa_1323: "templates.kind_cicpa_1323",
+  kyb_ubo: "templates.kind_kyb_ubo",
+  generic_dd: "templates.kind_generic_dd",
+  custom: "templates.kind_custom",
 };
 
 const STATUS_LABELS: Record<Schemas["Template"]["status"], string> = {
-  draft: "草稿（draft）",
-  validated: "已校验（validated）",
-  disabled: "已停用（disabled）",
+  draft: "templates.status_draft",
+  validated: "templates.status_validated",
+  disabled: "templates.status_disabled",
 };
 
 const STATUS_COLORS: Record<Schemas["Template"]["status"], string> = {
@@ -113,11 +115,12 @@ export function itemCodesFromPlaceholders(placeholders: string[]): string[] {
  */
 export function starterMapping(
   template: Pick<Schemas["Template"], "code" | "kind" | "name" | "placeholders">,
+  locale: Locale = "zh-CN",
 ): string {
   const codes = itemCodesFromPlaceholders(template.placeholders);
   const lines = [
-    `# 从内置模板 ${template.code} 的占位符生成的 mapping 起点`,
-    "# 字段说明见 services/agent/src/nexus_agent/templates/README.md；请补齐 title / source / when_missing / table。",
+    translate(locale, "templates.mapping_comment_generated", { code: template.code }),
+    translate(locale, "templates.mapping_comment_hint"),
     `code: ${yamlScalar(template.code)}`,
     `kind: ${yamlScalar(template.kind)}`,
     `name: ${yamlScalar(template.name)}`,
@@ -131,7 +134,7 @@ export function starterMapping(
     codes.forEach((code, index) => {
       lines.push(
         `  - code: ${yamlScalar(code)}`,
-        `    title: ${yamlScalar(`${code}（请补充标题）`)}`,
+        `    title: ${yamlScalar(translate(locale, "templates.mapping_item_title", { code }))}`,
         "    source: manual",
         "    when_missing: manual_required",
         `    sort_order: ${(index + 1) * 10}`,
@@ -143,8 +146,8 @@ export function starterMapping(
   return `${lines.join("\n")}\n`;
 }
 
-function downloadMapping(template: Schemas["Template"]): void {
-  const text = starterMapping(template);
+function downloadMapping(template: Schemas["Template"], locale: Locale = "zh-CN"): void {
+  const text = starterMapping(template, locale);
   const blob = new Blob([text], { type: "application/yaml;charset=utf-8" });
   const canUseObjectUrl = typeof URL.createObjectURL === "function";
   const href = canUseObjectUrl
@@ -175,14 +178,15 @@ function sanitizeFilename(name: string): string {
   return base || "template.docx";
 }
 
-async function readFileBytes(file: File): Promise<Uint8Array> {
+async function readFileBytes(file: File, locale: Locale): Promise<Uint8Array> {
   const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       if (reader.result instanceof ArrayBuffer) resolve(reader.result);
-      else reject(new Error("无法读取文件内容"));
+      else reject(new Error(translate(locale, "templates.error_read_file")));
     };
-    reader.onerror = () => reject(reader.error ?? new Error("无法读取文件内容"));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error(translate(locale, "templates.error_read_file")));
     reader.readAsArrayBuffer(file);
   });
   return new Uint8Array(buffer);
@@ -198,6 +202,7 @@ async function readFileBytes(file: File): Promise<Uint8Array> {
  */
 async function encodeTemplateMultipart(
   input: UploadInput,
+  locale: Locale,
 ): Promise<{ body: Uint8Array; contentType: string }> {
   const boundary = `----nexus-template-${Math.random().toString(16).slice(2)}`;
   const encoder = new TextEncoder();
@@ -209,7 +214,7 @@ async function encodeTemplateMultipart(
     `Content-Disposition: form-data; name="file"; filename="${sanitizeFilename(input.file.name)}"\r\n`,
   );
   text(`Content-Type: ${input.file.type || "application/octet-stream"}\r\n\r\n`);
-  chunks.push(await readFileBytes(input.file));
+  chunks.push(await readFileBytes(input.file, locale));
   text("\r\n");
 
   const fields = [
@@ -241,6 +246,7 @@ function UploadTemplateModal({
   onClose: () => void;
   onUploaded: () => void;
 }) {
+  const { t, locale } = useI18n();
   const [file, setFile] = useState<File | null>(null);
   const [mapping, setMapping] = useState("");
   const [code, setCode] = useState("");
@@ -251,7 +257,7 @@ function UploadTemplateModal({
 
   const upload = useMutation({
     mutationFn: async (input: UploadInput): Promise<Schemas["Template"]> => {
-      const { body, contentType } = await encodeTemplateMultipart(input);
+      const { body, contentType } = await encodeTemplateMultipart(input, locale);
       return unwrap(
         await api.POST("/templates", {
           body: {
@@ -298,7 +304,7 @@ function UploadTemplateModal({
     const next = event.target.files?.[0] ?? null;
     if (next && !isDocxFile(next.name)) {
       setFile(null);
-      setLocalError("仅支持 .docx 文件（.doc、.pdf 等格式不支持）");
+      setLocalError(t("templates.error_docx_only"));
       event.target.value = "";
       return;
     }
@@ -311,27 +317,27 @@ function UploadTemplateModal({
     setPlaceholderErrors([]);
 
     if (!file) {
-      if (!localError) setLocalError("请选择 docx 文件");
+      if (!localError) setLocalError(t("templates.error_file_required"));
       return;
     }
     if (!isDocxFile(file.name)) {
-      setLocalError("仅支持 .docx 文件（.doc、.pdf 等格式不支持）");
+      setLocalError(t("templates.error_docx_only"));
       return;
     }
     if (file.size > MAX_TEMPLATE_BYTES) {
-      setLocalError(`文件过大：${formatSize(file.size)}，最大支持 20 MiB`);
+      setLocalError(t("templates.error_too_large", { size: formatSize(file.size) }));
       return;
     }
     if (!mapping.trim()) {
-      setLocalError("请填写映射 YAML");
+      setLocalError(t("templates.error_mapping_required"));
       return;
     }
     if (!/^[a-z0-9_]{2,40}$/.test(code.trim())) {
-      setLocalError("code 只能使用小写字母、数字和下划线，长度 2–40");
+      setLocalError(t("templates.error_code_invalid"));
       return;
     }
     if (!name.trim() || name.trim().length > 200) {
-      setLocalError("请填写模板名称（最多 200 字）");
+      setLocalError(t("templates.error_name_required"));
       return;
     }
 
@@ -341,33 +347,34 @@ function UploadTemplateModal({
 
   return (
     <Modal
-      title="上传机构模板"
+      title={t("templates.modal_title")}
       open={open}
       onCancel={close}
       width={760}
       data-testid="template-upload-modal"
       footer={
         <Space>
-          <Button onClick={close}>取消</Button>
+          <Button onClick={close}>{t("templates.cancel")}</Button>
           <Button
             type="primary"
             onClick={submit}
             loading={upload.isPending}
             data-testid="template-upload-submit"
           >
-            上传并校验
+            {t("templates.upload_submit")}
           </Button>
         </Space>
       }
     >
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          模板为 docx（docxtpl 占位符 <Typography.Text code>{"{{ ... }}"}</Typography.Text>
-          ），映射为 YAML（目录编号 → 数据查询/规则 → 输出格式），单文件不超过 20 MiB。
+          {t("templates.intro_prefix")}
+          <Typography.Text code>{"{{ ... }}"}</Typography.Text>
+          {t("templates.intro_suffix")}
         </Typography.Paragraph>
 
         <div>
-          <Typography.Text strong>1. 选择 docx 文件</Typography.Text>
+          <Typography.Text strong>{t("templates.step_file")}</Typography.Text>
           <div style={{ marginTop: 8 }}>
             <input
               type="file"
@@ -378,13 +385,13 @@ function UploadTemplateModal({
           </div>
           {file ? (
             <Typography.Text type="secondary" data-testid="template-file-name">
-              已选择：{file.name}（{formatSize(file.size)}）
+              {t("templates.selected_file", { name: file.name, size: formatSize(file.size) })}
             </Typography.Text>
           ) : null}
         </div>
 
         <div>
-          <Typography.Text strong>2. 映射 YAML</Typography.Text>
+          <Typography.Text strong>{t("templates.step_mapping")}</Typography.Text>
           <Input.TextArea
             style={{ marginTop: 8 }}
             rows={10}
@@ -397,23 +404,23 @@ function UploadTemplateModal({
 
         <Space size="middle" wrap>
           <div>
-            <Typography.Text strong>3. 模板 code</Typography.Text>
+            <Typography.Text strong>{t("templates.step_code")}</Typography.Text>
             <Input
               style={{ marginTop: 8, width: 220 }}
               data-testid="template-code-input"
               value={code}
               onChange={(event) => setCode(event.target.value)}
-              placeholder="例如 org_dd_v2"
+              placeholder={t("templates.code_placeholder")}
             />
           </div>
           <div>
-            <Typography.Text strong>4. 模板名称</Typography.Text>
+            <Typography.Text strong>{t("templates.step_name")}</Typography.Text>
             <Input
               style={{ marginTop: 8, width: 320 }}
               data-testid="template-name-input"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="例如 本机构尽调报告模板"
+              placeholder={t("templates.name_placeholder")}
             />
           </div>
         </Space>
@@ -427,12 +434,14 @@ function UploadTemplateModal({
             data-testid="template-invalid"
             type="error"
             showIcon
-            message="模板定义校验未通过（TEMPLATE_INVALID）"
+            message={t("templates.invalid_title")}
             description={
               <ul data-testid="template-invalid-errors" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
                 {placeholderErrors.map((item, index) => (
                   <li key={`${item.placeholder}-${index}`} data-testid="template-error-item">
-                    <Typography.Text code>{item.placeholder}</Typography.Text>：{item.message}
+                    <Typography.Text code>{item.placeholder}</Typography.Text>
+                    {t("templates.error_item_separator")}
+                    {item.message}
                   </li>
                 ))}
               </ul>
@@ -448,6 +457,7 @@ function UploadTemplateModal({
 
 export default function TemplatesPage() {
   const queryClient = useQueryClient();
+  const { t, locale } = useI18n();
   const [uploading, setUploading] = useState(false);
 
   const list = useQuery({
@@ -468,7 +478,7 @@ export default function TemplatesPage() {
 
   const columns: TableProps<Schemas["Template"]>["columns"] = [
     {
-      title: "模板",
+      title: t("templates.col_template"),
       dataIndex: "name",
       render: (_, record) => (
         <div data-testid="template-row">
@@ -480,52 +490,52 @@ export default function TemplatesPage() {
       ),
     },
     {
-      title: "来源",
+      title: t("templates.col_source"),
       dataIndex: "is_builtin",
       render: (isBuiltin: boolean) =>
         isBuiltin ? (
           <Tag color="blue" data-testid="builtin-tag">
-            内置
+            {t("templates.tag_builtin")}
           </Tag>
         ) : (
           <Tag color="purple" data-testid="org-tag">
-            本机构
+            {t("templates.tag_org")}
           </Tag>
         ),
     },
     {
-      title: "类型",
+      title: t("templates.col_kind"),
       dataIndex: "kind",
-      render: (kind: Schemas["TemplateKind"]) => KIND_LABELS[kind] ?? kind,
+      render: (kind: Schemas["TemplateKind"]) => t(KIND_LABELS[kind] ?? kind),
     },
     {
-      title: "版本",
+      title: t("templates.col_version"),
       dataIndex: "version",
       render: (version: number) => <span data-testid="template-version">v{version}</span>,
     },
     {
-      title: "状态",
+      title: t("templates.col_status"),
       dataIndex: "status",
       render: (status: Schemas["Template"]["status"]) => (
         <Tag data-testid="template-status" color={STATUS_COLORS[status] ?? "default"}>
-          {STATUS_LABELS[status] ?? status}
+          {t(STATUS_LABELS[status] ?? status)}
         </Tag>
       ),
     },
     {
-      title: "占位符数",
+      title: t("templates.col_placeholders"),
       dataIndex: "placeholders",
       render: (placeholders: string[]) =>
         placeholders.length === 0 ? (
           <Tag color="warning" data-testid="no-placeholders">
-            无占位符
+            {t("templates.no_placeholders")}
           </Tag>
         ) : (
           <span data-testid="placeholder-count">{placeholders.length}</span>
         ),
     },
     {
-      title: "操作",
+      title: t("templates.col_actions"),
       key: "actions",
       render: (_, record) => (
         <Space>
@@ -533,20 +543,20 @@ export default function TemplatesPage() {
             <Button
               size="small"
               data-testid={`download-mapping-${record.code}`}
-              onClick={() => downloadMapping(record)}
+              onClick={() => downloadMapping(record, locale)}
             >
-              下载 mapping
+              {t("templates.download_mapping")}
             </Button>
           ) : (
             <Popconfirm
-              title="停用该模板？"
-              description="已导出的底稿包不受影响。"
-              okText="确认删除"
-              cancelText="取消"
+              title={t("templates.confirm_title")}
+              description={t("templates.confirm_desc")}
+              okText={t("templates.confirm_ok")}
+              cancelText={t("templates.cancel")}
               onConfirm={() => remove.mutate(record.id)}
             >
               <Button danger size="small" data-testid={`delete-template-${record.code}`}>
-                删除
+                {t("templates.delete")}
               </Button>
             </Popconfirm>
           )}
@@ -561,14 +571,12 @@ export default function TemplatesPage() {
         <Space style={{ width: "100%", justifyContent: "space-between" }}>
           <div>
             <Typography.Title level={3} style={{ margin: 0 }}>
-              底稿模板
+              {t("templates.title")}
             </Typography.Title>
-            <Typography.Text type="secondary">
-              内置 4 个模板对所有机构可用；本机构可上传自己的 docx + 映射 YAML。
-            </Typography.Text>
+            <Typography.Text type="secondary">{t("templates.subtitle")}</Typography.Text>
           </div>
           <Button type="primary" data-testid="upload-template-button" onClick={() => setUploading(true)}>
-            上传模板
+            {t("templates.upload")}
           </Button>
         </Space>
 

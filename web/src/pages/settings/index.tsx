@@ -27,6 +27,7 @@ import dayjs from "dayjs";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { useMe } from "@/api/hooks";
 import { ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
 import {
   parseThresholdOverrides,
   problemCode,
@@ -42,56 +43,65 @@ const AUDIT_PAGE_SIZE = 20;
 
 type AuditResult = Schemas["AuditLog"]["result"];
 
-const RESULT_META: Record<AuditResult, { label: string; color: string }> = {
-  ok: { label: "成功", color: "green" },
-  denied: { label: "拒绝", color: "red" },
-  error: { label: "错误", color: "orange" },
+const RESULT_META: Record<AuditResult, { labelKey: string; color: string }> = {
+  ok: { labelKey: "settings.audit_result_ok", color: "green" },
+  denied: { labelKey: "settings.audit_result_denied", color: "red" },
+  error: { labelKey: "settings.audit_result_error", color: "orange" },
 };
 
-const AUDIT_COLUMNS: TableProps<Schemas["AuditLog"]>["columns"] = [
-  {
-    title: "时间",
-    dataIndex: "created_at",
-    width: 180,
-    render: (value: string) => (
-      <span data-testid="audit-time">{dayjs(value).format("YYYY-MM-DD HH:mm:ss")}</span>
-    ),
-  },
-  { title: "操作人", dataIndex: "actor", width: 160 },
-  {
-    title: "动作",
-    dataIndex: "action",
-    render: (value: string) => <Typography.Text data-testid="audit-action">{value}</Typography.Text>,
-  },
-  {
-    title: "结果",
-    dataIndex: "result",
-    width: 100,
-    render: (value: AuditResult) => (
-      <Tag data-testid={`audit-result-${value}`} color={RESULT_META[value]?.color ?? "default"}>
-        {RESULT_META[value]?.label ?? value}
-      </Tag>
-    ),
-  },
-  {
-    title: "trace_id",
-    dataIndex: "trace_id",
-    render: (value: string | null) =>
-      value === null || value === "" ? (
-        <Typography.Text type="secondary">—</Typography.Text>
-      ) : (
-        <Typography.Text code>{value}</Typography.Text>
+/** Column headers are UI copy, so the table is built per render with the active translator. */
+function auditColumns(t: ReturnType<typeof useI18n>["t"]): TableProps<Schemas["AuditLog"]>["columns"] {
+  return [
+    {
+      title: t("settings.col_time"),
+      dataIndex: "created_at",
+      width: 180,
+      render: (value: string) => (
+        <span data-testid="audit-time">{dayjs(value).format("YYYY-MM-DD HH:mm:ss")}</span>
       ),
-  },
-];
+    },
+    { title: t("settings.col_actor"), dataIndex: "actor", width: 160 },
+    {
+      title: t("settings.col_action"),
+      dataIndex: "action",
+      render: (value: string) => (
+        <Typography.Text data-testid="audit-action">{value}</Typography.Text>
+      ),
+    },
+    {
+      title: t("settings.col_result"),
+      dataIndex: "result",
+      width: 100,
+      render: (value: AuditResult) => {
+        const meta = RESULT_META[value];
+        return (
+          <Tag data-testid={`audit-result-${value}`} color={meta?.color ?? "default"}>
+            {meta ? t(meta.labelKey) : value}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: "trace_id",
+      dataIndex: "trace_id",
+      render: (value: string | null) =>
+        value === null || value === "" ? (
+          <Typography.Text type="secondary">—</Typography.Text>
+        ) : (
+          <Typography.Text code>{value}</Typography.Text>
+        ),
+    },
+  ];
+}
 
 function ForbiddenPage() {
+  const { t } = useI18n();
   return (
     <div data-testid="settings-forbidden" style={{ maxWidth: 720, margin: "0 auto" }}>
       <Result
         status="403"
-        title="403 无权限"
-        subTitle="只有机构管理员（org_admin）可以查看机构设置与审计日志。"
+        title={t("settings.forbidden_title")}
+        subTitle={t("settings.forbidden_subtitle")}
       />
       <div style={{ textAlign: "center" }}>
         <Typography.Text data-testid="settings-forbidden-code" code>
@@ -104,12 +114,13 @@ function ForbiddenPage() {
 
 /** Page entry point: role gate before any settings/audit request is issued. */
 export default function SettingsPage() {
+  const { t } = useI18n();
   const me = useMe();
 
   if (me.isPending) {
     return (
       <div data-testid="settings-loading">
-        <Spin /> <Typography.Text type="secondary">加载用户信息…</Typography.Text>
+        <Spin /> <Typography.Text type="secondary">{t("settings.loading_user")}</Typography.Text>
       </div>
     );
   }
@@ -128,6 +139,7 @@ export default function SettingsPage() {
 }
 
 function AdminSettingsPage() {
+  const { t } = useI18n();
   const settingsQuery = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
     queryFn: async (): Promise<Schemas["OrgSettings"]> =>
@@ -145,16 +157,14 @@ function AdminSettingsPage() {
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
         <div>
           <Typography.Title level={3} style={{ marginBottom: 4 }}>
-            机构设置
+            {t("settings.title")}
           </Typography.Title>
-          <Typography.Text type="secondary">
-            管理本机构的私有资料策略、规则阈值与审计日志。所有变更都需要填写理由。
-          </Typography.Text>
+          <Typography.Text type="secondary">{t("settings.subtitle")}</Typography.Text>
         </div>
 
         {settingsQuery.isPending ? (
           <div data-testid="settings-data-loading">
-            <Spin /> <Typography.Text type="secondary">加载机构策略…</Typography.Text>
+            <Spin /> <Typography.Text type="secondary">{t("settings.loading_policy")}</Typography.Text>
           </div>
         ) : null}
 
@@ -170,6 +180,7 @@ function AdminSettingsPage() {
 
 function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
   const queryClient = useQueryClient();
+  const { t, locale } = useI18n();
   const [allowCloud, setAllowCloud] = useState(settings.allow_cloud_llm_for_private);
   const [retention, setRetention] = useState(String(settings.private_retention_days));
   const [thresholdText, setThresholdText] = useState(
@@ -219,8 +230,8 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
     setRetentionError(null);
     setThresholdError(null);
 
-    const parsedRetention = validateRetentionDays(retention);
-    const parsedThreshold = parseThresholdOverrides(thresholdText);
+    const parsedRetention = validateRetentionDays(retention, locale);
+    const parsedThreshold = parseThresholdOverrides(thresholdText, locale);
     const trimmedReason = reason.trim();
     let invalid = false;
 
@@ -233,7 +244,7 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
       invalid = true;
     }
     if (trimmedReason === "") {
-      setReasonError("请填写变更理由（会写入审计日志）");
+      setReasonError(t("settings.reason_required"));
       invalid = true;
     }
     if (invalid || !parsedRetention.ok || !parsedThreshold.ok) return;
@@ -248,23 +259,23 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
 
   return (
     <div data-testid="settings-form">
-      <Card size="small" title="机构策略">
+      <Card size="small" title={t("settings.policy_card")}>
         <Space direction="vertical" size="large" style={{ width: "100%" }}>
           <div>
             <Space align="center" size="middle">
-              <Typography.Text strong>允许私有资料使用云端模型</Typography.Text>
+              <Typography.Text strong>{t("settings.cloud_label")}</Typography.Text>
               <Switch
                 data-testid="cloud-toggle"
-                aria-label="允许私有资料使用云端模型"
+                aria-label={t("settings.cloud_label")}
                 checked={allowCloud}
                 onChange={onCloudChange}
               />
-              <Tag color={allowCloud ? "red" : "green"}>{allowCloud ? "已开启" : "已关闭（推荐）"}</Tag>
+              <Tag color={allowCloud ? "red" : "green"}>
+                {allowCloud ? t("settings.cloud_on") : t("settings.cloud_off")}
+              </Tag>
             </Space>
             <div style={{ marginTop: 4 }}>
-              <Typography.Text type="secondary">
-                关闭时私有资料片段只会路由到本机模型；开启后才会发送给云端模型厂商。
-              </Typography.Text>
+              <Typography.Text type="secondary">{t("settings.cloud_hint")}</Typography.Text>
             </div>
           </div>
 
@@ -272,16 +283,16 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
             data-testid="cloud-risk-warning"
             type="warning"
             showIcon
-            message="开启云端模型会让数据离开本机"
-            description="私有资料包含未公开的申报底稿与客户资料。开启此开关前必须获得机构合规批准；每次开关变更都会写入审计日志。"
+            message={t("settings.cloud_warning_title")}
+            description={t("settings.cloud_warning_desc")}
           />
 
           <div>
-            <Typography.Text strong>私有资料保留期（天）</Typography.Text>
+            <Typography.Text strong>{t("settings.retention_label")}</Typography.Text>
             <div style={{ marginTop: 4 }}>
               <Input
                 data-testid="retention-input"
-                aria-label="私有资料保留期（天）"
+                aria-label={t("settings.retention_label")}
                 type="number"
                 min={RETENTION_MIN_DAYS}
                 max={RETENTION_MAX_DAYS}
@@ -290,7 +301,10 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
                 style={{ width: 180 }}
               />
               <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                允许 {RETENTION_MIN_DAYS}–{RETENTION_MAX_DAYS} 天，到期后物理删除私有资料。
+                {t("settings.retention_hint", {
+                  min: RETENTION_MIN_DAYS,
+                  max: RETENTION_MAX_DAYS,
+                })}
               </Typography.Text>
             </div>
             {retentionError !== null ? (
@@ -305,17 +319,17 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
           </div>
 
           <div>
-            <Typography.Text strong>规则阈值覆盖（JSON）</Typography.Text>
+            <Typography.Text strong>{t("settings.threshold_label")}</Typography.Text>
             <div style={{ marginTop: 4 }}>
               <Typography.Text type="secondary">
-                结构：
+                {t("settings.threshold_hint_prefix")}
                 <Typography.Text code>{'{"CN-01": {"min_ratio": "0.05"}}'}</Typography.Text>
-                ；参数值必须是字符串，保存前会做格式与结构校验。
+                {t("settings.threshold_hint_suffix")}
               </Typography.Text>
             </div>
             <Input.TextArea
               data-testid="threshold-editor"
-              aria-label="规则阈值覆盖 JSON"
+              aria-label={t("settings.threshold_aria")}
               value={thresholdText}
               onChange={(event) => setThresholdText(event.target.value)}
               rows={8}
@@ -327,7 +341,7 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
                 data-testid="threshold-error"
                 type="error"
                 showIcon
-                message="阈值覆盖校验失败"
+                message={t("settings.threshold_error_title")}
                 description={thresholdError}
                 style={{ marginTop: 8 }}
               />
@@ -335,16 +349,16 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
           </div>
 
           <div>
-            <Typography.Text strong>变更理由</Typography.Text>
+            <Typography.Text strong>{t("settings.reason_label")}</Typography.Text>
             <Input.TextArea
               data-testid="change-reason"
-              aria-label="变更理由"
+              aria-label={t("settings.reason_label")}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               rows={3}
               maxLength={1000}
               showCount
-              placeholder="说明为什么修改机构策略（必填，写入审计日志）"
+              placeholder={t("settings.reason_placeholder")}
               style={{ marginTop: 8 }}
             />
             {reasonError !== null ? (
@@ -360,7 +374,12 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
 
           {save.isError ? <ProblemAlert error={save.error} /> : null}
           {save.isSuccess ? (
-            <Alert data-testid="settings-save-success" type="success" showIcon message="机构策略已保存" />
+            <Alert
+              data-testid="settings-save-success"
+              type="success"
+              showIcon
+              message={t("settings.save_success")}
+            />
           ) : null}
 
           <Button
@@ -369,23 +388,23 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
             loading={save.isPending}
             onClick={submit}
           >
-            保存变更
+            {t("settings.save")}
           </Button>
         </Space>
       </Card>
 
       <Modal
         open={confirmOpen}
-        title="允许私有资料使用云端模型？"
+        title={t("settings.confirm_title")}
         destroyOnHidden
         onCancel={() => setConfirmOpen(false)}
         footer={
           <Space>
             <Button data-testid="cloud-confirm-cancel" onClick={() => setConfirmOpen(false)}>
-              取消
+              {t("settings.cancel")}
             </Button>
             <Button data-testid="cloud-confirm-ok" danger onClick={confirmCloud}>
-              我已知悉，确认开启
+              {t("settings.confirm_ok")}
             </Button>
           </Space>
         }
@@ -393,8 +412,8 @@ function PolicyForm({ settings }: { settings: Schemas["OrgSettings"] }) {
         <Alert
           type="error"
           showIcon
-          message="数据会离开本机"
-          description="开启后，私有资料片段会发送到云端模型厂商的服务器，无法再撤回已发送的内容。请确认已获得机构合规批准。"
+          message={t("settings.confirm_warning_title")}
+          description={t("settings.confirm_warning_desc")}
         />
       </Modal>
     </div>
@@ -411,6 +430,7 @@ type AuditFilters = {
 const EMPTY_FILTERS: AuditFilters = { action: "", result: "", from: "", to: "" };
 
 function AuditLogSection() {
+  const { t } = useI18n();
   const [actionDraft, setActionDraft] = useState("");
   const [resultDraft, setResultDraft] = useState<"" | AuditResult>("");
   const [fromDraft, setFromDraft] = useState("");
@@ -465,13 +485,13 @@ function AuditLogSection() {
     <Card
       data-testid="settings-audit-section"
       size="small"
-      title="审计日志"
+      title={t("settings.audit_title")}
       extra={
         <Space>
           <Typography.Text data-testid="audit-total" type="secondary">
-            共 {total} 条
+            {t("settings.audit_total", { total })}
           </Typography.Text>
-          <Tag color="default">只读</Tag>
+          <Tag color="default">{t("settings.audit_readonly_tag")}</Tag>
         </Space>
       }
     >
@@ -480,44 +500,44 @@ function AuditLogSection() {
           data-testid="audit-readonly"
           type="info"
           showIcon
-          message="审计日志只读，不可编辑、不可删除。"
-          description="系统按 created_at 倒序保存关键操作，任何用户都没有删除入口。"
+          message={t("settings.audit_readonly_title")}
+          description={t("settings.audit_readonly_desc")}
         />
 
         <Space wrap size="middle" align="end">
           <label style={{ display: "block" }}>
-            <Typography.Text>动作</Typography.Text>
+            <Typography.Text>{t("settings.filter_action")}</Typography.Text>
             <Input
               data-testid="audit-action-filter"
-              aria-label="按动作筛选"
+              aria-label={t("settings.filter_action_aria")}
               value={actionDraft}
               onChange={(event) => setActionDraft(event.target.value)}
-              placeholder="例如 allow_cloud_llm_for_private"
+              placeholder={t("settings.filter_action_placeholder")}
               style={{ display: "block", width: 300, marginTop: 4 }}
             />
           </label>
 
           <label style={{ display: "block" }}>
-            <Typography.Text>结果</Typography.Text>
+            <Typography.Text>{t("settings.filter_result")}</Typography.Text>
             <select
               data-testid="audit-result-filter"
-              aria-label="按结果筛选"
+              aria-label={t("settings.filter_result_aria")}
               value={resultDraft}
               onChange={(event) => setResultDraft(event.target.value as "" | AuditResult)}
               style={{ display: "block", width: 150, marginTop: 4, padding: "4px 8px" }}
             >
-              <option value="">全部结果</option>
-              <option value="ok">成功</option>
-              <option value="denied">拒绝</option>
-              <option value="error">错误</option>
+              <option value="">{t("settings.filter_result_all")}</option>
+              <option value="ok">{t("settings.audit_result_ok")}</option>
+              <option value="denied">{t("settings.audit_result_denied")}</option>
+              <option value="error">{t("settings.audit_result_error")}</option>
             </select>
           </label>
 
           <label style={{ display: "block" }}>
-            <Typography.Text>开始时间</Typography.Text>
+            <Typography.Text>{t("settings.filter_from")}</Typography.Text>
             <Input
               data-testid="audit-from-filter"
-              aria-label="开始时间"
+              aria-label={t("settings.filter_from")}
               type="datetime-local"
               value={fromDraft}
               onChange={(event) => setFromDraft(event.target.value)}
@@ -526,10 +546,10 @@ function AuditLogSection() {
           </label>
 
           <label style={{ display: "block" }}>
-            <Typography.Text>结束时间</Typography.Text>
+            <Typography.Text>{t("settings.filter_to")}</Typography.Text>
             <Input
               data-testid="audit-to-filter"
-              aria-label="结束时间"
+              aria-label={t("settings.filter_to")}
               type="datetime-local"
               value={toDraft}
               onChange={(event) => setToDraft(event.target.value)}
@@ -539,10 +559,10 @@ function AuditLogSection() {
 
           <Space>
             <Button data-testid="audit-filter-apply" onClick={applyFilters}>
-              筛选
+              {t("settings.filter_apply")}
             </Button>
             <Button data-testid="audit-filter-reset" onClick={resetFilters}>
-              重置
+              {t("settings.filter_reset")}
             </Button>
           </Space>
         </Space>
@@ -553,10 +573,10 @@ function AuditLogSection() {
           data-testid="audit-table"
           rowKey="id"
           size="small"
-          columns={AUDIT_COLUMNS}
+          columns={auditColumns(t)}
           dataSource={auditQuery.data?.items ?? []}
           loading={auditQuery.isPending || auditQuery.isFetching}
-          locale={{ emptyText: "暂无审计日志" }}
+          locale={{ emptyText: t("settings.audit_empty") }}
           pagination={{
             current: page,
             pageSize: AUDIT_PAGE_SIZE,

@@ -32,17 +32,25 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { DegradeBadge, ProblemAlert } from "@/components";
+import { translate, useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/messages";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Fixed answer the backend returns (200, not 404) when nothing is verifiable. */
+/**
+ * Fixed answer the backend returns (200, not 404) when nothing is verifiable.
+ * This is server-owned content and is deliberately not translated: the page
+ * compares it with `message.content` to detect the no-evidence answer.
+ */
 export const NO_EVIDENCE_ANSWER = "在本项目资料中未找到依据";
 
-const FALLBACK_QUESTIONS = [
-  "这家客户和发行人是什么关系？",
-  "发行人有哪些主要股东和实际控制人？",
-  "报告期内有哪些关联交易？",
-];
+/** Translator shape accepted by the helpers below (matches `useI18n().t`). */
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+/** zh-CN fallback keeps the exported helpers usable outside a provider. */
+const zhTranslate: Translate = (key, vars) => translate("zh-CN", key, vars);
+
+const FALLBACK_QUESTIONS: MessageKey[] = ["qa.fallback_q1", "qa.fallback_q2", "qa.fallback_q3"];
 
 type QaSession = Schemas["QaSession"];
 type QaMessage = Schemas["QaMessage"];
@@ -84,10 +92,13 @@ export function groupCitationBadges(sentences: string[], citations: QaCitation[]
 }
 
 /** Derive starter questions from the latest rule coverage (no extra endpoint). */
-export function suggestedQuestions(run: Schemas["RuleRunSummary"] | undefined): string[] {
+export function suggestedQuestions(
+  run: Schemas["RuleRunSummary"] | undefined,
+  t: Translate = zhTranslate,
+): string[] {
   const coverage = run?.coverage ?? [];
-  const fromCoverage = coverage.slice(0, 4).map((rule) => `关于「${rule.title}」，本项目资料里有哪些依据？`);
-  const merged = [...fromCoverage, ...FALLBACK_QUESTIONS];
+  const fromCoverage = coverage.slice(0, 4).map((rule) => t("qa.suggest_from_rule", { title: rule.title }));
+  const merged = [...fromCoverage, ...FALLBACK_QUESTIONS.map((key) => t(key))];
   return Array.from(new Set(merged)).slice(0, 6);
 }
 
@@ -119,9 +130,9 @@ function mergeMessages(current: QaMessage[] | undefined, incoming: QaMessage[]):
   return merged;
 }
 
-function degradeReason(level: number): string | null {
-  if (level === 1) return "reranker: 精排服务熔断，已降级为 RRF 融合（L1）";
-  if (level >= 2) return `系统当前处于 L${level} 降级`;
+function degradeReason(level: number, t: Translate): string | null {
+  if (level === 1) return t("qa.degrade_reranker");
+  if (level >= 2) return t("qa.degrade_level", { level });
   return null;
 }
 
@@ -129,6 +140,7 @@ type AskVariables = { question: string; sessionId: string | null };
 type AskResult = { sessionId: string; created: QaSession | null; messages: QaMessage[] };
 
 export default function QaPage() {
+  const { t, locale } = useI18n();
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
   const validProject = UUID_RE.test(projectId);
@@ -178,7 +190,7 @@ export default function QaPage() {
   });
 
   const messages = messagesQuery.data ?? [];
-  const suggestions = useMemo(() => suggestedQuestions(ruleRunQuery.data), [ruleRunQuery.data]);
+  const suggestions = useMemo(() => suggestedQuestions(ruleRunQuery.data, t), [ruleRunQuery.data, t]);
 
   const askMutation = useMutation({
     mutationFn: async ({ question: text, sessionId }: AskVariables): Promise<AskResult> => {
@@ -224,7 +236,9 @@ export default function QaPage() {
 
   const newSessionMutation = useMutation({
     mutationFn: async (): Promise<QaSession> => {
-      const body: Schemas["QaSessionCreate"] = { title: flagId !== null ? "针对核查提示的问答" : "新会话" };
+      const body: Schemas["QaSessionCreate"] = {
+        title: flagId !== null ? t("qa.session_title_flag") : t("qa.session_title_new"),
+      };
       if (flagId !== null) body.flag_id = flagId;
       return unwrap(
         await api.POST("/projects/{project_id}/qa/sessions", {
@@ -252,7 +266,7 @@ export default function QaPage() {
   };
 
   if (!validProject) {
-    return <Alert data-testid="qa-invalid-project" type="warning" showIcon message="无效的项目 ID" />;
+    return <Alert data-testid="qa-invalid-project" type="warning" showIcon message={t("qa.invalid_project")} />;
   }
 
   return (
@@ -261,16 +275,16 @@ export default function QaPage() {
         <div>
           <Space wrap align="center">
             <Typography.Title level={3} style={{ margin: 0 }}>
-              案件内问答
+              {t("qa.title")}
             </Typography.Title>
             {flagId !== null ? (
               <Tag data-testid="qa-flag-context" color="geekblue">
-                关联核查提示 {flagId.slice(0, 8)}
+                {t("qa.flag_context", { id: flagId.slice(0, 8) })}
               </Tag>
             ) : null}
           </Space>
           <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 0 }}>
-            只在本项目文档与事实范围内检索；回答中的每条依据都可以跳到原文页码。
+            {t("qa.subtitle")}
           </Typography.Paragraph>
         </div>
 
@@ -278,7 +292,7 @@ export default function QaPage() {
           <Card
             data-testid="qa-session-panel"
             size="small"
-            title="会话"
+            title={t("qa.sessions")}
             style={{ width: 300, flex: "0 0 300px" }}
             extra={
               <Button
@@ -287,13 +301,13 @@ export default function QaPage() {
                 loading={newSessionMutation.isPending}
                 onClick={() => newSessionMutation.mutate()}
               >
-                新会话
+                {t("qa.new_session")}
               </Button>
             }
           >
             {sessionsQuery.isPending ? (
               <div data-testid="qa-sessions-loading">
-                <Spin /> <Typography.Text type="secondary">加载会话…</Typography.Text>
+                <Spin /> <Typography.Text type="secondary">{t("qa.sessions_loading")}</Typography.Text>
               </div>
             ) : null}
 
@@ -305,7 +319,7 @@ export default function QaPage() {
               <Empty
                 data-testid="qa-sessions-empty"
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="还没有会话"
+                description={t("qa.sessions_empty")}
               />
             ) : null}
 
@@ -332,10 +346,10 @@ export default function QaPage() {
                         fontWeight: session.id === activeSessionId ? 600 : 400,
                       }}
                     >
-                      <div>{session.title || "未命名会话"}</div>
+                      <div>{session.title || t("qa.session_untitled")}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {new Date(session.created_at).toLocaleString("zh-CN")}
-                        {session.flag_id ? " · 核查提示会话" : ""}
+                        {new Date(session.created_at).toLocaleString(locale)}
+                        {session.flag_id ? t("qa.flag_session_suffix") : ""}
                       </Typography.Text>
                     </div>
                   </List.Item>
@@ -347,7 +361,7 @@ export default function QaPage() {
           <Card data-testid="qa-conversation" size="small" style={{ flex: "1 1 auto", minWidth: 0 }}>
             {messagesQuery.isPending && activeSessionId !== null ? (
               <div data-testid="qa-messages-loading">
-                <Spin /> <Typography.Text type="secondary">加载对话…</Typography.Text>
+                <Spin /> <Typography.Text type="secondary">{t("qa.messages_loading")}</Typography.Text>
               </div>
             ) : null}
 
@@ -382,8 +396,8 @@ export default function QaPage() {
                   type="warning"
                   showIcon
                   style={{ marginTop: 16 }}
-                  message="私有资料需要本地模型"
-                  description="本项目包含私有资料，只能由本地模型回答；当前本地模型不可用（L4）。请稍后重试，或联系管理员启用本地模型。"
+                  message={t("qa.local_model_title")}
+                  description={t("qa.local_model_desc")}
                 />
               ) : (
                 <div style={{ marginTop: 16 }}>
@@ -398,7 +412,7 @@ export default function QaPage() {
                   data-testid="qa-question-input"
                   autoSize={{ minRows: 2, maxRows: 5 }}
                   maxLength={2000}
-                  placeholder="问一个关于本项目资料的问题，例如：这家客户和发行人是什么关系？"
+                  placeholder={t("qa.question_placeholder")}
                   value={question}
                   onChange={(event) => setQuestion(event.target.value)}
                   onPressEnter={(event) => {
@@ -415,7 +429,7 @@ export default function QaPage() {
                   loading={askMutation.isPending}
                   disabled={question.trim() === ""}
                 >
-                  提问
+                  {t("qa.ask")}
                 </Button>
               </Space.Compact>
             </form>
@@ -428,11 +442,12 @@ export default function QaPage() {
 
 function UserMessage({ message }: { message: QaMessage }) {
   const { token } = theme.useToken();
+  const { t } = useI18n();
   return (
     <div data-testid={`qa-message-${message.id}`} style={{ display: "flex", justifyContent: "flex-end" }}>
       <div style={{ maxWidth: "80%", background: token.colorPrimaryBg, borderRadius: 8, padding: "8px 12px" }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          我
+          {t("qa.you")}
         </Typography.Text>
         <div style={{ whiteSpace: "pre-wrap" }}>{message.content}</div>
       </div>
@@ -442,8 +457,9 @@ function UserMessage({ message }: { message: QaMessage }) {
 
 function AssistantMessage({ projectId, message }: { projectId: string; message: QaMessage }) {
   const { token } = theme.useToken();
+  const { t } = useI18n();
   const noEvidence = message.content.trim() === NO_EVIDENCE_ANSWER;
-  const reason = degradeReason(message.degraded_level);
+  const reason = degradeReason(message.degraded_level, t);
   const linkedEntities = message.linked_entities ?? [];
 
   return (
@@ -461,7 +477,7 @@ function AssistantMessage({ projectId, message }: { projectId: string; message: 
             items={[
               {
                 key: "rewritten",
-                label: "改写后的问题",
+                label: t("qa.rewritten_query"),
                 children: (
                   <Typography.Paragraph data-testid="qa-rewritten-text" style={{ marginBottom: 0 }}>
                     {message.rewritten_query}
@@ -479,7 +495,7 @@ function AssistantMessage({ projectId, message }: { projectId: string; message: 
           type="info"
           showIcon
           message={NO_EVIDENCE_ANSWER}
-          description="本项目资料中没有找到可以逐字校验的依据。可以试试换个问法，例如补充公司全称、时间范围或具体文件类型。"
+          description={t("qa.no_evidence_desc")}
         />
       ) : (
         <div data-testid="qa-answer-content" style={{
@@ -500,7 +516,7 @@ function AssistantMessage({ projectId, message }: { projectId: string; message: 
       {linkedEntities.length > 0 ? (
         <div data-testid="qa-linked-entities" style={{ marginTop: 8 }}>
           <Space size={[8, 4]} wrap>
-            <Typography.Text type="secondary">链接到的实体：</Typography.Text>
+            <Typography.Text type="secondary">{t("qa.linked_entities")}</Typography.Text>
             {linkedEntities.map((entity) => (
               <Link
                 key={entity.id}
@@ -520,8 +536,8 @@ function AssistantMessage({ projectId, message }: { projectId: string; message: 
           type="warning"
           showIcon
           style={{ marginTop: 8 }}
-          message={`有 ${message.dropped_sentences} 句未通过引用校验，未显示`}
-          description="这些句子没有找到可逐字核对的原文依据，已从回答中移除。"
+          message={t("qa.dropped_sentences", { count: message.dropped_sentences })}
+          description={t("qa.dropped_desc")}
         />
       ) : null}
 
@@ -541,6 +557,7 @@ function AnswerBody({
   content: string;
   citations: QaCitation[];
 }) {
+  const { t } = useI18n();
   const sentences = splitSentences(content);
   if (sentences.length === 0) return <>{content}</>;
   const badges = groupCitationBadges(sentences, citations);
@@ -555,9 +572,10 @@ function AnswerBody({
               <Link
                 data-testid={`qa-citation-badge-${citationIndex}`}
                 to={citationHref(projectId, citations[citationIndex])}
-                title={`${citations[citationIndex].document_title ?? "文档"} 第 ${citationPage(
-                  citations[citationIndex],
-                )} 页`}
+                title={t("qa.citation_tooltip", {
+                  title: citations[citationIndex].document_title ?? t("qa.document_fallback"),
+                  page: citationPage(citations[citationIndex]),
+                })}
               >
                 [{citationIndex + 1}]
               </Link>
@@ -570,11 +588,12 @@ function AnswerBody({
 }
 
 function CitationList({ projectId, citations }: { projectId: string; citations: QaCitation[] }) {
+  const { t } = useI18n();
   return (
     <Card
       data-testid="qa-citations"
       size="small"
-      title={`引用（${citations.length}）`}
+      title={t("qa.citations_title", { count: citations.length })}
       style={{ marginTop: 12 }}
     >
       <List
@@ -585,7 +604,11 @@ function CitationList({ projectId, citations }: { projectId: string; citations: 
             <Space direction="vertical" size={2} style={{ width: "100%" }}>
               <Space wrap size={4}>
                 <Link data-testid={`qa-citation-${index}`} to={citationHref(projectId, citation)}>
-                  [{index + 1}] {citation.document_title ?? "文档"} · 第 {citationPage(citation)} 页
+                  {t("qa.citation_item", {
+                    index: index + 1,
+                    title: citation.document_title ?? t("qa.document_fallback"),
+                    page: citationPage(citation),
+                  })}
                 </Link>
               </Space>
               <Typography.Text type="secondary">“{citation.quote}”</Typography.Text>
@@ -610,19 +633,20 @@ function RecommendedQuestions({
   hasSession: boolean;
   onPick: (question: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div data-testid="qa-recommendations">
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={hasSession ? "这个会话还没有提问，可以试试这些问题" : "还没有会话，可以从这些问题开始"}
+        description={hasSession ? t("qa.recommend_has_session") : t("qa.recommend_no_session")}
       />
       {loading ? (
         <div data-testid="qa-recommendations-loading">
-          <Spin /> <Typography.Text type="secondary">根据规则覆盖率准备推荐问题…</Typography.Text>
+          <Spin /> <Typography.Text type="secondary">{t("qa.recommend_loading")}</Typography.Text>
         </div>
       ) : (
         <Space direction="vertical" size="small" style={{ width: "100%" }}>
-          <Typography.Text type="secondary">推荐问题（来自本项目规则覆盖率）</Typography.Text>
+          <Typography.Text type="secondary">{t("qa.recommend_title")}</Typography.Text>
           {suggestions.map((suggestion) => (
             <Button
               key={suggestion}

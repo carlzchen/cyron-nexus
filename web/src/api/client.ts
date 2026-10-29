@@ -1,4 +1,5 @@
 /** Typed API client (planner-owned). Types come from contracts/ts/api.d.ts (make contracts). */
+import { translateCurrent } from "@/i18n";
 import { clearOidcSession, isOidcMode, readOidcSession, refreshOidcSession, saveOidcSession, type OidcSession } from "./oidc";
 import createClient, { type Middleware } from "openapi-fetch";
 import type { components, paths } from "@contracts/api";
@@ -22,7 +23,7 @@ const authMiddleware: Middleware = {
         const refreshed = await refreshOidcSession();
         if (!refreshed) {
           const active = readOidcSession();
-          if (active && (active.idToken !== session.idToken || active.accessToken !== session.accessToken)) throw new Error("登录状态已变更，请重试。");
+          if (active && (active.idToken !== session.idToken || active.accessToken !== session.accessToken)) throw new Error(translateCurrent("api.session_changed"));
           auth.clear();
           if (!location.pathname.startsWith("/login")) location.assign("/login");
           return request;

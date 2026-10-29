@@ -1,4 +1,5 @@
 import type { Schemas } from "@/api/client";
+import { translate, type Locale } from "@/i18n";
 
 /** Contract range for `OrgSettings.private_retention_days`. */
 export const RETENTION_MIN_DAYS = 1;
@@ -22,11 +23,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * V8 reports `JSON.parse` failures as "… in JSON at position N (line L column C)".
  * Older engines only include the offset, so derive the line/column ourselves.
  */
-function positionToLineColumn(text: string, position: number): string {
+function positionToLineColumn(text: string, position: number, locale: Locale): string {
   const before = text.slice(0, Math.min(Math.max(position, 0), text.length));
   const lines = before.split("\n");
   const column = (lines[lines.length - 1] ?? "").length + 1;
-  return `第 ${lines.length} 行第 ${column} 列`;
+  return translate(locale, "settings.error.location", { line: lines.length, column });
 }
 
 /**
@@ -53,23 +54,32 @@ function unexpectedTokenPosition(text: string, message: string): number | null {
   return position <= text.length ? position : null;
 }
 
-export function jsonErrorLocation(text: string, error: unknown): string | null {
+export function jsonErrorLocation(
+  text: string,
+  error: unknown,
+  locale: Locale = "zh-CN",
+): string | null {
   if (!(error instanceof SyntaxError)) return null;
 
   const message = error.message;
   const lineColumn = /line\s+(\d+)\s+column\s+(\d+)/i.exec(message);
-  if (lineColumn !== null) return `第 ${lineColumn[1]} 行第 ${lineColumn[2]} 列`;
+  if (lineColumn !== null) {
+    return translate(locale, "settings.error.location", {
+      line: lineColumn[1],
+      column: lineColumn[2],
+    });
+  }
 
   const positionMatch = /position\s+(\d+)/i.exec(message);
   if (positionMatch !== null) {
     const position = Number(positionMatch[1]);
     if (Number.isFinite(position) && position >= 0) {
-      return positionToLineColumn(text, position);
+      return positionToLineColumn(text, position, locale);
     }
   }
 
   const recovered = unexpectedTokenPosition(text, message);
-  return recovered === null ? null : positionToLineColumn(text, recovered);
+  return recovered === null ? null : positionToLineColumn(text, recovered, locale);
 }
 
 /**
@@ -79,7 +89,10 @@ export function jsonErrorLocation(text: string, error: unknown): string | null {
  * numeric values are allowed even when the threshold is a number, so invalid
  * shapes are rejected before the PATCH is sent.
  */
-export function parseThresholdOverrides(text: string): ThresholdParseResult {
+export function parseThresholdOverrides(
+  text: string,
+  locale: Locale = "zh-CN",
+): ThresholdParseResult {
   const trimmed = text.trim();
   if (trimmed === "") return { ok: true, value: {} };
 
@@ -87,25 +100,28 @@ export function parseThresholdOverrides(text: string): ThresholdParseResult {
   try {
     parsed = JSON.parse(trimmed);
   } catch (error) {
-    const location = jsonErrorLocation(trimmed, error);
+    const location = jsonErrorLocation(trimmed, error, locale);
     const detail = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
-      message: location === null ? `JSON 格式错误：${detail}` : `JSON 格式错误（${location}）：${detail}`,
+      message:
+        location === null
+          ? translate(locale, "settings.error.json", { detail })
+          : translate(locale, "settings.error.json_with_location", { location, detail }),
     };
   }
 
   if (!isPlainObject(parsed)) {
-    return {
-      ok: false,
-      message: '阈值覆盖必须是 JSON 对象，例如 {"CN-01": {"min_ratio": "0.05"}}',
-    };
+    return { ok: false, message: translate(locale, "settings.error.threshold_object") };
   }
 
   const value: ThresholdOverrides = {};
   for (const [ruleId, params] of Object.entries(parsed)) {
     if (!isPlainObject(params)) {
-      return { ok: false, message: `${ruleId} 必须是一个对象，例如 {"min_ratio": "0.05"}` };
+      return {
+        ok: false,
+        message: translate(locale, "settings.error.threshold_rule_object", { ruleId }),
+      };
     }
 
     const ruleParams: Record<string, string> = {};
@@ -113,7 +129,7 @@ export function parseThresholdOverrides(text: string): ThresholdParseResult {
       if (typeof rawValue !== "string") {
         return {
           ok: false,
-          message: `${ruleId}.${key} 的值必须是字符串（合约要求阈值以字符串表示）`,
+          message: translate(locale, "settings.error.threshold_string", { ruleId, key }),
         };
       }
       ruleParams[key] = rawValue;
@@ -125,17 +141,29 @@ export function parseThresholdOverrides(text: string): ThresholdParseResult {
 }
 
 /** Validate the 1–3650 day retention window before the form is submitted. */
-export function validateRetentionDays(raw: string): RetentionParseResult {
+export function validateRetentionDays(
+  raw: string,
+  locale: Locale = "zh-CN",
+): RetentionParseResult {
   const trimmed = raw.trim();
-  if (trimmed === "") return { ok: false, message: "请填写私有资料保留期" };
-  if (!/^\d+$/.test(trimmed)) return { ok: false, message: "保留期必须是整数天数" };
+  if (trimmed === "") {
+    return { ok: false, message: translate(locale, "settings.error.retention_required") };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, message: translate(locale, "settings.error.retention_integer") };
+  }
 
   const value = Number(trimmed);
-  if (!Number.isSafeInteger(value)) return { ok: false, message: "保留期必须是整数天数" };
+  if (!Number.isSafeInteger(value)) {
+    return { ok: false, message: translate(locale, "settings.error.retention_integer") };
+  }
   if (value < RETENTION_MIN_DAYS || value > RETENTION_MAX_DAYS) {
     return {
       ok: false,
-      message: `保留期必须在 ${RETENTION_MIN_DAYS}–${RETENTION_MAX_DAYS} 天之间`,
+      message: translate(locale, "settings.error.retention_range", {
+        min: RETENTION_MIN_DAYS,
+        max: RETENTION_MAX_DAYS,
+      }),
     };
   }
 

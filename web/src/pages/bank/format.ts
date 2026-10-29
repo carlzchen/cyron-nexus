@@ -1,18 +1,23 @@
 import type { Schemas } from "@/api/client";
+import type { MessageKey } from "@/i18n/messages";
 
 type BankColumnMapping = Schemas["BankColumnMapping"];
 type BankImportStatus = Schemas["BankImportStatus"];
 
-export const IMPORT_STATUS_META: Record<BankImportStatus, { label: string; color: string }> = {
-  proposed: { label: "待确认", color: "gold" },
-  confirmed: { label: "已确认", color: "blue" },
-  imported: { label: "已导入", color: "success" },
-  failed: { label: "导入失败", color: "error" },
+/** Translator shape accepted by the helpers below (matches `useI18n().t`). */
+export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+/** Status labels are message keys; the tag is translated at render time. */
+export const IMPORT_STATUS_META: Record<BankImportStatus, { labelKey: MessageKey; color: string }> = {
+  proposed: { labelKey: "bank.status_proposed", color: "gold" },
+  confirmed: { labelKey: "bank.status_confirmed", color: "blue" },
+  imported: { labelKey: "bank.status_imported", color: "success" },
+  failed: { labelKey: "bank.status_failed", color: "error" },
 };
 
-export const DIRECTION_LABELS: Record<Schemas["BankTransaction"]["direction"], string> = {
-  in: "收入",
-  out: "支出",
+export const DIRECTION_LABELS: Record<Schemas["BankTransaction"]["direction"], MessageKey> = {
+  in: "bank.direction_in",
+  out: "bank.direction_out",
 };
 
 /** Unified fields shown in the column-mapping confirmation form. */
@@ -28,20 +33,20 @@ export type MappingFieldKey =
 
 export type MappingField = {
   key: MappingFieldKey;
-  label: string;
+  labelKey: MessageKey;
   /** Required on its own; direction_expr is required unless debit+credit are both set. */
   required: boolean;
 };
 
 export const MAPPING_FIELDS: MappingField[] = [
-  { key: "txn_at", label: "交易日期时间", required: true },
-  { key: "amount", label: "金额", required: true },
-  { key: "direction_expr", label: "方向（表达式，或填写下方借方/贷方两列）", required: false },
-  { key: "counterparty_name", label: "对手方名称", required: true },
-  { key: "balance", label: "余额", required: false },
-  { key: "summary", label: "摘要", required: false },
-  { key: "counterparty_account", label: "对手方账号", required: false },
-  { key: "currency", label: "币种", required: false },
+  { key: "txn_at", labelKey: "bank.field_txn_at", required: true },
+  { key: "amount", labelKey: "bank.field_amount", required: true },
+  { key: "direction_expr", labelKey: "bank.field_direction_expr", required: false },
+  { key: "counterparty_name", labelKey: "bank.field_counterparty_name", required: true },
+  { key: "balance", labelKey: "bank.field_balance", required: false },
+  { key: "summary", labelKey: "bank.field_summary", required: false },
+  { key: "counterparty_account", labelKey: "bank.field_counterparty_account", required: false },
+  { key: "currency", labelKey: "bank.field_currency", required: false },
 ];
 
 const DECIMAL_RE = /^([+-]?)(\d+)(?:\.(\d*))?$/;
@@ -96,10 +101,10 @@ export function formatAmount(value: string): string {
  * mistakenly returns a full card number in `account_last4`, the extra digits
  * never reach the DOM (US-24 AC1 / T44 AC4).
  */
-export function formatAccount(last4: string | null | undefined): string {
+export function formatAccount(last4: string | null | undefined, t: Translate): string {
   const compact = (last4 ?? "").replace(/\s+/g, "");
   if (compact === "") return "—";
-  return `尾号 ${compact.slice(-4)}`;
+  return t("bank.account_last4", { last4: compact.slice(-4) });
 }
 
 /** Extract the four-digit echo of an account number typed into the form. */
@@ -127,14 +132,14 @@ function hasValue(value: string | undefined): boolean {
 export function missingRequiredMapping(
   columns: Record<string, string>,
   debitCredit: { debit: string; credit: string },
-): string[] {
-  const missing: string[] = [];
-  if (!hasValue(columns.txn_at)) missing.push("交易日期时间（txn_at）");
-  if (!hasValue(columns.amount)) missing.push("金额（amount）");
+): MessageKey[] {
+  const missing: MessageKey[] = [];
+  if (!hasValue(columns.txn_at)) missing.push("bank.missing_txn_at");
+  if (!hasValue(columns.amount)) missing.push("bank.missing_amount");
   const directionMapped =
     hasValue(columns.direction_expr) || (hasValue(debitCredit.debit) && hasValue(debitCredit.credit));
-  if (!directionMapped) missing.push("方向（direction_expr，或借方/贷方两列）");
-  if (!hasValue(columns.counterparty_name)) missing.push("对手方名称（counterparty_name）");
+  if (!directionMapped) missing.push("bank.missing_direction");
+  if (!hasValue(columns.counterparty_name)) missing.push("bank.missing_counterparty_name");
   return missing;
 }
 
@@ -168,11 +173,11 @@ export function buildMapping(
   return mapping;
 }
 
-export function counterpartyLabel(txn: Schemas["BankTransaction"]): string {
+export function counterpartyLabel(txn: Schemas["BankTransaction"], t: Translate): string {
   const parts: string[] = [];
   if (txn.counterparty_name) parts.push(txn.counterparty_name);
   else if (txn.counterparty_entity) parts.push(txn.counterparty_entity.name);
-  if (txn.counterparty_last4) parts.push(formatAccount(txn.counterparty_last4));
+  if (txn.counterparty_last4) parts.push(formatAccount(txn.counterparty_last4, t));
   return parts.length > 0 ? parts.join(" · ") : "—";
 }
 

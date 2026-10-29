@@ -20,6 +20,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { useMe } from "@/api/hooks";
 import { ProblemAlert } from "@/components";
+import { useI18n } from "@/i18n";
 import {
   compareRatioDesc,
   controlTypeColor,
@@ -32,19 +33,10 @@ import {
   missingLayers,
   normalizeUscc,
   pathStepLabel,
+  providerLabel,
 } from "./format";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const PROVIDER_LABELS: Record<Schemas["PathStep"]["provider"], string> = {
-  document: "文档披露",
-  qcc_mcp: "企查查",
-  tianyancha_mcp: "天眼查",
-  akshare: "AKShare",
-  gleif: "GLEIF",
-  fixture: "测试数据",
-  review: "人工复核",
-};
 
 function problemCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
@@ -80,6 +72,7 @@ export default function KybPage() {
 }
 
 function KybCreateForm() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const me = useMe();
   const [uscc, setUscc] = useState("");
@@ -105,13 +98,13 @@ function KybCreateForm() {
 
     const normalized = normalizeUscc(uscc);
     if (!isUsccFormatValid(normalized)) {
-      setUsccError("统一社会信用代码格式不正确：应为 18 位（数字或大写字母，不含 I/O/S/V/Z）");
+      setUsccError(t("kyb.uscc_invalid"));
       return;
     }
     setUsccError(null);
 
     if (groupId === undefined) {
-      setFormError("请选择项目组");
+      setFormError(t("kyb.group_required"));
       return;
     }
     setFormError(null);
@@ -128,10 +121,10 @@ function KybCreateForm() {
     <Space direction="vertical" size="large" style={{ width: "100%" }}>
       <div>
         <Typography.Title level={3} style={{ marginBottom: 4 }}>
-          新建 KYB 项目
+          {t("kyb.create_title")}
         </Typography.Title>
         <Typography.Text type="secondary">
-          输入企业统一社会信用代码，系统自动补全股权链并计算受益所有人。
+          {t("kyb.create_subtitle")}
         </Typography.Text>
       </div>
 
@@ -143,14 +136,14 @@ function KybCreateForm() {
                 data-testid="kyb-project-exists"
                 type="warning"
                 showIcon
-                message="该企业已有 KYB 项目"
+                message={t("kyb.exists_title")}
                 description={
                   existingProjectId ? (
                     <Link to={`/kyb/${existingProjectId}`} data-testid="kyb-existing-link">
-                      打开已有项目
+                      {t("kyb.open_existing")}
                     </Link>
                   ) : (
-                    "如需查看，请联系项目负责人把自己加入项目组。"
+                    t("kyb.exists_hint")
                   )
                 }
               />
@@ -158,14 +151,14 @@ function KybCreateForm() {
             <ProblemAlert error={isProjectExists ? undefined : create.error} />
 
             <div>
-              <Typography.Text strong>1. 统一社会信用代码</Typography.Text>
+              <Typography.Text strong>{t("kyb.uscc_label")}</Typography.Text>
               <Input
                 data-testid="kyb-uscc"
                 style={{ marginTop: 8 }}
                 value={uscc}
                 maxLength={18}
                 autoComplete="off"
-                placeholder="18 位统一社会信用代码"
+                placeholder={t("kyb.uscc_placeholder")}
                 onChange={(event) => {
                   setUscc(event.target.value);
                   setUsccError(null);
@@ -184,12 +177,12 @@ function KybCreateForm() {
             </div>
 
             <div>
-              <Typography.Text strong>2. 选择项目组</Typography.Text>
+              <Typography.Text strong>{t("kyb.group_label")}</Typography.Text>
               <div style={{ marginTop: 8 }}>
                 {me.isPending ? (
-                  <Typography.Text type="secondary">加载项目组…</Typography.Text>
+                  <Typography.Text type="secondary">{t("kyb.groups_loading")}</Typography.Text>
                 ) : groups.length === 0 ? (
-                  <Typography.Text type="secondary">当前用户没有可用的项目组</Typography.Text>
+                  <Typography.Text type="secondary">{t("kyb.no_groups")}</Typography.Text>
                 ) : (
                   <Radio.Group value={groupId} onChange={(event) => setGroupId(event.target.value as string)}>
                     <Space wrap>
@@ -206,25 +199,25 @@ function KybCreateForm() {
             </div>
 
             <div>
-              <Typography.Text strong>3. 企业名称（可选）</Typography.Text>
+              <Typography.Text strong>{t("kyb.company_label")}</Typography.Text>
               <Input
                 data-testid="kyb-company-name"
                 style={{ marginTop: 8 }}
                 value={companyName}
                 maxLength={300}
-                placeholder="工商名称，补全前显示用"
+                placeholder={t("kyb.company_placeholder")}
                 onChange={(event) => setCompanyName(event.target.value)}
               />
             </div>
 
             <div>
-              <Typography.Text strong>4. 项目名称（可选）</Typography.Text>
+              <Typography.Text strong>{t("kyb.title_label")}</Typography.Text>
               <Input
                 data-testid="kyb-title"
                 style={{ marginTop: 8 }}
                 value={title}
                 maxLength={200}
-                placeholder="缺省为企业名称"
+                placeholder={t("kyb.title_placeholder")}
                 onChange={(event) => setTitle(event.target.value)}
               />
             </div>
@@ -239,7 +232,7 @@ function KybCreateForm() {
               data-testid="kyb-create-submit"
               loading={create.isPending}
             >
-              创建并计算受益所有人
+              {t("kyb.create_submit")}
             </Button>
           </Space>
         </form>
@@ -249,6 +242,7 @@ function KybCreateForm() {
 }
 
 function UboView({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const validProject = UUID_RE.test(projectId);
   const [expandedKeys, setExpandedKeys] = useState<readonly Key[]>([]);
   const [latest, setLatest] = useState<Schemas["UboComputation"] | null>(null);
@@ -333,14 +327,14 @@ function UboView({ projectId }: { projectId: string }) {
   const unidentified = useMemo(() => items.filter((item) => isZeroRatio(item.ratio)), [items]);
 
   const computedAt = latest
-    ? "刚刚"
+    ? t("kyb.just_now")
     : pageQuery.data?.computed_at
       ? dayjs(pageQuery.data.computed_at).format("YYYY-MM-DD HH:mm:ss")
       : "—";
 
   const columns: TableProps<Schemas["UboResult"]>["columns"] = [
     {
-      title: "姓名",
+      title: t("kyb.col.name"),
       dataIndex: "person_name",
       render: (_value, record) => (
         <Space direction="vertical" size={2}>
@@ -358,7 +352,7 @@ function UboView({ projectId }: { projectId: string }) {
           </span>
           {record.person_entity_id ? null : (
             <Typography.Text type="secondary" data-testid={`kyb-pending-id-${record.id}`}>
-              待客户提供证件信息
+              {t("kyb.pending_id")}
             </Typography.Text>
           )}
           {record.missing_note ? (
@@ -368,7 +362,7 @@ function UboView({ projectId }: { projectId: string }) {
       ),
     },
     {
-      title: "合计持股",
+      title: t("kyb.col.ratio"),
       dataIndex: "ratio",
       align: "right",
       render: (value: string, record) => (
@@ -376,19 +370,23 @@ function UboView({ projectId }: { projectId: string }) {
       ),
     },
     {
-      title: "控制方式",
+      title: t("kyb.col.control"),
       dataIndex: "control_type",
       render: (value: Schemas["UboControlType"], record) => (
         <Tag color={controlTypeColor(value)} data-testid={`kyb-control-${record.id}`}>
-          {controlTypeLabel(value)}
+          {controlTypeLabel(value, t)}
         </Tag>
       ),
     },
     {
-      title: "状态",
+      title: t("kyb.col.status"),
       key: "status",
       render: (_value, record) =>
-        record.incomplete ? <Tag color="warning">路径不完整</Tag> : <Tag color="success">完整</Tag>,
+        record.incomplete ? (
+          <Tag color="warning">{t("kyb.path_incomplete")}</Tag>
+        ) : (
+          <Tag color="success">{t("kyb.path_complete")}</Tag>
+        ),
     },
   ];
 
@@ -397,46 +395,46 @@ function UboView({ projectId }: { projectId: string }) {
       <Space style={{ width: "100%", justifyContent: "space-between" }} wrap>
         <div>
           <Typography.Title level={3} style={{ marginBottom: 4 }}>
-            受益所有人
+            {t("kyb.title")}
           </Typography.Title>
           <Typography.Text type="secondary">
-            按穿透持股比例倒序；同一自然人按路径相乘后求和，≥25% 或存在实际控制的列为受益所有人。
+            {t("kyb.subtitle")}
           </Typography.Text>
         </div>
         <Space>
           <Link to="/kyb" data-testid="kyb-new-project-link">
-            新建 KYB 项目
+            {t("kyb.new_project")}
           </Link>
           <Button data-testid="kyb-recompute" loading={recompute.isPending} disabled={!project || processing || canRetry || !!project.status_reason?.includes("私有资料已更新")} onClick={() => recompute.mutate()}>
-            重新计算
+            {t("kyb.recompute")}
           </Button>
         </Space>
       </Space>
 
       {!validProject ? (
-        <Alert data-testid="kyb-invalid-project" type="warning" showIcon message="无效的项目 ID" />
+        <Alert data-testid="kyb-invalid-project" type="warning" showIcon message={t("kyb.invalid_project")} />
       ) : null}
 
       {projectQuery.isError ? <ProblemAlert error={projectQuery.error} /> : null}
       {project?.status_reason?.includes("私有资料已更新") ? (
         <Alert data-testid="kyb-private-pending" type="warning" showIcon
-          message="私有资料已更新，需重新核对规则和关系图"
-          description="抽取完成不代表图谱和核查结论已更新，请复核项目后再使用结果。" />
+          message={t("kyb.private_pending_title")}
+          description={t("kyb.private_pending_desc")} />
       ) : null}
       {processing ? (
         <Alert data-testid="kyb-processing" type="info" showIcon
-          message="正在查询工商资料并计算受益所有人" description="处理完成后页面会自动更新。" />
+          message={t("kyb.processing_title")} description={t("kyb.processing_desc")} />
       ) : null}
       {canRetry ? (
-        <Alert data-testid="kyb-retry" type="warning" showIcon message="项目处理尚未完成"
-          description={project?.status_reason || "请重新启动项目处理。"}
-          action={<Button loading={startRun.isPending} onClick={() => startRun.mutate()}>重新启动</Button>} />
+        <Alert data-testid="kyb-retry" type="warning" showIcon message={t("kyb.retry_title")}
+          description={project?.status_reason || t("kyb.retry_desc")}
+          action={<Button loading={startRun.isPending} onClick={() => startRun.mutate()}>{t("kyb.restart")}</Button>} />
       ) : null}
       {startRun.isError ? <ProblemAlert error={startRun.error} /> : null}
 
       {validProject && pageQuery.isPending ? (
         <div data-testid="kyb-loading">
-          <Spin /> <Typography.Text type="secondary">加载受益所有人…</Typography.Text>
+          <Spin /> <Typography.Text type="secondary">{t("kyb.loading")}</Typography.Text>
         </div>
       ) : null}
 
@@ -448,7 +446,7 @@ function UboView({ projectId }: { projectId: string }) {
             data-testid="kyb-recompute-running"
             type="warning"
             showIcon
-            message="受益所有人计算正在进行，请稍后重试"
+            message={t("kyb.recompute_running")}
           />
         ) : (
           <ProblemAlert error={recompute.error} />
@@ -462,13 +460,15 @@ function UboView({ projectId }: { projectId: string }) {
               data-testid="kyb-incomplete"
               type="warning"
               showIcon
-              message="股权链中断，结论不完整"
+              message={t("kyb.incomplete_title")}
               description={
                 layers.length > 0 ? (
-                  <div data-testid="kyb-missing-layers">缺失层：{layers.join("；")}</div>
+                  <div data-testid="kyb-missing-layers">
+                    {t("kyb.missing_layers", { layers: layers.join(t("kyb.missing_layers_separator")) })}
+                  </div>
                 ) : (
                   <div data-testid="kyb-missing-layers">
-                    部分持股层的数据未能获取，已算出的受益所有人仍照常列出。
+                    {t("kyb.missing_layers_fallback")}
                   </div>
                 )
               }
@@ -480,7 +480,7 @@ function UboView({ projectId }: { projectId: string }) {
               data-testid="kyb-cycles"
               type="warning"
               showIcon
-              message="存在交叉持股，比例为近似值"
+              message={t("kyb.cycles")}
             />
           ) : null}
 
@@ -488,20 +488,20 @@ function UboView({ projectId }: { projectId: string }) {
             <Space direction="vertical" size="middle" style={{ width: "100%" }}>
               <Space wrap size="large">
                 <Typography.Text strong data-testid="kyb-identified-count">
-                  识别出 {identified.length} 名受益所有人
+                  {t("kyb.identified_count", { count: identified.length })}
                 </Typography.Text>
                 {unidentified.length > 0 ? (
                   <Typography.Text type="secondary" data-testid="kyb-unrecognized">
-                    未识别 {unidentified.length} 人（比例为 0%，未列入受益所有人清单）
+                    {t("kyb.unrecognized", { count: unidentified.length })}
                   </Typography.Text>
                 ) : null}
                 <Typography.Text type="secondary" data-testid="kyb-computed-at">
-                  最近计算：{computedAt}
+                  {t("kyb.computed_at", { time: computedAt })}
                 </Typography.Text>
               </Space>
 
               {identified.length === 0 ? (
-                <Empty data-testid="kyb-empty" description="暂未识别出受益所有人" />
+                <Empty data-testid="kyb-empty" description={t("kyb.empty")} />
               ) : (
                 <Table<Schemas["UboResult"]>
                   rowKey="id"
@@ -524,7 +524,7 @@ function UboView({ projectId }: { projectId: string }) {
                         data-testid={`kyb-expand-${record.id}`}
                         onClick={(event) => onExpand(record, event)}
                       >
-                        {expanded ? "收起路径" : "展开路径"}
+                        {expanded ? t("kyb.collapse_path") : t("kyb.expand_path")}
                       </Button>
                     ),
                   }}
@@ -539,22 +539,23 @@ function UboView({ projectId }: { projectId: string }) {
 }
 
 function PathPanel({ record }: { record: Schemas["UboResult"] }) {
+  const { t } = useI18n();
   return (
     <div data-testid={`kyb-path-${record.id}`} style={{ padding: "4px 8px" }}>
       {record.path.length === 0 ? (
-        <Typography.Text data-testid={`kyb-path-direct-${record.id}`}>直接持股</Typography.Text>
+        <Typography.Text data-testid={`kyb-path-direct-${record.id}`}>{t("kyb.direct_holding")}</Typography.Text>
       ) : (
         <Space direction="vertical" size={6} style={{ width: "100%" }}>
           <Typography.Text data-testid={`kyb-path-chain-${record.id}`}>
-            {formatUboPath(record.path)}
+            {formatUboPath(record.path, t)}
           </Typography.Text>
           <ol style={{ margin: 0, paddingLeft: 20 }}>
             {record.path.map((step, index) => (
               <li key={`${record.id}-step-${index}`} data-testid={`kyb-path-step-${record.id}-${index}`}>
-                {step.src_ref.name} —{pathStepLabel(step)}→ {step.dst_ref.name}
+                {step.src_ref.name} —{pathStepLabel(step, t)}→ {step.dst_ref.name}
                 <Typography.Text type="secondary">
                   {" "}
-                  （来源：{PROVIDER_LABELS[step.provider] ?? step.provider}）
+                  {t("kyb.path_source", { provider: providerLabel(step.provider, t) })}
                 </Typography.Text>
               </li>
             ))}

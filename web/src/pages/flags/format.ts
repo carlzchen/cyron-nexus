@@ -1,4 +1,5 @@
 import type { Schemas } from "@/api/client";
+import { translate } from "@/i18n";
 
 const SEVERITY_ORDER: Record<Schemas["Severity"], number> = {
   high: 0,
@@ -7,23 +8,19 @@ const SEVERITY_ORDER: Record<Schemas["Severity"], number> = {
   info: 3,
 };
 
-const SEVERITY_META: Record<Schemas["Severity"], { label: string; color: string }> = {
-  high: { label: "高", color: "red" },
-  medium: { label: "中", color: "orange" },
-  low: { label: "低", color: "gold" },
-  info: { label: "提示", color: "default" },
+const SEVERITY_COLOR: Record<Schemas["Severity"], string> = {
+  high: "red",
+  medium: "orange",
+  low: "gold",
+  info: "default",
 };
 
 export function severityRank(severity: Schemas["Severity"]): number {
   return SEVERITY_ORDER[severity] ?? 99;
 }
 
-export function severityLabel(severity: Schemas["Severity"]): string {
-  return SEVERITY_META[severity]?.label ?? severity;
-}
-
 export function severityColor(severity: Schemas["Severity"]): string {
-  return SEVERITY_META[severity]?.color ?? "default";
+  return SEVERITY_COLOR[severity] ?? "default";
 }
 
 /**
@@ -56,28 +53,33 @@ export function formatRatioPercent(value: unknown): string | null {
   return `${sign}${integer || "0"}${decimals ? `.${decimals}` : ""}`;
 }
 
-const REL_LABELS: Record<Schemas["RelType"], string> = {
-  HOLDS: "持股",
-  DIRECTOR_OF: "董事",
-  SUPERVISOR_OF: "监事",
-  EXECUTIVE_OF: "高管",
-  LEGAL_REP_OF: "法定代表人",
-  CUSTOMER_OF: "客户",
-  SUPPLIER_OF: "供应商",
-  ACTS_IN_CONCERT: "一致行动",
-  VOTING_PROXY: "表决权委托",
-  FAMILY_OF: "亲属",
-  CONTROLS: "控制",
-  SAME_ADDRESS: "同地址",
-  SAME_CONTACT: "同联系方式",
-  POSSIBLY_SAME_PERSON: "疑似同一人",
-  POSSIBLY_SAME_COMPANY: "疑似同一公司",
-  SAME_PERSON: "同一人",
-  SAME_COMPANY: "同一公司",
+// Relation labels are shared with the graph page, so both surfaces use the same wording.
+const REL_KEYS: Record<Schemas["RelType"], string> = {
+  HOLDS: "graph.rel.HOLDS",
+  DIRECTOR_OF: "graph.rel.DIRECTOR_OF",
+  SUPERVISOR_OF: "graph.rel.SUPERVISOR_OF",
+  EXECUTIVE_OF: "graph.rel.EXECUTIVE_OF",
+  LEGAL_REP_OF: "graph.rel.LEGAL_REP_OF",
+  CUSTOMER_OF: "graph.rel.CUSTOMER_OF",
+  SUPPLIER_OF: "graph.rel.SUPPLIER_OF",
+  ACTS_IN_CONCERT: "graph.rel.ACTS_IN_CONCERT",
+  VOTING_PROXY: "graph.rel.VOTING_PROXY",
+  FAMILY_OF: "graph.rel.FAMILY_OF",
+  CONTROLS: "graph.rel.CONTROLS",
+  SAME_ADDRESS: "graph.rel.SAME_ADDRESS",
+  SAME_CONTACT: "graph.rel.SAME_CONTACT",
+  POSSIBLY_SAME_PERSON: "graph.rel.POSSIBLY_SAME_PERSON",
+  POSSIBLY_SAME_COMPANY: "graph.rel.POSSIBLY_SAME_COMPANY",
+  SAME_PERSON: "graph.rel.SAME_PERSON",
+  SAME_COMPANY: "graph.rel.SAME_COMPANY",
 };
 
-export function pathStepLabel(step: Schemas["PathStep"]): string {
-  const label = REL_LABELS[step.rel_type] ?? step.rel_type;
+type Translator = (key: string) => string;
+
+const defaultTranslator: Translator = (key) => translate("zh-CN", key);
+
+export function pathStepLabel(step: Schemas["PathStep"], t: Translator = defaultTranslator): string {
+  const label = t(REL_KEYS[step.rel_type] ?? step.rel_type);
   if (step.rel_type !== "HOLDS") return label;
 
   const ratio = formatRatioPercent(step.props?.ratio);
@@ -88,11 +90,11 @@ export function pathStepLabel(step: Schemas["PathStep"]): string {
  * Render a graph path as chained text, e.g. "甲 —持股 35%→ 乙 —董事→ 丙".
  * Each step contributes " —<relation>→ <destination>".
  */
-export function formatPath(steps: Schemas["PathStep"][]): string {
+export function formatPath(steps: Schemas["PathStep"][], t: Translator = defaultTranslator): string {
   if (steps.length === 0) return "";
   let text = steps[0].src_ref.name;
   for (const step of steps) {
-    text += ` —${pathStepLabel(step)}→ ${step.dst_ref.name}`;
+    text += ` —${pathStepLabel(step, t)}→ ${step.dst_ref.name}`;
   }
   return text;
 }

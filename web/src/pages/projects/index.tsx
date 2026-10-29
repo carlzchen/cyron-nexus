@@ -11,6 +11,7 @@ import {
   Table,
   Tag,
   Typography,
+  theme,
 } from "antd";
 import type { TableProps } from "antd";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -60,6 +61,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
 
   const groups = me.data?.groups ?? [];
   const { t } = useI18n();
+  const { token } = theme.useToken();
   const error = problemOf(create.error);
   const isProjectExists = error.code === "PROJECT_EXISTS";
 
@@ -166,7 +168,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
                         justifyContent: "space-between",
                         gap: 12,
                         padding: "8px 0",
-                        borderBottom: "1px solid #f0f0f0",
+                        borderBottom: `1px solid ${token.colorBorderSecondary}`,
                       }}
                     >
                       <div>

@@ -1,3 +1,19 @@
+import { domain as documents } from "./domains/documents";
+import { domain as facts } from "./domains/facts";
+import { domain as graph } from "./domains/graph";
+import { domain as overview } from "./domains/overview";
+import { domain as candidates } from "./domains/candidates";
+import { domain as uploads } from "./domains/uploads";
+import { domain as bank } from "./domains/bank";
+import { domain as qa } from "./domains/qa";
+import { domain as exports } from "./domains/exports";
+import { domain as report } from "./domains/report";
+import { domain as settings } from "./domains/settings";
+import { domain as system } from "./domains/system";
+import { domain as templates } from "./domains/templates";
+import { domain as evaluation } from "./domains/eval";
+import { domain as kyb } from "./domains/kyb";
+
 /**
  * UI copy for the three display languages (zh-CN is the source of truth).
  *
@@ -5,7 +21,7 @@
  * any future locale. Server-owned content (project titles, rule titles, evidence quotes) is data,
  * not UI copy, and is never translated here.
  */
-export const zhCN = {
+const baseZhCN = {
   // ---- shell / navigation
   "nav.projects": "项目列表",
   "nav.kyb": "KYB 核查",
@@ -68,6 +84,17 @@ export const zhCN = {
   "login.back": "返回登录页",
   "login.progress": "正在完成登录…",
   "login.not_enabled": "当前未启用企业登录。",
+  "login.callback_denied": "登录未获授权，请确认账号所属机构已配置。",
+  "api.oidc_https": "登录服务配置无效：需要 HTTPS（本机调试允许回环地址）。",
+  "api.oidc_missing_config": "企业登录配置缺失，请联系管理员配置身份服务。",
+  "api.oidc_unavailable": "登录服务暂不可用或登录已失效，请重新登录。",
+  "api.oidc_issuer_mismatch": "登录服务 issuer 配置不匹配。",
+  "api.oidc_untrusted_endpoint": "登录服务端点配置不可信。",
+  "api.oidc_verify_failed": "登录身份验证失败，请重新登录。",
+  "api.oidc_incomplete": "登录未完成或验证失败，请返回登录页重试。",
+  "api.pagination_changed": "列表数据在加载时发生变化，请重试。",
+  "api.pagination_incomplete": "列表数据未完整加载，请重试。",
+  "api.session_changed": "登录状态已变更，请重试。",
 
   // ---- projects page
   "projects.page_title": "项目列表",
@@ -161,9 +188,7 @@ export const zhCN = {
   "flags.severity_info": "提示",
 } as const;
 
-export type MessageKey = keyof typeof zhCN;
-
-export const zhTW: Record<MessageKey, string> = {
+const baseZhTW: Record<keyof typeof baseZhCN, string> = {
   "nav.projects": "專案列表",
   "nav.kyb": "KYB 核查",
   "nav.templates": "範本管理",
@@ -223,6 +248,17 @@ export const zhTW: Record<MessageKey, string> = {
   "login.back": "返回登入頁",
   "login.progress": "正在完成登入…",
   "login.not_enabled": "目前未啟用企業登入。",
+  "login.callback_denied": "登入未獲授權，請確認帳號所屬機構已設定。",
+  "api.oidc_https": "登入服務設定無效：需要 HTTPS（本機偵錯允許回送位址）。",
+  "api.oidc_missing_config": "企業登入設定缺失，請聯繫管理員設定身分服務。",
+  "api.oidc_unavailable": "登入服務暫時無法使用或登入已失效，請重新登入。",
+  "api.oidc_issuer_mismatch": "登入服務 issuer 設定不符。",
+  "api.oidc_untrusted_endpoint": "登入服務端點設定不可信。",
+  "api.oidc_verify_failed": "登入身分驗證失敗，請重新登入。",
+  "api.oidc_incomplete": "登入未完成或驗證失敗，請返回登入頁重試。",
+  "api.pagination_changed": "清單資料在載入時發生變化，請重試。",
+  "api.pagination_incomplete": "清單資料未完整載入，請重試。",
+  "api.session_changed": "登入狀態已變更，請重試。",
 
   "projects.page_title": "專案列表",
   "projects.new": "新增專案",
@@ -314,7 +350,7 @@ export const zhTW: Record<MessageKey, string> = {
   "flags.severity_info": "提示",
 };
 
-export const en: Record<MessageKey, string> = {
+const baseEn: Record<keyof typeof baseZhCN, string> = {
   "nav.projects": "Projects",
   "nav.kyb": "KYB checks",
   "nav.templates": "Templates",
@@ -374,6 +410,17 @@ export const en: Record<MessageKey, string> = {
   "login.back": "Back to sign in",
   "login.progress": "Completing sign-in…",
   "login.not_enabled": "Enterprise sign-in is not enabled.",
+  "login.callback_denied": "Sign-in was not authorised; check that your account's organisation is configured.",
+  "api.oidc_https": "Invalid sign-in configuration: HTTPS is required (loopback is allowed for local debugging).",
+  "api.oidc_missing_config": "Enterprise sign-in is not configured; ask your administrator to set up the identity provider.",
+  "api.oidc_unavailable": "The sign-in service is unavailable or the session expired; please sign in again.",
+  "api.oidc_issuer_mismatch": "The sign-in issuer configuration does not match.",
+  "api.oidc_untrusted_endpoint": "The sign-in endpoint configuration is not trusted.",
+  "api.oidc_verify_failed": "Sign-in verification failed; please sign in again.",
+  "api.oidc_incomplete": "Sign-in did not complete or failed verification; return to the login page and try again.",
+  "api.pagination_changed": "The list changed while loading; please try again.",
+  "api.pagination_incomplete": "The list did not load completely; please try again.",
+  "api.session_changed": "The sign-in state changed; please try again.",
 
   "projects.page_title": "Projects",
   "projects.new": "New project",
@@ -463,6 +510,68 @@ export const en: Record<MessageKey, string> = {
   "flags.severity_medium": "Medium",
   "flags.severity_low": "Low",
   "flags.severity_info": "Info",
+};
+
+
+// Page domains are merged here so every page shares one lookup table. Each domain file is typed
+// against its own zh-CN keys, so a missing zh-TW/en string in that page is still a compile error.
+export const zhCN = {
+  ...baseZhCN,
+  ...documents.zhCN,
+  ...facts.zhCN,
+  ...graph.zhCN,
+  ...overview.zhCN,
+  ...candidates.zhCN,
+  ...uploads.zhCN,
+  ...bank.zhCN,
+  ...qa.zhCN,
+  ...exports.zhCN,
+  ...report.zhCN,
+  ...settings.zhCN,
+  ...system.zhCN,
+  ...templates.zhCN,
+  ...evaluation.zhCN,
+  ...kyb.zhCN,
+} as const;
+
+export type MessageKey = keyof typeof zhCN;
+
+export const zhTW: Record<MessageKey, string> = {
+  ...baseZhTW,
+  ...documents.zhTW,
+  ...facts.zhTW,
+  ...graph.zhTW,
+  ...overview.zhTW,
+  ...candidates.zhTW,
+  ...uploads.zhTW,
+  ...bank.zhTW,
+  ...qa.zhTW,
+  ...exports.zhTW,
+  ...report.zhTW,
+  ...settings.zhTW,
+  ...system.zhTW,
+  ...templates.zhTW,
+  ...evaluation.zhTW,
+  ...kyb.zhTW,
+};
+
+export const en: Record<MessageKey, string> = {
+  ...baseEn,
+  ...documents.en,
+  ...facts.en,
+  ...graph.en,
+  ...overview.en,
+  ...candidates.en,
+  ...uploads.en,
+  ...bank.en,
+  ...qa.en,
+  ...exports.en,
+  ...report.en,
+  ...settings.en,
+  ...system.en,
+  ...templates.en,
+  ...evaluation.en,
+  ...kyb.en,
 };
 
 export const MESSAGES = { "zh-CN": zhCN, "zh-TW": zhTW, en } as const;

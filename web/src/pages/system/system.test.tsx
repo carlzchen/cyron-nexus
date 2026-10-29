@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { theme } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { auth, type Schemas } from "@/api/client";
 import { server } from "@/test/msw/server";
@@ -175,13 +176,15 @@ describe("provider quota", () => {
     );
 
     const lowRow = await screen.findByTestId("quota-row-qcc_mcp");
-    expect(lowRow).toHaveStyle({ backgroundColor: "#fff1f0" });
+    // The highlight is a theme token (dark mode uses the same token), not a hardcoded pink.
+    const { colorErrorBg } = theme.getDesignToken();
+    expect(lowRow).toHaveStyle({ backgroundColor: colorErrorBg });
     expect(within(lowRow).getByTestId("quota-warning-qcc_mcp")).toHaveTextContent("额度不足");
     expect(within(lowRow).getByTestId("quota-percent-qcc_mcp")).toHaveTextContent("10%");
     expect(within(lowRow).getByTestId("quota-amount-qcc_mcp")).toHaveTextContent("10 / 100");
 
     const healthyRow = screen.getByTestId("quota-row-akshare");
-    expect(healthyRow).not.toHaveStyle({ backgroundColor: "#fff1f0" });
+    expect(healthyRow).not.toHaveStyle({ backgroundColor: colorErrorBg });
     expect(within(healthyRow).queryByText("额度不足")).not.toBeInTheDocument();
     expect(within(healthyRow).getByTestId("quota-percent-akshare")).toHaveTextContent("90%");
   });

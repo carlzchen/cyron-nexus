@@ -26,7 +26,8 @@ import dayjs from "dayjs";
 import { useParams } from "react-router-dom";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { useMe } from "@/api/hooks";
-import { DegradeBadge, ProblemAlert, StatusTag, statusLabel } from "@/components";
+import { DegradeBadge, ProblemAlert, StatusTag } from "@/components";
+import { hasMessage, useI18n } from "@/i18n";
 
 const ACTIVE_STATUSES = new Set<Schemas["ProjectStatus"]>([
   "ingesting",
@@ -66,6 +67,7 @@ function TaskActions({
   retrying: boolean;
   testIdPrefix: string;
 }) {
+  const { t } = useI18n();
   const actionable = task.status === "failed" || task.status === "dead";
   if (!actionable) return null;
   return (
@@ -76,7 +78,7 @@ function TaskActions({
         loading={retrying}
         data-testid={`${testIdPrefix}-retry-${task.id}`}
       >
-        重试
+        {t("overview.retry")}
       </Button>
       <Button
         size="small"
@@ -84,7 +86,7 @@ function TaskActions({
         onClick={() => onSkip(task)}
         data-testid={`${testIdPrefix}-skip-${task.id}`}
       >
-        跳过
+        {t("overview.skip")}
       </Button>
     </Space>
   );
@@ -101,17 +103,18 @@ function IssuesCard({
   onSkip: (task: Schemas["PipelineTask"]) => void;
   retryingTaskId?: string;
 }) {
+  const { t } = useI18n();
   return (
-    <Card title="数据完整性问题" data-testid="issues-card" style={{ marginTop: 16 }}>
+    <Card title={t("overview.issues_title")} data-testid="issues-card" style={{ marginTop: 16 }}>
       {issues.degrade_reasons.length > 0 ? (
         <div style={{ marginBottom: 12 }}>
           <DegradeBadge level={Math.max(...issues.degrade_reasons.map((reason) => reason.level))} reasons={issues.degrade_reasons} />
         </div>
       ) : null}
 
-      <Typography.Title level={5}>缺失文件</Typography.Title>
+      <Typography.Title level={5}>{t("overview.missing_documents")}</Typography.Title>
       {issues.missing_documents.length === 0 ? (
-        <Typography.Text type="secondary">无</Typography.Text>
+        <Typography.Text type="secondary">{t("overview.none")}</Typography.Text>
       ) : (
         <List
           size="small"
@@ -121,7 +124,7 @@ function IssuesCard({
               <Space direction="vertical" size={0}>
                 <Typography.Text>{doc.title}</Typography.Text>
                 <Typography.Text type="secondary">
-                  第 {doc.run_no} 次运行 · {doc.reason}
+                  {t("overview.missing_document_meta", { run: doc.run_no, reason: doc.reason })}
                 </Typography.Text>
               </Space>
             </List.Item>
@@ -130,10 +133,10 @@ function IssuesCard({
       )}
 
       <Typography.Title level={5} style={{ marginTop: 16 }}>
-        失败任务
+        {t("overview.failed_tasks")}
       </Typography.Title>
       {issues.failed_tasks.length === 0 ? (
-        <Typography.Text type="secondary">无</Typography.Text>
+        <Typography.Text type="secondary">{t("overview.none")}</Typography.Text>
       ) : (
         <List
           size="small"
@@ -146,7 +149,7 @@ function IssuesCard({
                     {task.step} · {task.document?.title ?? task.task_key}
                   </Typography.Text>
                   <Typography.Text type="secondary">
-                    {task.error_code ?? task.last_error ?? "未知错误"}
+                    {task.error_code ?? task.last_error ?? t("overview.unknown_error")}
                   </Typography.Text>
                 </Space>
                 <TaskActions
@@ -165,7 +168,7 @@ function IssuesCard({
       {issues.pages_needing_attention.length > 0 ? (
         <>
           <Typography.Title level={5} style={{ marginTop: 16 }}>
-            需人工处理的页面
+            {t("overview.pages_attention")}
           </Typography.Title>
           <List
             size="small"
@@ -173,7 +176,10 @@ function IssuesCard({
             renderItem={(item) => (
               <List.Item>
                 <Typography.Text>
-                  {item.document.title} · {item.count} 页
+                  {t("overview.pages_attention_item", {
+                    title: item.document.title,
+                    count: item.count,
+                  })}
                 </Typography.Text>
               </List.Item>
             )}
@@ -185,6 +191,7 @@ function IssuesCard({
 }
 
 export default function ProjectOverviewPage() {
+  const { t } = useI18n();
   const { id = "" } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const me = useMe();
@@ -334,20 +341,20 @@ export default function ProjectOverviewPage() {
   });
 
   const taskColumns: TableProps<Schemas["PipelineTask"]>["columns"] = [
-    { title: "步骤", dataIndex: "step" },
+    { title: t("overview.col_step"), dataIndex: "step" },
     {
-      title: "对象",
+      title: t("overview.col_target"),
       dataIndex: "task_key",
       render: (_, task) => task.document?.title ?? task.task_key,
     },
     {
-      title: "状态",
+      title: t("overview.col_status"),
       dataIndex: "status",
       render: (status: Schemas["PipelineTask"]["status"]) => <StatusTag status={status} />,
     },
-    { title: "尝试", dataIndex: "attempts" },
+    { title: t("overview.col_attempts"), dataIndex: "attempts" },
     {
-      title: "错误",
+      title: t("overview.col_error"),
       dataIndex: "last_error",
       render: (value: string | null | undefined, task) => value ?? task.error_code ?? "—",
     },
@@ -373,6 +380,10 @@ export default function ProjectOverviewPage() {
     ACTIVE_STATUSES.has(project.data.status) ||
     (project.data.status === "created" && project.data.current_run_no > 0 && !project.data.status_reason)
   ) : false;
+  const statusText = (status: string): string => {
+    const key = `status.${status}`;
+    return hasMessage(key) ? t(key) : status;
+  };
   const isReviewer = me.data?.roles.includes("reviewer") ?? false;
   const completeError = problemOf(completeReview.error);
   const openFlagsRemain = completeError.code === "OPEN_FLAGS_REMAIN";
@@ -388,7 +399,7 @@ export default function ProjectOverviewPage() {
         <Card
           title={
             <Space>
-              <span data-testid="project-title">{project.data?.title ?? "项目概览"}</span>
+              <span data-testid="project-title">{project.data?.title ?? t("overview.title")}</span>
               {project.data ? <StatusTag status={project.data.status} /> : null}
             </Space>
           }
@@ -404,7 +415,7 @@ export default function ProjectOverviewPage() {
                 loading={startRun.isPending}
                 onClick={() => startRun.mutate()}
               >
-                发起运行
+                {t("overview.start_run")}
               </Button>
               {running ? (
                 <Button
@@ -413,7 +424,7 @@ export default function ProjectOverviewPage() {
                   loading={cancelRun.isPending}
                   onClick={() => cancelRun.mutate()}
                 >
-                  取消运行
+                  {t("overview.cancel_run")}
                 </Button>
               ) : null}
               {isReviewer ? (
@@ -422,37 +433,39 @@ export default function ProjectOverviewPage() {
                   loading={completeReview.isPending}
                   onClick={() => completeReview.mutate()}
                 >
-                  复核完成
+                  {t("overview.complete_review")}
                 </Button>
               ) : null}
             </Space>
           }
         >
           <ProblemAlert error={startRun.error ?? cancelRun.error} />
-          {running ? <Alert type="info" showIcon message="项目正在自动处理，无需重复发起运行" style={{ marginBottom: 16 }} /> : null}
+          {running ? <Alert type="info" showIcon message={t("overview.running_hint")} style={{ marginBottom: 16 }} /> : null}
           {project.data ? (
             <>
               <Descriptions size="small" column={3}>
-                <Descriptions.Item label="交易所">
+                <Descriptions.Item label={t("overview.field_exchange")}>
                   {project.data.exchange?.toUpperCase() ?? "—"}
                 </Descriptions.Item>
-                <Descriptions.Item label="发行人编号">
+                <Descriptions.Item label={t("overview.field_issuer_ref")}>
                   {project.data.external_ref ?? "—"}
                 </Descriptions.Item>
-                <Descriptions.Item label="运行次数">{project.data.current_run_no}</Descriptions.Item>
-                <Descriptions.Item label="完整性">
+                <Descriptions.Item label={t("overview.field_run_no")}>
+                  {project.data.current_run_no}
+                </Descriptions.Item>
+                <Descriptions.Item label={t("overview.field_completeness")}>
                   {running ? (
-                    <Tag color="processing">处理中</Tag>
+                    <Tag color="processing">{t("overview.processing")}</Tag>
                   ) : project.data.completeness === "complete" ? (
-                    <Tag color="success">完整</Tag>
+                    <Tag color="success">{t("overview.complete")}</Tag>
                   ) : (
-                    <Tag color="warning">不完整</Tag>
+                    <Tag color="warning">{t("overview.incomplete")}</Tag>
                   )}
                 </Descriptions.Item>
-                <Descriptions.Item label="创建时间">
+                <Descriptions.Item label={t("overview.field_created_at")}>
                   {dayjs(project.data.created_at).format("YYYY-MM-DD HH:mm")}
                 </Descriptions.Item>
-                <Descriptions.Item label="更新时间">
+                <Descriptions.Item label={t("overview.field_updated_at")}>
                   {dayjs(project.data.updated_at).format("YYYY-MM-DD HH:mm")}
                 </Descriptions.Item>
               </Descriptions>
@@ -473,8 +486,8 @@ export default function ProjectOverviewPage() {
               data-testid="complete-review-error"
               message={
                 remaining === null
-                  ? "仍有核查提示未复核"
-                  : `仍有 ${remaining} 条核查提示未复核，请先处理核查提示列表`
+                  ? t("overview.flags_remaining")
+                  : t("overview.flags_remaining_count", { count: remaining })
               }
               description={completeError.detail}
             />
@@ -488,31 +501,31 @@ export default function ProjectOverviewPage() {
             data-testid="incomplete-alert"
             type="warning"
             showIcon
-            message="数据不完整"
-            description="项目缺少部分文件或有失败任务，可以在下方重试或跳过。"
+            message={t("overview.incomplete_alert")}
+            description={t("overview.incomplete_alert_desc")}
           />
         ) : null}
 
         {counts ? (
-          <Card title="进度" data-testid="progress-card">
+          <Card title={t("overview.progress")} data-testid="progress-card">
             <Row gutter={16}>
               <Col span={4}>
-                <Statistic title="文档" value={counts.documents} />
+                <Statistic title={t("overview.stat_documents")} value={counts.documents} />
               </Col>
               <Col span={4}>
-                <Statistic title="已解析" value={counts.documents_parsed} />
+                <Statistic title={t("overview.stat_parsed")} value={counts.documents_parsed} />
               </Col>
               <Col span={4}>
-                <Statistic title="已抽取" value={counts.documents_extracted} />
+                <Statistic title={t("overview.stat_extracted")} value={counts.documents_extracted} />
               </Col>
               <Col span={4}>
-                <Statistic title="事实" value={counts.facts} />
+                <Statistic title={t("overview.stat_facts")} value={counts.facts} />
               </Col>
               <Col span={4}>
-                <Statistic title="核查提示" value={counts.flags_total} />
+                <Statistic title={t("overview.stat_flags")} value={counts.flags_total} />
               </Col>
               <Col span={4}>
-                <Statistic title="失败任务" value={counts.tasks_failed} />
+                <Statistic title={t("overview.failed_tasks")} value={counts.tasks_failed} />
               </Col>
             </Row>
           </Card>
@@ -531,7 +544,7 @@ export default function ProjectOverviewPage() {
         ) : null}
         <ProblemAlert error={issues.error} />
 
-        <Card title="任务" data-testid="tasks-card">
+        <Card title={t("overview.tasks")} data-testid="tasks-card">
           <ProblemAlert error={tasks.error} />
           <Table<Schemas["PipelineTask"]>
             rowKey="id"
@@ -545,7 +558,7 @@ export default function ProjectOverviewPage() {
           <ProblemAlert error={retryTask.error ?? skipTask.error} />
         </Card>
 
-        <Card title="状态时间线" data-testid="timeline-card">
+        <Card title={t("overview.timeline")} data-testid="timeline-card">
           <ProblemAlert error={history.error} />
           {history.data && history.data.length > 0 ? (
             <Timeline
@@ -555,7 +568,7 @@ export default function ProjectOverviewPage() {
                 children: (
                   <div>
                     <Typography.Text>
-                      {statusLabel(change.from_status)} → {statusLabel(change.to_status)}
+                      {statusText(change.from_status)} → {statusText(change.to_status)}
                     </Typography.Text>
                     <div>
                       <Typography.Text type="secondary">
@@ -568,11 +581,11 @@ export default function ProjectOverviewPage() {
               }))}
             />
           ) : (
-            <Empty description="暂无状态变更" />
+            <Empty description={t("overview.no_history")} />
           )}
         </Card>
 
-        <Card title="成员" data-testid="members-card">
+        <Card title={t("overview.members")} data-testid="members-card">
           <ProblemAlert error={members.error ?? addMember.error ?? removeMember.error} />
           <Table<Schemas["ProjectMember"]>
             rowKey="id"
@@ -581,12 +594,16 @@ export default function ProjectOverviewPage() {
             pagination={false}
             dataSource={members.data ?? []}
             columns={[
-              { title: "姓名", dataIndex: "display_name" },
+              { title: t("overview.col_name"), dataIndex: "display_name" },
               {
-                title: "角色",
+                title: t("overview.col_role"),
                 dataIndex: "member_role",
                 render: (role: Schemas["MemberRole"]) =>
-                  role === "reviewer" ? <Tag color="gold">复核人</Tag> : <Tag>分析师</Tag>,
+                  role === "reviewer" ? (
+                    <Tag color="gold">{t("overview.reviewer")}</Tag>
+                  ) : (
+                    <Tag>{t("overview.analyst")}</Tag>
+                  ),
               },
               {
                 title: "",
@@ -598,7 +615,7 @@ export default function ProjectOverviewPage() {
                     data-testid={`remove-member-${member.id}`}
                     onClick={() => removeMember.mutate(member)}
                   >
-                    移除
+                    {t("overview.remove")}
                   </Button>
                 ),
               },
@@ -607,18 +624,21 @@ export default function ProjectOverviewPage() {
           <Space wrap style={{ marginTop: 12 }}>
             <Select
               style={{ minWidth: 220 }}
-              placeholder="选择本机构用户"
+              placeholder={t("overview.member_placeholder")}
               data-testid="member-user-select"
               value={memberUserId}
               onChange={(value: string) => setMemberUserId(value)}
               options={(orgUsers.data?.items ?? []).map((user) => ({
                 value: user.user_id,
-                label: `${user.display_name}（${user.email}）`,
+                label: t("overview.member_option", {
+                  name: user.display_name,
+                  email: user.email,
+                }),
               }))}
             />
             <Radio.Group value={memberRole} onChange={(event) => setMemberRole(event.target.value as Schemas["MemberRole"])}>
-              <Radio.Button value="analyst">分析师</Radio.Button>
-              <Radio.Button value="reviewer">复核人</Radio.Button>
+              <Radio.Button value="analyst">{t("overview.analyst")}</Radio.Button>
+              <Radio.Button value="reviewer">{t("overview.reviewer")}</Radio.Button>
             </Radio.Group>
             <Button
               data-testid="add-member"
@@ -628,17 +648,17 @@ export default function ProjectOverviewPage() {
                 if (memberUserId) addMember.mutate({ userId: memberUserId, role: memberRole });
               }}
             >
-              添加成员
+              {t("overview.add_member")}
             </Button>
           </Space>
         </Card>
       </Space>
 
       <Modal
-        title="跳过失败任务"
+        title={t("overview.skip_title")}
         open={skipTarget !== null}
         onCancel={() => setSkipTarget(null)}
-        okText="确认跳过"
+        okText={t("overview.skip_confirm")}
         okButtonProps={{ disabled: skipReason.trim().length === 0, loading: skipTask.isPending }}
         onOk={() => {
           if (skipTarget && skipReason.trim().length > 0) {
@@ -647,11 +667,11 @@ export default function ProjectOverviewPage() {
         }}
       >
         <Typography.Paragraph type="secondary">
-          跳过后该任务的数据缺口会保留在 issues 中，项目完整性仍为不完整。
+          {t("overview.skip_hint")}
         </Typography.Paragraph>
         <Input.TextArea
           data-testid="skip-reason"
-          placeholder="填写跳过理由"
+          placeholder={t("overview.skip_reason_placeholder")}
           value={skipReason}
           onChange={(event) => setSkipReason(event.target.value)}
           autoSize={{ minRows: 2, maxRows: 4 }}

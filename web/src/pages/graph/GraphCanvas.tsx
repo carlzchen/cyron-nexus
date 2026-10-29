@@ -3,6 +3,7 @@ import cytoscape from "cytoscape";
 import type { Core, EventObjectEdge } from "cytoscape";
 import { theme } from "antd";
 import type { Schemas } from "@/api/client";
+import { useI18n } from "@/i18n";
 import { toElements } from "./elements";
 
 const STYLES: NonNullable<cytoscape.CytoscapeOptions["style"]> = [
@@ -75,6 +76,7 @@ export function GraphCanvas({ subgraph, onEdgeSelect }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const { token } = theme.useToken();
+  const { t } = useI18n();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -82,7 +84,7 @@ export function GraphCanvas({ subgraph, onEdgeSelect }: GraphCanvasProps) {
 
     const cy = cytoscape({
       container,
-      elements: toElements(subgraph),
+      elements: toElements(subgraph, t),
       style: STYLES,
       layout: { name: "cose", animate: false, padding: 28, nodeRepulsion: 8000 },
     });
@@ -107,7 +109,7 @@ export function GraphCanvas({ subgraph, onEdgeSelect }: GraphCanvasProps) {
       cy.destroy();
       cyRef.current = null;
     };
-  }, [subgraph, onEdgeSelect, token.colorText, token.colorBgContainer]);
+  }, [subgraph, onEdgeSelect, t, token.colorText, token.colorBgContainer]);
 
   return (
     <div
