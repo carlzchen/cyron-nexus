@@ -759,6 +759,7 @@ components:
         query: { type: string, minLength: 1, maxLength: 200 }
         query_type: { type: string, enum: [name, uscc, lei, hk_cr_no], default: name }
         limit: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        include_local: { type: boolean, default: true, description: false 时跳过本地图谱缓存，只用工商数据链（KYB 创建需要可核对的登记编号） }
         project_id: { type: [string, "null"], format: uuid, description: 用于计量归属 }
 
     RegistrySearchHit:

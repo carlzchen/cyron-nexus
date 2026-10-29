@@ -27,12 +27,17 @@ from nexus_contracts.generated.internal import (
 from nexus_registry.providers.akshare import AkshareProvider
 from nexus_registry.providers.gleif import GLEIF_API_BASE, GLEIF_HEADERS, GleifProvider
 from nexus_registry.providers.qcc import QccProvider
+from nexus_registry.providers.tianyancha import TianyanchaProvider
 
 router = APIRouter(tags=["registry"])
 
 
 def get_qcc_provider() -> QccProvider:
     return QccProvider()
+
+
+def get_tianyancha_provider() -> TianyanchaProvider:
+    return TianyanchaProvider()
 
 
 def get_akshare_provider() -> AkshareProvider:
@@ -52,6 +57,7 @@ def registry_search(
     body: RegistrySearchRequest,
     principal: Annotated[Principal, Depends(internal_principal)],
     qcc: Annotated[QccProvider, Depends(get_qcc_provider)],
+    tianyancha: Annotated[TianyanchaProvider, Depends(get_tianyancha_provider)],
     akshare: Annotated[AkshareProvider, Depends(get_akshare_provider)],
     gleif: Annotated[GleifProvider, Depends(get_gleif_provider)],
 ) -> RegistrySearchResult:
@@ -60,10 +66,13 @@ def registry_search(
     hits: list[RegistrySearchHit] = []
     skipped: list[SkippedProvider] = []
 
-    # 1. Local cache: entities already known to the platform (public + caller's org).
-    hits.extend(_local_hits(principal.org_id, body.query, query_type, limit))
-    if hits:
-        return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
+    # 1. Local cache: entities already known to the platform (public + caller's org). Callers that
+    # need a registry identifier (KYB project creation) pass include_local=false, because documents
+    # mention entities without any USCC/LEI/CR and a cache hit must not hide the registry chain.
+    if body.include_local is not False:
+        hits.extend(_local_hits(principal.org_id, body.query, query_type, limit))
+        if hits:
+            return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
 
     # 2. Paid QCC MCP.
     qcc_result = qcc.search(body.query, query_type=query_type, limit=limit, org_id=principal.org_id)
@@ -85,7 +94,30 @@ def registry_search(
         )
         return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
 
-    # 3. AKShare (listed A shares only; 6-digit codes).
+    # 3. Tianyancha MCP (name or USCC; the free plan covers basic registration data).
+    if query_type in ("name", "uscc"):
+        ty_result = tianyancha.search(
+            body.query, query_type=query_type, limit=limit, org_id=principal.org_id
+        )
+        skipped.extend(_skips(ty_result.skipped))
+        if ty_result:
+            hits.extend(
+                RegistrySearchHit(
+                    entity_id=None,
+                    name=item.name,
+                    uscc=item.uscc,
+                    lei=None,
+                    hk_cr_no=body.query if query_type == "hk_cr_no" else None,
+                    provider=RegistryProvider.model_validate("tianyancha_mcp"),
+                    confidence=item.confidence,
+                    registered_address=None,
+                    status_text=item.status_text,
+                )
+                for item in ty_result
+            )
+            return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
+
+    # 4. AKShare (listed A shares only; 6-digit codes).
     if query_type in ("name", "uscc"):
         akshare_result = akshare.search(body.query, limit=limit)
         skipped.extend(_skips(akshare_result.skipped))
@@ -106,7 +138,7 @@ def registry_search(
             )
             return RegistrySearchResult(hits=hits[:limit], skipped=skipped)
 
-    # 4. GLEIF (free; name/fulltext or direct LEI).
+    # 5. GLEIF (free; name/fulltext or direct LEI).
     if query_type in ("name", "lei"):
         try:
             gleif_hits = _gleif_hits(gleif, body.query, query_type, limit)

@@ -249,7 +249,7 @@ def search_kyb_companies(
         "registry",
         "POST",
         "/internal/registry/search",
-        payload={"query": body.query, "query_type": "name", "limit": body.limit},
+        payload={"query": body.query, "query_type": "name", "limit": body.limit, "include_local": False},
     )
     return KybCompanySearchResult.model_validate(result)
 

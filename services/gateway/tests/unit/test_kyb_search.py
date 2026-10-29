@@ -79,7 +79,7 @@ def test_search_returns_candidates_with_identifiers(monkeypatch: pytest.MonkeyPa
             "service": "registry",
             "method": "POST",
             "path": "/internal/registry/search",
-            "payload": {"query": "示例科技", "query_type": "name", "limit": 10},
+            "payload": {"query": "示例科技", "query_type": "name", "limit": 10, "include_local": False},
         }
     ]
 

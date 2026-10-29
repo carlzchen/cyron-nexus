@@ -1862,6 +1862,10 @@ class RegistrySearchRequest(BaseModel):
     query: str = Field(..., max_length=200, min_length=1)
     query_type: Literal["name", "uscc", "lei", "hk_cr_no"] | None = "name"
     limit: int | None = Field(10, ge=1, le=50)
+    include_local: bool | None = Field(
+        True,
+        description="false 时跳过本地图谱缓存，只用工商数据链（KYB 创建需要可核对的登记编号）",
+    )
     project_id: UUID | None = Field(None, description="用于计量归属")
 
 
