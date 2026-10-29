@@ -282,7 +282,8 @@ def _mineru_ocr_request(pdf_bytes: bytes) -> dict[int, EnginePage]:
             page.page_no: EnginePage(
                 page_no=page.page_no, text=page.text, tables=page.tables, confidence=UNSCORED_CONFIDENCE
             )
-            for page in pages if page.status == "ok" and (page.text or page.tables)
+            for page in pages
+            if page.status == "ok" and (page.text or page.tables)
         }
     url = f"{settings.mineru_url.rstrip('/')}/file_parse"
     timeout = httpx.Timeout(settings.http_read_timeout_s, connect=settings.http_connect_timeout_s)

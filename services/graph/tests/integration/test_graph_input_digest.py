@@ -17,7 +17,12 @@ def test_graph_digest_changes_when_existing_fact_or_entity_is_updated(seed):
     project = seed.project(org, issuer_id=issuer)
     document = seed.document(org, project, public=False)
     fact_id = seed.fact(
-        org, project, document, kind="shareholder", subject=holder, object_=issuer,
+        org,
+        project,
+        document,
+        kind="shareholder",
+        subject=holder,
+        object_=issuer,
         payload={"holder_name": "股东乙", "company_name": "发行人甲", "ratio": {"value": "0.3"}},
         public=False,
     )
@@ -40,7 +45,9 @@ def test_graph_digest_changes_when_registry_record_is_corrected(seed):
     org = seed.org()
     issuer = seed.entity(org, "company", "发行人甲", public=False)
     project = seed.project(org, issuer_id=issuer)
-    registry_id = seed.registry_fact(org, issuer, fact_kind="basic", payload={"name": "发行人甲"}, public=False)
+    registry_id = seed.registry_fact(
+        org, issuer, fact_kind="basic", payload={"name": "发行人甲"}, public=False
+    )
     before = _inputs_digest(org, project)
     with task_context(org, "svc:test"), session_scope(org) as session:
         registry = session.get(RegistryFact, registry_id)

@@ -14,7 +14,9 @@ from nexus_vault.service import uploads
 def test_kyb_bank_refresh_dispatches_to_agent_queue(monkeypatch: pytest.MonkeyPatch) -> None:
     org, project = uuid.uuid4(), uuid.uuid4()
     row = SimpleNamespace(is_deleted=0, scenario="kyb", current_run_no=7)
-    monkeypatch.setattr(uploads, "session_scope", lambda *args: nullcontext(SimpleNamespace(get=lambda *args: row)))
+    monkeypatch.setattr(
+        uploads, "session_scope", lambda *args: nullcontext(SimpleNamespace(get=lambda *args: row))
+    )
     sent: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(app, "send_task", lambda name, **kwargs: sent.append((name, kwargs)))
     assert uploads.request_rules_rerun(org_id=org, project_id=project)
@@ -29,7 +31,9 @@ def test_kyb_bank_refresh_dispatches_to_agent_queue(monkeypatch: pytest.MonkeyPa
 
 def test_kyb_bank_refresh_dispatch_failure_does_not_fail_import(monkeypatch: pytest.MonkeyPatch) -> None:
     row = SimpleNamespace(is_deleted=0, scenario="kyb", current_run_no=1)
-    monkeypatch.setattr(uploads, "session_scope", lambda *args: nullcontext(SimpleNamespace(get=lambda *args: row)))
+    monkeypatch.setattr(
+        uploads, "session_scope", lambda *args: nullcontext(SimpleNamespace(get=lambda *args: row))
+    )
 
     def unavailable(*args: Any, **kwargs: Any) -> None:
         raise ConnectionError("broker unavailable")

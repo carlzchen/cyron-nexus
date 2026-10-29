@@ -8,8 +8,12 @@ from nexus_extract_worker.repo.resolution import facts_digest
 
 def test_digest_tracks_payload_and_kind_but_not_resolution_output() -> None:
     fact = SimpleNamespace(
-        id=uuid.uuid4(), document_id=uuid.uuid4(), kind="shareholder",
-        payload={"name": "甲", "ratio": "0.3"}, subject_entity_id=None, object_entity_id=None,
+        id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        kind="shareholder",
+        payload={"name": "甲", "ratio": "0.3"},
+        subject_entity_id=None,
+        object_entity_id=None,
     )
     baseline = facts_digest([fact])
     fact.subject_entity_id = uuid.uuid4()
@@ -24,5 +28,7 @@ def test_digest_tracks_payload_and_kind_but_not_resolution_output() -> None:
 
 
 def test_digest_is_order_independent() -> None:
-    facts = [SimpleNamespace(id=uuid.uuid4(), document_id=uuid.uuid4(), kind="alias", payload={}) for _ in range(2)]
+    facts = [
+        SimpleNamespace(id=uuid.uuid4(), document_id=uuid.uuid4(), kind="alias", payload={}) for _ in range(2)
+    ]
     assert facts_digest(facts) == facts_digest(list(reversed(facts)))

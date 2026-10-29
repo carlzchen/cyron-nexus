@@ -113,8 +113,12 @@ def refresh_private_kyb(
     task_key = f"{project_id}:private_refresh:{uuid.UUID(refresh_id)}:v1"
     with task_context(org_uuid, actor, trace_id, project_uuid, _celery_id(self)):
         cached = begin(
-            task_key=task_key, step="rules", org_id=org_uuid, project_id=project_uuid,
-            celery_id=_celery_id(self), run_no=run_no,
+            task_key=task_key,
+            step="rules",
+            org_id=org_uuid,
+            project_id=project_uuid,
+            celery_id=_celery_id(self),
+            run_no=run_no,
         )
         if cached is not None:
             return cached

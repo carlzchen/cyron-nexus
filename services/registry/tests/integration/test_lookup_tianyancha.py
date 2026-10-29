@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from sqlalchemy import select
 
 from nexus_common.db import Repository, reset_engine, session_scope
 from nexus_common.models import Entity, RegistryFact
@@ -77,7 +78,20 @@ def _provider() -> TianyanchaProvider:
 
 
 def _entity(org: uuid.UUID | None, name: str) -> uuid.UUID:
+    """Return the entity for this USCC, reusing a public row another test already created.
+
+    ``entities_uscc_uq`` makes a USCC unique per org (and global for org_id IS NULL), and the whole
+    registry suite shares one Postgres session. Several tests legitimately reference the same real
+    company (北京颖泰嘉和, 91110108777062155P), so creating a second public row would violate the
+    constraint. The recorded replay and the assertions below still exercise the real lookup path.
+    """
     with session_scope(org) as session:
+        if org is None:
+            existing = session.scalar(
+                select(Entity).where(Entity.uscc == USCC, Entity.org_id.is_(None), Entity.is_deleted == 0)
+            )
+            if existing is not None:
+                return existing.id
         created = EntityRepo(session).add(org_id=org, kind="company", name=name, uscc=USCC)
         return created.id
 

@@ -645,7 +645,12 @@ def test_kyb_discovery_verifies_public_root_and_follows_company_holders(
 
     from nexus_registry.service.enrich import enrich_project
 
-    root_code, child_code = "91110108777062155P", "91310000MA1FL0TX7X"
+    # Public entities carry a globally unique USCC (entities_uscc_uq on org_id IS NULL), and this
+    # module shares one Postgres session with the other registry tests. A random root code keeps this
+    # synthetic KYB fixture from colliding with the recorded 颖泰 entity replayed in
+    # test_lookup_tianyancha.py. Keep the shape the CHECK constraint requires: 2 chars, 6 digits, 10 chars.
+    root_code = f"91{uuid.uuid4().int % 1_000_000:06d}{uuid.uuid4().hex[:10].upper()}"
+    child_code = "91310000MA1FL0TX7X"
     project_id, private_id = _kyb_project(org_id, root_code, "不能外发的机构私有名称")
     searches: list[str] = []
 

@@ -390,10 +390,15 @@ def test_kyb_bank_confirmation_marks_pending_and_schedules_refresh(
     monkeypatch.setattr(app, "send_task", lambda name, **kwargs: sent.append((name, kwargs)))
     confirmed = client.post(
         f"/internal/vault/bank/imports/{proposed.json()['import_id']}/confirm",
-        json={"account": {
-            "holder_name": "发行人甲股份有限公司", "bank_name": "招商银行", "account_no": ACCOUNT,
-            "account_type": "corporate", "currency": "CNY",
-        }},
+        json={
+            "account": {
+                "holder_name": "发行人甲股份有限公司",
+                "bank_name": "招商银行",
+                "account_no": ACCOUNT,
+                "account_type": "corporate",
+                "currency": "CNY",
+            }
+        },
     )
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["status"] == "imported"

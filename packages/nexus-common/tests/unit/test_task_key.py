@@ -77,6 +77,7 @@ def test_task_key_formats_every_template_in_the_contract() -> None:
         "entities_digest": "b" * 16,
         "inputs_digest": "c" * 16,
         "resume_seq": 1,
+        "refresh_id": uuid.uuid4(),
     }
 
     assert tasks, "contracts/tasks.yaml must declare tasks"

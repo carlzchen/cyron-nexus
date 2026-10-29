@@ -21,8 +21,13 @@ def test_kyb_ubo_request_uses_project_subject_and_persists(monkeypatch: pytest.M
 
         def json(self) -> dict[str, Any]:
             return {
-                "project_id": str(project_id), "entity_id": str(entity_id), "rule_run_id": str(rule_run_id),
-                "owners": [], "incomplete": True, "cycles_truncated": False, "degraded_level": 0,
+                "project_id": str(project_id),
+                "entity_id": str(entity_id),
+                "rule_run_id": str(rule_run_id),
+                "owners": [],
+                "incomplete": True,
+                "cycles_truncated": False,
+                "degraded_level": 0,
             }
 
     class Http:
@@ -34,9 +39,17 @@ def test_kyb_ubo_request_uses_project_subject_and_persists(monkeypatch: pytest.M
     monkeypatch.setattr(runs, "outbound_principal", lambda header: nullcontext())
     result = runs._call_kyb_ubo(principal, project_id)
     assert result.rule_run_id == rule_run_id
-    assert seen == [("/internal/rules/ubo", {
-        "project_id": str(project_id), "entity_id": None, "rule_ids": None, "persist": True,
-    })]
+    assert seen == [
+        (
+            "/internal/rules/ubo",
+            {
+                "project_id": str(project_id),
+                "entity_id": None,
+                "rule_ids": None,
+                "persist": True,
+            },
+        )
+    ]
 
 
 def test_kyb_ubo_http_failure_is_not_success(monkeypatch: pytest.MonkeyPatch) -> None:

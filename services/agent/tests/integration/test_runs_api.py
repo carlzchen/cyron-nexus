@@ -263,16 +263,28 @@ def test_kyb_review_cannot_finish_with_unreviewed_private_evidence(
             project.status_reason = PENDING_PRIVATE_REVIEW
         else:
             document = Document(
-                org_id=org_id, source="upload", doc_type="contract", title="待处理合同",
-                object_key=f"uploads/{uuid.uuid4()}.pdf", sha256=uuid.uuid4().hex * 2,
-                mime_type="application/pdf", parse_status="pending", created_by="test", updated_by="test",
+                org_id=org_id,
+                source="upload",
+                doc_type="contract",
+                title="待处理合同",
+                object_key=f"uploads/{uuid.uuid4()}.pdf",
+                sha256=uuid.uuid4().hex * 2,
+                mime_type="application/pdf",
+                parse_status="pending",
+                created_by="test",
+                updated_by="test",
             )
             session.add(document)
             session.flush()
-            session.add(ProjectDocument(
-                org_id=org_id, project_id=project_id, document_id=document.id,
-                created_by="test", updated_by="test",
-            ))
+            session.add(
+                ProjectDocument(
+                    org_id=org_id,
+                    project_id=project_id,
+                    document_id=document.id,
+                    created_by="test",
+                    updated_by="test",
+                )
+            )
     resumed: list[dict[str, Any]] = []
     monkeypatch.setattr(runs_service, "dispatch_resume", lambda **kwargs: resumed.append(kwargs) or "x")
     response = client.post(_url(project_id, "review:complete"), headers=_headers(org_id, user_id=user_id))
@@ -293,8 +305,11 @@ def test_kyb_rule_rerun_also_refreshes_ubo_and_restores_state(
     project_id = seed.project(org_id, scenario="kyb", status="reviewing", current_run_no=1)
     seed.run(org_id, project_id, status="interrupted")
     result = RuleRunResult(
-        rule_run_id=uuid.uuid4(), status="succeeded", backend=GraphBackend.model_validate("neo4j"),
-        degraded_level=0, counts=Counts(hit=0, data_insufficient=0, created=0, updated=0, retired=0),
+        rule_run_id=uuid.uuid4(),
+        status="succeeded",
+        backend=GraphBackend.model_validate("neo4j"),
+        degraded_level=0,
+        counts=Counts(hit=0, data_insufficient=0, created=0, updated=0, retired=0),
         coverage=[],
     )
     calls: list[str] = []

@@ -44,8 +44,12 @@ def request_after_extraction(org_id: uuid.UUID, project_id: uuid.UUID, actor: st
             app.send_task(
                 "agent.refresh_private_kyb",
                 kwargs={
-                    "org_id": str(org_id), "project_id": str(project_id), "actor": actor,
-                    "run_no": run_no, "trace_id": trace_id_var.get(), "refresh_id": str(uuid.uuid4()),
+                    "org_id": str(org_id),
+                    "project_id": str(project_id),
+                    "actor": actor,
+                    "run_no": run_no,
+                    "trace_id": trace_id_var.get(),
+                    "refresh_id": str(uuid.uuid4()),
                 },
                 queue="agent_control",
             )

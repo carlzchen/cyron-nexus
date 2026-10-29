@@ -76,15 +76,24 @@ def test_unreviewed_private_documents_are_not_ready(seed: Any, doc_type: str) ->
     project = seed.project(org, scenario="kyb")
     with task_context(org, "svc:test"), session_scope(org) as session:
         document = Document(
-            org_id=org, source="upload", doc_type=doc_type, title="待处理资料",
-            object_key=f"uploads/{uuid.uuid4()}.pdf", sha256=uuid.uuid4().hex * 2,
-            mime_type="application/pdf", parse_status="parsed", created_by="test", updated_by="test",
+            org_id=org,
+            source="upload",
+            doc_type=doc_type,
+            title="待处理资料",
+            object_key=f"uploads/{uuid.uuid4()}.pdf",
+            sha256=uuid.uuid4().hex * 2,
+            mime_type="application/pdf",
+            parse_status="parsed",
+            created_by="test",
+            updated_by="test",
         )
         session.add(document)
         session.flush()
-        session.add(ProjectDocument(
-            org_id=org, project_id=project, document_id=document.id, created_by="test", updated_by="test"
-        ))
+        session.add(
+            ProjectDocument(
+                org_id=org, project_id=project, document_id=document.id, created_by="test", updated_by="test"
+            )
+        )
     with task_context(org, "svc:test"), session_scope(org) as session:
         assert not private_documents_ready(session, project)
 
@@ -94,9 +103,16 @@ def test_bank_import_and_removed_document_invalidate_older_evidence(seed: Any) -
     project = seed.project(org, scenario="kyb")
     with task_context(org, "svc:test"), session_scope(org) as session:
         document = Document(
-            org_id=org, source="upload", doc_type="bank_statement", title="银行流水",
-            object_key=f"uploads/{uuid.uuid4()}.pdf", sha256=uuid.uuid4().hex * 2,
-            mime_type="application/pdf", parse_status="parsed", created_by="test", updated_by="test",
+            org_id=org,
+            source="upload",
+            doc_type="bank_statement",
+            title="银行流水",
+            object_key=f"uploads/{uuid.uuid4()}.pdf",
+            sha256=uuid.uuid4().hex * 2,
+            mime_type="application/pdf",
+            parse_status="parsed",
+            created_by="test",
+            updated_by="test",
         )
         session.add(document)
         session.flush()
@@ -111,8 +127,12 @@ def test_bank_import_and_removed_document_invalidate_older_evidence(seed: Any) -
         assert not private_evidence_newer(session, project, baseline)
     with task_context(org, "svc:test"), session_scope(org) as session:
         imp = BankImport(
-            org_id=org, project_id=project, document_id=doc_id, status="proposed",
-            created_by="test", updated_by="test",
+            org_id=org,
+            project_id=project,
+            document_id=doc_id,
+            status="proposed",
+            created_by="test",
+            updated_by="test",
         )
         session.add(imp)
     with task_context(org, "svc:test"), session_scope(org) as session:

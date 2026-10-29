@@ -207,7 +207,9 @@ class _ExpandedTableHTMLParser(HTMLParser):
             for col in range(column, column + colspan):
                 if (row, col) in self._occupied:
                     raise ValueError("MinerU V1 table has overlapping spans")
-                self._occupied[row, col] = _clean_cell("".join(self._cell)) if (row, col) == (self._row, column) else ""
+                self._occupied[row, col] = (
+                    _clean_cell("".join(self._cell)) if (row, col) == (self._row, column) else ""
+                )
         self._cell = None
 
     def grid(self) -> list[list[str]]:
@@ -255,8 +257,10 @@ def _parse_with_mineru_v1(data: bytes, base_url: str, tier: str) -> list[ParsedP
         response = client.post(
             f"{base_url.rstrip('/')}/v1/file_parse",
             params={
-                "tier": tier, "ocr_mode": "txt" if tier == "flash" else "auto",
-                "output_formats": "structured_content", "wait_timeout": 1200,
+                "tier": tier,
+                "ocr_mode": "txt" if tier == "flash" else "auto",
+                "output_formats": "structured_content",
+                "wait_timeout": 1200,
             },
             files={"files": ("document.pdf", data, "application/pdf")},
         )
@@ -265,7 +269,12 @@ def _parse_with_mineru_v1(data: bytes, base_url: str, tier: str) -> list[ParsedP
     if response.status_code != 200 or not isinstance(payload, dict) or payload.get("status") != "completed":
         raise ValueError("MinerU V1 did not complete the document")
     files = payload.get("files")
-    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict) or files[0].get("status") != "completed":
+    if (
+        not isinstance(files, list)
+        or len(files) != 1
+        or not isinstance(files[0], dict)
+        or files[0].get("status") != "completed"
+    ):
         raise ValueError("MinerU V1 file result is missing or incomplete")
     content = files[0].get("content", {}).get("structured_content", {})
     pages = content.get("pages") if isinstance(content, dict) else None
@@ -302,10 +311,15 @@ def _parse_with_mineru_v1(data: bytes, base_url: str, tier: str) -> list[ParsedP
                     needs_manual = True
             elif kind not in {"image", "discarded"} and value.strip():
                 texts.append(value.strip())
-        parsed.append(ParsedPage(
-            page_no=page_no, text="\n".join(texts), tables=tables, parser="mineru",
-            status="needs_manual" if needs_manual else "ok",
-        ))
+        parsed.append(
+            ParsedPage(
+                page_no=page_no,
+                text="\n".join(texts),
+                tables=tables,
+                parser="mineru",
+                status="needs_manual" if needs_manual else "ok",
+            )
+        )
     with pymupdf.open(stream=data, filetype="pdf") as pdf:
         expected = set(range(1, pdf.page_count + 1))
     if len(parsed) != len(expected) or {page.page_no for page in parsed} != expected:

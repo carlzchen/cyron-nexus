@@ -264,6 +264,18 @@ def _mock_exchange() -> None:
     respx.get(url__regex=re.escape(SSE_STATIC) + r"/.*").mock(side_effect=download_handler)
 
 
+def _mock_registry() -> None:
+    """Registry enrichment runs in-process here; the GLEIF layer must not reach the network.
+
+    The synthetic issuer has no USCC, so the chain skips qcc/tianyancha/akshare (no key or no
+    registration code) and falls through to GLEIF by name. An empty result set keeps the run on the
+    fixture data path while still exercising the real lookup, persistence and degradation code.
+    """
+    respx.get(url__regex=re.escape("https://api.gleif.org/api/v1/lei-records") + r".*").mock(
+        return_value=httpx.Response(200, json={"data": []})
+    )
+
+
 def _embed_url() -> str:
     return f"{get_settings().model_server_url.rstrip('/')}/embed"
 
@@ -329,6 +341,7 @@ def test_ac1_full_pipeline_reaches_reviewing_with_cn_flags(
     del runtime
     org_id, project_id = _seed_project(pg_urls)
     _mock_exchange()
+    _mock_registry()
     respx.post(_embed_url()).mock(side_effect=_embed_ok)
     _install_real_steps(monkeypatch, org_id)
 

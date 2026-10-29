@@ -219,14 +219,20 @@ def request_rules_rerun(*, org_id: uuid.UUID, project_id: uuid.UUID, actor: str 
             app.send_task(
                 "agent.refresh_private_kyb",
                 kwargs={
-                    "org_id": str(org_id), "project_id": str(project_id), "actor": actor,
-                    "run_no": run_no, "trace_id": trace_id_var.get(), "refresh_id": str(uuid.uuid4()),
+                    "org_id": str(org_id),
+                    "project_id": str(project_id),
+                    "actor": actor,
+                    "run_no": run_no,
+                    "trace_id": trace_id_var.get(),
+                    "refresh_id": str(uuid.uuid4()),
                 },
                 queue="agent_control",
             )
             return True
         except Exception as exc:
-            logger.warning("vault: private KYB refresh dispatch failed for {}: {}", project_id, type(exc).__name__)
+            logger.warning(
+                "vault: private KYB refresh dispatch failed for {}: {}", project_id, type(exc).__name__
+            )
             return False
     principal = Principal(user_id=None, org_id=org_id, org_code="", actor=actor)
     try:

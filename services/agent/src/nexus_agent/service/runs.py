@@ -414,7 +414,9 @@ def _call_kyb_ubo(principal: Principal, project_id: uuid.UUID) -> UboRunResult:
     return UboRunResult.model_validate(response.json())
 
 
-def refresh_private_kyb(principal: Principal, project_id: uuid.UUID, run_no: int, trace_id: str) -> dict[str, str]:
+def refresh_private_kyb(
+    principal: Principal, project_id: uuid.UUID, run_no: int, trace_id: str
+) -> dict[str, str]:
     """Rebuild KYB inputs in order; retain the review marker until atomic clearance exists."""
     org_id = principal.org_id
     with session_scope(org_id) as session:
@@ -433,8 +435,11 @@ def refresh_private_kyb(principal: Principal, project_id: uuid.UUID, run_no: int
             raise TransientError("项目正在重算，稍后重试")
         try:
             kwargs = {
-                "org_id": str(org_id), "actor": principal.actor, "project_id": str(project_id),
-                "run_no": run_no, "trace_id": trace_id,
+                "org_id": str(org_id),
+                "actor": principal.actor,
+                "project_id": str(project_id),
+                "run_no": run_no,
+                "trace_id": trace_id,
             }
             run_step("extract.resolve_project", kwargs, 1200)
             run_step("graph.build_project", kwargs, 1200)

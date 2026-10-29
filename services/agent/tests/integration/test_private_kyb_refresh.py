@@ -17,7 +17,9 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize("failing_step", [None, "graph.build_project", "cn_private"])
-def test_refresh_orders_steps_and_retains_review_marker(seed: Any, monkeypatch: pytest.MonkeyPatch, failing_step: str | None) -> None:
+def test_refresh_orders_steps_and_retains_review_marker(
+    seed: Any, monkeypatch: pytest.MonkeyPatch, failing_step: str | None
+) -> None:
     org = seed.org()
     project = seed.project(org, scenario="kyb", status="reviewing", current_run_no=1)
     with session_scope(org) as session:
@@ -34,8 +36,12 @@ def test_refresh_orders_steps_and_retains_review_marker(seed: Any, monkeypatch: 
         return {}
 
     result = RuleRunResult(
-        rule_run_id=uuid.uuid4(), status="succeeded", backend=GraphBackend.model_validate("neo4j"),
-        degraded_level=0, counts=Counts(hit=0, data_insufficient=0, created=0, updated=0, retired=0), coverage=[],
+        rule_run_id=uuid.uuid4(),
+        status="succeeded",
+        backend=GraphBackend.model_validate("neo4j"),
+        degraded_level=0,
+        counts=Counts(hit=0, data_insufficient=0, created=0, updated=0, retired=0),
+        coverage=[],
     )
 
     def rules(principal: Any, project_id: Any, code: str) -> RuleRunResult:
@@ -64,7 +70,9 @@ def test_refresh_orders_steps_and_retains_review_marker(seed: Any, monkeypatch: 
 
 
 @pytest.mark.parametrize("waiting_on", ["project", "documents"])
-def test_refresh_waits_for_project_and_documents(seed: Any, monkeypatch: pytest.MonkeyPatch, waiting_on: str) -> None:
+def test_refresh_waits_for_project_and_documents(
+    seed: Any, monkeypatch: pytest.MonkeyPatch, waiting_on: str
+) -> None:
     from nexus_common.errors import TransientError
 
     org = seed.org()
