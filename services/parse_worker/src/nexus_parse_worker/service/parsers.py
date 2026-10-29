@@ -117,6 +117,8 @@ def _call_mineru(data: bytes) -> list[ParsedPage]:
 
 def _parse_with_mineru(data: bytes) -> list[ParsedPage]:
     settings = get_settings()
+    if settings.mineru_protocol == "v1":
+        return _parse_with_mineru_v1(data, settings.mineru_url, settings.mineru_tier)
     url = f"{settings.mineru_url.rstrip('/')}/file_parse"
     timeout = httpx.Timeout(settings.http_read_timeout_s, connect=settings.http_connect_timeout_s)
     with httpx.Client(timeout=timeout) as client:
@@ -161,6 +163,154 @@ def _parse_with_mineru(data: bytes) -> list[ParsedPage]:
         )
         for page_no in page_numbers
     ]
+
+
+class _ExpandedTableHTMLParser(HTMLParser):
+    """Convert HTML cells into a grid, preserving merged-cell positions as blanks."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._occupied: dict[tuple[int, int], str] = {}
+        self._row = -1
+        self._cell: list[str] | None = None
+        self._span = (1, 1)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "tr":
+            self._row += 1
+        elif tag in {"td", "th"} and self._row >= 0:
+            attributes = dict(attrs)
+            try:
+                colspan, rowspan = int(attributes.get("colspan") or 1), int(attributes.get("rowspan") or 1)
+            except ValueError as exc:
+                raise ValueError("MinerU V1 table has invalid spans") from exc
+            if not (1 <= colspan <= 100 and 1 <= rowspan <= 100):
+                raise ValueError("MinerU V1 table spans are out of range")
+            self._span = (colspan, rowspan)
+            self._cell = []
+        elif tag == "br" and self._cell is not None:
+            self._cell.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag not in {"td", "th"} or self._cell is None:
+            return
+        column = 0
+        while (self._row, column) in self._occupied:
+            column += 1
+        colspan, rowspan = self._span
+        for row in range(self._row, self._row + rowspan):
+            for col in range(column, column + colspan):
+                if (row, col) in self._occupied:
+                    raise ValueError("MinerU V1 table has overlapping spans")
+                self._occupied[row, col] = _clean_cell("".join(self._cell)) if (row, col) == (self._row, column) else ""
+        self._cell = None
+
+    def grid(self) -> list[list[str]]:
+        if not self._occupied:
+            return []
+        height = max(row for row, _ in self._occupied) + 1
+        width = max(col for _, col in self._occupied) + 1
+        if height > self._row + 1 or width > 500:
+            raise ValueError("MinerU V1 table has invalid dimensions")
+        return [[self._occupied.get((row, col), "") for col in range(width)] for row in range(height)]
+
+
+def _v1_table_cells(value: str) -> list[list[str]]:
+    if value.lstrip().lower().startswith("<table"):
+        parser = _ExpandedTableHTMLParser()
+        parser.feed(value)
+        parser.close()
+        return parser.grid()
+    return _markdown_table_cells(value)
+
+
+def _markdown_table_cells(value: str) -> list[list[str]]:
+    """Read simple Markdown tables; reject ambiguous rows instead of inventing cells."""
+    rows: list[list[str]] = []
+    for line in value.splitlines():
+        line = line.strip()
+        if not line.startswith("|") or not line.endswith("|") or "\\|" in line:
+            return []
+        cells = [cell.strip() for cell in line[1:-1].split("|")]
+        if len(cells) < 2:
+            return []
+        if all(cell and set(cell) <= set(":- ") for cell in cells):
+            continue
+        if rows and len(cells) != len(rows[0]):
+            return []
+        rows.append(cells)
+    return rows
+
+
+def _parse_with_mineru_v1(data: bytes, base_url: str, tier: str) -> list[ParsedPage]:
+    """Consume the local MinerU 4 structured-content response without hiding partial jobs."""
+    settings = get_settings()
+    timeout = httpx.Timeout(max(settings.http_read_timeout_s, 1200), connect=settings.http_connect_timeout_s)
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
+        response = client.post(
+            f"{base_url.rstrip('/')}/v1/file_parse",
+            params={
+                "tier": tier, "ocr_mode": "txt" if tier == "flash" else "auto",
+                "output_formats": "structured_content", "wait_timeout": 1200,
+            },
+            files={"files": ("document.pdf", data, "application/pdf")},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    if response.status_code != 200 or not isinstance(payload, dict) or payload.get("status") != "completed":
+        raise ValueError("MinerU V1 did not complete the document")
+    files = payload.get("files")
+    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict) or files[0].get("status") != "completed":
+        raise ValueError("MinerU V1 file result is missing or incomplete")
+    content = files[0].get("content", {}).get("structured_content", {})
+    pages = content.get("pages") if isinstance(content, dict) else None
+    if not isinstance(pages, list):
+        raise ValueError("MinerU V1 structured pages missing")
+    parsed: list[ParsedPage] = []
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("page_idx"), int):
+            raise ValueError("MinerU V1 page index missing")
+        page_no = page["page_idx"] + 1
+        blocks = page.get("blocks")
+        if not isinstance(blocks, list):
+            raise ValueError("MinerU V1 page blocks missing")
+        texts: list[str] = []
+        tables: list[ParsedTable] = []
+        needs_manual = False
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            kind, value = block.get("type"), block.get("content")
+            if not isinstance(value, str):
+                continue
+            if kind == "table":
+                try:
+                    cells = _v1_table_cells(value)
+                except ValueError:
+                    cells = []
+                if cells:
+                    tables.append(ParsedTable(page_no=page_no, cells=cells))
+                else:
+                    # Preserve the source text and mark the page for review, rather than silently
+                    # guessing column boundaries or discarding an otherwise valid document.
+                    texts.append(value)
+                    needs_manual = True
+            elif kind not in {"image", "discarded"} and value.strip():
+                texts.append(value.strip())
+        parsed.append(ParsedPage(
+            page_no=page_no, text="\n".join(texts), tables=tables, parser="mineru",
+            status="needs_manual" if needs_manual else "ok",
+        ))
+    with pymupdf.open(stream=data, filetype="pdf") as pdf:
+        expected = set(range(1, pdf.page_count + 1))
+    if len(parsed) != len(expected) or {page.page_no for page in parsed} != expected:
+        raise ValueError("MinerU V1 did not return every document page")
+    return parsed
 
 
 def _mineru_content_list(payload: Any) -> list[Any]:

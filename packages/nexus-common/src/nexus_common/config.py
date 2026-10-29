@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     model_server_url: str = "http://localhost:8100"
     vllm_url: str = "http://localhost:8200/v1"
     mineru_url: str = "http://localhost:8300"
+    mineru_protocol: Literal["legacy", "v1"] = "legacy"
+    mineru_tier: Literal["basic", "flash"] = "basic"
     opa_url: str = "http://localhost:8181"
     nacos_url: str = "http://localhost:8848"
 
