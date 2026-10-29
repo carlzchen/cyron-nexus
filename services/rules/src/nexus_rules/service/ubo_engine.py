@@ -344,14 +344,25 @@ def _fallback_rows(facts: FactsPort, group: frozenset[UUID]) -> list[UboOwnerRow
     return rows
 
 
-def _coverage(rule: Rule, rows: Sequence[UboOwnerRow], layers: Mapping[str, int]) -> RuleCoverage:
+def _coverage(
+    rule: Rule, rows: Sequence[UboOwnerRow], layers: Mapping[str, int], *, has_data: bool
+) -> RuleCoverage:
+    """Build one rule's coverage from whether its inputs existed at all.
+
+    An empty owner list means two very different things: the ownership chain was read and nobody
+    reached the threshold (a real no-hit), or the chain was never available (e.g. the Tianyancha
+    free plan gates shareholder data and the graph therefore has zero ownership edges). Only the
+    caller knows which one happened, so ``has_data`` is explicit here: reporting the second case as
+    ``targets_with_data=1, data_insufficient=0`` would present "no data" as a clean check and
+    contradict the empty/incomplete UBO projection (T105).
+    """
     return RuleCoverage(
         rule_id=rule.id,
         title=rule.title,
         targets=1,
-        targets_with_data=1,
+        targets_with_data=1 if has_data else 0,
         hits=len(rows),
-        data_insufficient=0,
+        data_insufficient=0 if has_data else 1,
         layers=dict(layers),
     )
 
@@ -414,11 +425,18 @@ def compute(
     degraded_level = PG_SNAPSHOT_LEVEL if degraded_after else 0
 
     equity_rows, all_equity_rows, equity_incomplete = _equity_rows(result, threshold)
+    # ``layers`` counts the ownership edges the graph actually walked, so a non-empty mapping (or any
+    # person found below the threshold) proves the chain was available. Empty means we never had
+    # shareholder data, which is different from "read it and found nobody at/above 25%".
+    equity_has_data = bool(result.layers) or bool(all_equity_rows)
     incomplete = equity_incomplete
     ratios = {row.person_entity_id: row.ratio for row in all_equity_rows if row.person_entity_id}
     group = frozenset(entity_id for entity_id in (entity, project.issuer_entity_id) if entity_id is not None)
 
     control_rows = _control_rows(facts, control_kinds, group, ratios, incomplete)
+    # Measure control evidence before the dedupe below: a controller who is already listed under
+    # KYB-01 still proves that control data existed.
+    control_has_data = bool(control_rows)
     # A person already listed under KYB-01 does not need a second "actual control" row.
     identities = {row.person_entity_id for row in equity_rows if row.person_entity_id is not None}
     control_rows = [row for row in control_rows if row.person_entity_id not in identities]
@@ -427,16 +445,16 @@ def compute(
     coverage: list[RuleCoverage] = []
     if equity_rule is not None and (selected is None or equity_rule.id in selected):
         rows.extend(equity_rows)
-        coverage.append(_coverage(equity_rule, equity_rows, result.layers))
+        coverage.append(_coverage(equity_rule, equity_rows, result.layers, has_data=equity_has_data))
     if control_rule is not None and (selected is None or control_rule.id in selected):
         rows.extend(control_rows)
-        coverage.append(_coverage(control_rule, control_rows, result.layers))
+        coverage.append(_coverage(control_rule, control_rows, result.layers, has_data=control_has_data))
 
     if not rows and fallback_rule is not None and (selected is None or fallback_rule.id in selected):
         fallback_rows = _fallback_rows(facts, group)
         rows.extend(fallback_rows)
         incomplete = True
-        coverage.append(_coverage(fallback_rule, fallback_rows, result.layers))
+        coverage.append(_coverage(fallback_rule, fallback_rows, result.layers, has_data=bool(fallback_rows)))
 
     return UboComputation(
         entity_id=entity,

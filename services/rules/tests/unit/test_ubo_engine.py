@@ -123,7 +123,8 @@ def ubo_result(
         owners=list(owners),
         incomplete=incomplete,
         cycles_truncated=cycles,
-        layers=dict(layers or {"document": 1}),
+        # ``layers={}`` is a meaningful case (no ownership edges walked); only None means "default".
+        layers=dict(layers) if layers is not None else {"document": 1},
     )
 
 
@@ -325,3 +326,65 @@ def test_rule_ids_subset_limits_the_output_rows() -> None:
 
     assert result.owners == ()
     assert [item.rule_id for item in result.coverage] == ["KYB-02"]
+
+
+# ------------------------------------------------------- coverage: no data vs. no hit (T105)
+
+
+def test_coverage_marks_data_insufficient_without_ownership_or_officer_facts() -> None:
+    """Zero ownership edges and no control/officer facts: every KYB rule reports missing data.
+
+    This is the Tianyancha-free-plan case: the UBO projection is empty *because no data was
+    available*. Reporting ``targets_with_data=1, data_insufficient=0`` would present it as a clean
+    "checked, no UBO" result, which is exactly what T105 forbids.
+    """
+    graph = FakeGraph(ubo_result(layers={}))
+
+    result = compute(FakeProject(), ISSUER, ruleset(), facts=FakeFacts(ISSUER), graph=graph)
+
+    assert result.owners == ()
+    coverage = {item.rule_id: item for item in result.coverage}
+    assert set(coverage) == {"KYB-01", "KYB-02", "KYB-03"}
+    for rule_id, item in coverage.items():
+        assert item.targets_with_data == 0, rule_id
+        assert item.data_insufficient == 1, rule_id
+        assert item.hits == 0, rule_id
+        assert item.layers == {}, rule_id
+
+
+def test_coverage_keeps_data_present_when_shareholders_exist_below_threshold() -> None:
+    """Edges were read and someone held 10%: a real no-hit, not missing data."""
+    graph = FakeGraph(ubo_result(owner(PERSON_A, "甲", "0.10", edge_key="a" * 64)))
+
+    result = compute(FakeProject(), ISSUER, ruleset(), facts=FakeFacts(ISSUER), graph=graph)
+
+    equity = next(item for item in result.coverage if item.rule_id == "KYB-01")
+    assert result.owners == ()
+    assert equity.targets_with_data == 1
+    assert equity.data_insufficient == 0
+    assert equity.hits == 0
+
+
+def test_coverage_counts_control_evidence_even_when_the_person_is_an_equity_owner() -> None:
+    """A controller already listed under KYB-01 is deduped from the rows but still proves data."""
+    control = fact(
+        "control_arrangement",
+        ISSUER,
+        PERSON_A,
+        {"controller_name": "甲", "control_type": "voting_proxy", "company_name": "发行人甲"},
+    )
+    graph = FakeGraph(ubo_result(owner(PERSON_A, "甲", "0.30", edge_key="a" * 64)))
+
+    result = compute(
+        FakeProject(),
+        ISSUER,
+        ruleset(),
+        facts=FakeFacts(ISSUER, [control]),
+        graph=graph,
+    )
+
+    assert [row.control_type for row in result.owners] == ["equity_25"]
+    control_coverage = next(item for item in result.coverage if item.rule_id == "KYB-02")
+    assert control_coverage.targets_with_data == 1
+    assert control_coverage.data_insufficient == 0
+    assert control_coverage.hits == 0
