@@ -27,6 +27,8 @@ from nexus_common.ubo_status import (
     ubo_result_is_current,
 )
 from nexus_contracts.generated.api import (
+    KybCompanySearchRequest,
+    KybCompanySearchResult,
     KybProjectCreate,
     PathStep,
     UboComputation,
@@ -223,6 +225,33 @@ def _project_exists_error(principal: Principal, existing: uuid.UUID) -> NexusErr
     return NexusError(
         "PROJECT_EXISTS", "a KYB project for this USCC already exists", existing_project_id=str(existing)
     )
+
+
+@router.post(
+    "/kyb/search",
+    response_model=KybCompanySearchResult,
+    response_class=RequestIdJSONResponse,
+    operation_id="searchKybCompanies",
+)
+def search_kyb_companies(
+    body: KybCompanySearchRequest,
+    current: Annotated[Principal, Depends(gateway_principal)],
+) -> KybCompanySearchResult:
+    """Name-first KYB entry point.
+
+    Returns every candidate with the identifiers the user needs to double-check on the official
+    registry (USCC on 国家企业信用信息公示系统, LEI at GLEIF, CR at the Hong Kong Companies
+    Registry). The first hit is never selected automatically.
+    """
+    authorize(current, "create", None)
+    result = call_internal(
+        current,
+        "registry",
+        "POST",
+        "/internal/registry/search",
+        payload={"query": body.query, "query_type": "name", "limit": body.limit},
+    )
+    return KybCompanySearchResult.model_validate(result)
 
 
 @router.post(

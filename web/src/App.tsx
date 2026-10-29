@@ -1,10 +1,10 @@
 /** Routes (planner-owned; architecture.md section 7). Pages live in src/pages/<name>/index.tsx. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConfigProvider, Result, Skeleton, theme } from "antd";
+import { ConfigProvider, Result, Skeleton } from "antd";
 import { useEffect, type ReactNode } from "react";
 import { useMe } from "@/api/hooks";
 import { antdLocale, I18nProvider, useI18n } from "@/i18n";
-import { useSystemDark } from "@/theme";
+import { buildTheme, useSystemDark } from "@/theme";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout, RequireAuth } from "@/components";
 import CandidatesPage from "@/pages/candidates";
@@ -102,7 +102,7 @@ function LocalizedApp() {
   return (
     <ConfigProvider
       locale={antdLocale(locale)}
-      theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}
+      theme={buildTheme(dark)}
     >
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>

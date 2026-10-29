@@ -12,6 +12,7 @@ import {
   Table,
   Tag,
   Typography,
+  theme,
 } from "antd";
 import type { TableProps } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,9 +76,11 @@ function KybCreateForm() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const me = useMe();
+  const [query, setQuery] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selected, setSelected] = useState<Schemas["KybCompanyHit"] | null>(null);
   const [uscc, setUscc] = useState("");
   const [groupId, setGroupId] = useState<string | undefined>(undefined);
-  const [companyName, setCompanyName] = useState("");
   const [title, setTitle] = useState("");
   const [usccError, setUsccError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -88,9 +91,36 @@ function KybCreateForm() {
     onSuccess: (project) => navigate(`/kyb/${project.id}`),
   });
 
+  const search = useQuery({
+    queryKey: ["kyb-search", searchTerm],
+    queryFn: async (): Promise<Schemas["KybCompanySearchResult"]> =>
+      unwrap(await api.POST("/kyb/search", { body: { query: searchTerm, limit: 10 } })),
+    enabled: searchTerm !== "",
+    retry: false,
+  });
+
+  const hits = search.data?.hits ?? [];
   const groups = me.data?.groups ?? [];
   const isProjectExists = problemCode(create.error) === "PROJECT_EXISTS";
   const existingProjectId = problemStringField(create.error, "existing_project_id");
+
+  const runSearch = () => {
+    const term = query.trim();
+    if (term === "") return;
+    setSelected(null);
+    setUscc("");
+    setUsccError(null);
+    create.reset();
+    setSearchTerm(term);
+  };
+
+  const choose = (hit: Schemas["KybCompanyHit"]) => {
+    setSelected(hit);
+    setUscc(hit.uscc ?? "");
+    setUsccError(null);
+    create.reset();
+    if (title.trim() === "") setTitle(hit.name);
+  };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -110,9 +140,8 @@ function KybCreateForm() {
     setFormError(null);
 
     const body: Schemas["KybProjectCreate"] = { uscc: normalized, group_id: groupId };
-    const trimmedCompany = companyName.trim();
+    if (selected !== null) body.company_name = selected.name;
     const trimmedTitle = title.trim();
-    if (trimmedCompany !== "") body.company_name = trimmedCompany;
     if (trimmedTitle !== "") body.title = trimmedTitle;
     create.mutate(body);
   };
@@ -123,9 +152,7 @@ function KybCreateForm() {
         <Typography.Title level={3} style={{ marginBottom: 4 }}>
           {t("kyb.create_title")}
         </Typography.Title>
-        <Typography.Text type="secondary">
-          {t("kyb.create_subtitle")}
-        </Typography.Text>
+        <Typography.Text type="secondary">{t("kyb.create_subtitle")}</Typography.Text>
       </div>
 
       <Card data-testid="kyb-create-card">
@@ -151,14 +178,64 @@ function KybCreateForm() {
             <ProblemAlert error={isProjectExists ? undefined : create.error} />
 
             <div>
-              <Typography.Text strong>{t("kyb.uscc_label")}</Typography.Text>
+              <Typography.Text strong>{t("kyb.search_label")}</Typography.Text>
+              <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 8 }}>
+                {t("kyb.search_hint")}
+              </Typography.Paragraph>
+              <Space.Compact style={{ width: "100%" }}>
+                <Input
+                  data-testid="kyb-search-input"
+                  value={query}
+                  autoComplete="off"
+                  placeholder={t("kyb.search_placeholder")}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onPressEnter={runSearch}
+                />
+                <Button
+                  type="primary"
+                  data-testid="kyb-search-button"
+                  loading={search.isFetching}
+                  onClick={runSearch}
+                >
+                  {t("kyb.search_button")}
+                </Button>
+              </Space.Compact>
+            </div>
+
+            {search.isFetching ? (
+              <Typography.Text type="secondary">{t("kyb.searching")}</Typography.Text>
+            ) : null}
+            {search.isError ? <ProblemAlert error={search.error} /> : null}
+            {search.isSuccess && hits.length === 0 ? (
+              <Alert data-testid="kyb-search-empty" type="info" showIcon message={t("kyb.search_empty")} />
+            ) : null}
+            {hits.length > 0 ? (
+              <div data-testid="kyb-search-results">
+                <Typography.Text type="secondary">
+                  {t("kyb.results_count", { count: hits.length })}
+                </Typography.Text>
+                <div style={{ marginTop: 8 }}>
+                  {hits.map((hit, index) => (
+                    <KybCompanyCard
+                      key={`${hit.name}-${hit.uscc ?? hit.lei ?? hit.hk_cr_no ?? index}`}
+                      hit={hit}
+                      selected={selected === hit}
+                      onSelect={() => choose(hit)}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div>
+              <Typography.Text type="secondary">{t("kyb.manual_label")}</Typography.Text>
               <Input
                 data-testid="kyb-uscc"
                 style={{ marginTop: 8 }}
                 value={uscc}
                 maxLength={18}
                 autoComplete="off"
-                placeholder={t("kyb.uscc_placeholder")}
+                placeholder={t("kyb.manual_placeholder")}
                 onChange={(event) => {
                   setUscc(event.target.value);
                   setUsccError(null);
@@ -199,18 +276,6 @@ function KybCreateForm() {
             </div>
 
             <div>
-              <Typography.Text strong>{t("kyb.company_label")}</Typography.Text>
-              <Input
-                data-testid="kyb-company-name"
-                style={{ marginTop: 8 }}
-                value={companyName}
-                maxLength={300}
-                placeholder={t("kyb.company_placeholder")}
-                onChange={(event) => setCompanyName(event.target.value)}
-              />
-            </div>
-
-            <div>
               <Typography.Text strong>{t("kyb.title_label")}</Typography.Text>
               <Input
                 data-testid="kyb-title"
@@ -238,6 +303,102 @@ function KybCreateForm() {
         </form>
       </Card>
     </Space>
+  );
+}
+
+/** One candidate returned by the name search. The user must be able to verify every identifier. */
+function KybCompanyCard({
+  hit,
+  selected,
+  onSelect,
+}: {
+  hit: Schemas["KybCompanyHit"];
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const { t } = useI18n();
+  const { token } = theme.useToken();
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid="kyb-search-hit"
+      onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") onSelect();
+      }}
+      style={{
+        border: `1px solid ${selected ? token.colorPrimary : token.colorBorderSecondary}`,
+        background: selected ? token.colorPrimaryBg : token.colorBgContainer,
+        borderRadius: 8,
+        padding: 14,
+        marginBottom: 10,
+        cursor: "pointer",
+      }}
+    >
+      <Space direction="vertical" size={6} style={{ width: "100%" }}>
+        <Space wrap size={8}>
+          <Typography.Text strong>{hit.name}</Typography.Text>
+          <Tag>{hit.provider}</Tag>
+          {hit.status_text ? <Tag color="green">{hit.status_text}</Tag> : null}
+          {selected ? <Tag color="blue">{t("kyb.selected")}</Tag> : null}
+        </Space>
+        <Space wrap size={16}>
+          {hit.uscc ? (
+            <Identifier
+              label={t("kyb.ident_uscc")}
+              value={hit.uscc}
+              href="https://www.gsxt.gov.cn/index.html"
+              linkText={t("kyb.check_gsxt")}
+            />
+          ) : null}
+          {hit.lei ? (
+            <Identifier
+              label={t("kyb.ident_lei")}
+              value={hit.lei}
+              href={`https://search.gleif.org/#/record/${hit.lei}`}
+              linkText={t("kyb.check_gleif")}
+            />
+          ) : null}
+          {hit.hk_cr_no ? (
+            <Identifier
+              label={t("kyb.ident_cr")}
+              value={hit.hk_cr_no}
+              href="https://www.icris.cr.gov.hk/csci/"
+              linkText={t("kyb.check_icris")}
+            />
+          ) : null}
+        </Space>
+        {hit.registered_address ? (
+          <Typography.Text type="secondary">{hit.registered_address}</Typography.Text>
+        ) : null}
+        {!hit.uscc ? (
+          <Typography.Text type="warning">{t("kyb.no_uscc")}</Typography.Text>
+        ) : null}
+      </Space>
+    </div>
+  );
+}
+
+function Identifier({
+  label,
+  value,
+  href,
+  linkText,
+}: {
+  label: string;
+  value: string;
+  href: string;
+  linkText: string;
+}) {
+  return (
+    <span>
+      <Typography.Text type="secondary">{label}：</Typography.Text>
+      <Typography.Text code>{value}</Typography.Text>{" "}
+      <Typography.Link href={href} target="_blank" rel="noreferrer">
+        {linkText}
+      </Typography.Link>
+    </span>
   );
 }
 

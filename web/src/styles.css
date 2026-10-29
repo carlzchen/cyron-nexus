@@ -1,0 +1,125 @@
+:root {
+  --nx-gold: #b08d57;
+  --nx-navy: #0b2545;
+  --nx-ivory: #f6f4ef;
+  --nx-ink: #090d12;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--nx-ivory);
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    background: var(--nx-ink);
+  }
+}
+
+/* A wordmark, not a product logo: spaced serif capitals with a gold rule underneath. */
+.nx-wordmark {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.1;
+  text-decoration: none;
+}
+
+.nx-wordmark span {
+  font-family: Georgia, "Times New Roman", "Songti SC", serif;
+  font-size: 19px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.nx-wordmark small {
+  margin-top: 4px;
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--nx-gold);
+}
+
+.nx-page {
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 28px 32px 56px;
+}
+
+.nx-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--nx-gold);
+}
+
+.nx-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 8px 0 24px;
+  border-bottom: 1px solid rgba(176, 141, 87, 0.35);
+  margin-bottom: 8px;
+}
+
+.nx-hero h1,
+.nx-hero h2,
+.nx-hero h3 {
+  font-family: Georgia, "Times New Roman", "Songti SC", serif;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.ant-typography h1,
+.ant-typography h2,
+.ant-typography h3,
+.ant-typography h4,
+h1.ant-typography,
+h2.ant-typography,
+h3.ant-typography,
+h4.ant-typography {
+  font-family: Georgia, "Times New Roman", "Songti SC", serif;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.ant-menu-item-group-title {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  padding-top: 14px;
+}
+
+.ant-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.ant-card-head {
+  border-bottom: 1px solid rgba(176, 141, 87, 0.18);
+}
+
+@media (max-width: 900px) {
+  .nx-page {
+    padding: 20px 16px 40px;
+  }
+
+  .nx-header-user {
+    display: none;
+  }
+
+  .nx-hero h1 {
+    font-size: 24px;
+  }
+}

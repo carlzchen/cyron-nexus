@@ -1235,6 +1235,29 @@ paths:
         "422": { $ref: "#/components/responses/ValidationError" }
         "502": { $ref: "#/components/responses/UpstreamError" }
 
+  /kyb/search:
+    post:
+      tags: [kyb]
+      operationId: searchKybCompanies
+      summary: |
+        按名称搜索企业（KYB 创建第一步）。返回统一社会信用代码、LEI、香港公司注册编号（CR）
+        和登记状态，供用户核对后再创建；不自动选择第一条。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KybCompanySearchRequest" }
+      responses:
+        "200":
+          description: OK（可能为空；结果由用户核对后选择）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KybCompanySearchResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+
   /kyb/projects/{project_id}/ubo:
     parameters: [ { $ref: "#/components/parameters/ProjectId" } ]
     get:
@@ -2732,6 +2755,43 @@ components:
         group_id: { type: string, format: uuid }
         title: { type: string, minLength: 1, maxLength: 200, description: 缺省为企业名称 }
         company_name: { type: string, maxLength: 300, description: "工商名称（补全前显示用）" }
+
+    KybCompanySearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 200 }
+        limit: { type: integer, minimum: 1, maximum: 20, default: 10 }
+
+    KybCompanyHit:
+      type: object
+      required: [name, provider, confidence]
+      properties:
+        entity_id: { type: [string, "null"], format: uuid, description: 已在本库中存在的实体 }
+        name: { type: string }
+        uscc: { type: [string, "null"], description: 中国大陆统一社会信用代码 }
+        lei: { type: [string, "null"], description: GLEIF 法人识别编码 }
+        hk_cr_no: { type: [string, "null"], description: 香港公司注册编号（CR）；香港商业登记号（BR）需在税务局核对 }
+        provider: { type: string, description: "数据来源：qcc_mcp / tianyancha_mcp / akshare / gleif / fixture" }
+        confidence: { type: string, description: 名称匹配度（十进制字符串 0–1，仅供排序） }
+        registered_address: { type: [string, "null"] }
+        status_text: { type: [string, "null"] }
+
+    KybSkippedProvider:
+      type: object
+      required: [provider, reason]
+      properties:
+        provider: { type: string }
+        reason: { type: string }
+        detail: { type: [string, "null"] }
+
+    KybCompanySearchResult:
+      type: object
+      required: [hits, skipped]
+      properties:
+        hits: { type: array, items: { $ref: "#/components/schemas/KybCompanyHit" } }
+        skipped: { type: array, items: { $ref: "#/components/schemas/KybSkippedProvider" } }
 
     UboControlType:
       type: string

@@ -287,18 +287,27 @@ export default function ProjectsPage() {
   return (
     <div data-testid="page-projects">
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-        <Space style={{ width: "100%", justifyContent: "space-between" }}>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            {t("projects.page_title")}
-          </Typography.Title>
-          <Button type="primary" data-testid="new-project-button" onClick={() => setCreating(true)}>
-            {t("projects.new")}
-          </Button>
-        </Space>
+        <div className="nx-hero">
+          <div>
+            <div className="nx-eyebrow">{t("projects.hero_eyebrow")}</div>
+            <Typography.Title level={1} style={{ margin: "8px 0 6px" }}>
+              {t("projects.hero_title")}
+            </Typography.Title>
+            <Typography.Text type="secondary">{t("projects.hero_subtitle")}</Typography.Text>
+          </div>
+          <Space wrap>
+            <Button onClick={() => navigate("/kyb")} data-testid="new-kyb-button">
+              {t("projects.new_kyb")}
+            </Button>
+            <Button type="primary" data-testid="new-project-button" onClick={() => setCreating(true)}>
+              {t("projects.new")}
+            </Button>
+          </Space>
+        </div>
 
         <ProblemAlert error={list.error} />
 
-        <Card>
+        <Card title={t("projects.recent")} styles={{ header: { borderBottom: "none" } }}>
           <Table<Schemas["Project"]>
             rowKey="id"
             data-testid="projects-table"

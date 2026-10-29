@@ -318,4 +318,55 @@ describe("KybPage", () => {
     expect(await screen.findByTestId(`kyb-row-${recalculated.id}`)).toBeInTheDocument();
     expect(screen.queryByTestId(`kyb-row-${initial.id}`)).toBeNull();
   });
+
+  test("name search lists the identifiers and creates from the chosen candidate", async () => {
+    const posted: Schemas["KybProjectCreate"][] = [];
+    server.use(
+      http.post("/api/v1/kyb/search", () =>
+        HttpResponse.json({
+          hits: [
+            {
+              entity_id: null,
+              name: "示例科技有限公司",
+              uscc: KYB_VALID_USCC,
+              lei: "549300ZHRXVJK0XLDL63",
+              hk_cr_no: null,
+              provider: "tianyancha_mcp",
+              confidence: "0.93",
+              registered_address: "北京市朝阳区",
+              status_text: "存续",
+            },
+          ],
+          skipped: [],
+        }),
+      ),
+      createKybHandler((body) => posted.push(body)),
+    );
+
+    renderKybPage("/kyb");
+    const user = userEvent.setup({ delay: null });
+    await user.click(await screen.findByText("项目组一"));
+    await user.type(screen.getByTestId("kyb-search-input"), "示例科技");
+    await user.click(screen.getByTestId("kyb-search-button"));
+
+    const hit = await screen.findByTestId("kyb-search-hit");
+    // Every identifier is visible so the user can double-check it on the official registry.
+    expect(within(hit).getByText(/统一社会信用代码/)).toBeInTheDocument();
+    expect(within(hit).getByText(KYB_VALID_USCC)).toBeInTheDocument();
+    expect(within(hit).getByText(/LEI：/)).toBeInTheDocument();
+    expect(within(hit).getByRole("link", { name: "在 GLEIF 核对" })).toHaveAttribute(
+      "href",
+      "https://search.gleif.org/#/record/549300ZHRXVJK0XLDL63",
+    );
+
+    await user.click(hit);
+    await user.click(screen.getByTestId("kyb-create-submit"));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({
+      uscc: KYB_VALID_USCC,
+      company_name: "示例科技有限公司",
+      title: "示例科技有限公司",
+    });
+  });
 });

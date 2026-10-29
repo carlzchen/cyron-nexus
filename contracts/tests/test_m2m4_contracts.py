@@ -367,19 +367,28 @@ def test_staged_fact_kinds_have_an_owner_task() -> None:
         assert kind in _text_of(tasks[tid]), f"{tid} 的任务描述里没有提到 {kind}"
 
 
+#: The fact-kind labels moved into the i18n dictionaries when the UI became trilingual. These are
+#: the two dictionaries that must stay in lockstep with the openapi enum (facts page + graph page).
+FACT_KIND_DICTIONARIES = {
+    "facts": (ROOT / "web/src/i18n/domains/facts.ts", "facts.kind."),
+    "graph": (ROOT / "web/src/i18n/domains/graph.ts", "graph.fact_kind."),
+}
+
+
+def _dictionary_fact_kinds(path: Path, prefix: str) -> set[str]:
+    text = path.read_text(encoding="utf-8")
+    return set(re.findall(rf'"{re.escape(prefix)}([a-z_]+)":', text))
+
+
 def test_openapi_fact_kind_matches_web_labels() -> None:
     """openapi 的 FactKind 与 web 的两张标签表必须同时扩展——这是 T30 分阶段的原因，T67 落地后仍要成立。"""
     openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
-    sources = {
-        "facts": (ROOT / "web/src/pages/facts/index.tsx").read_text(encoding="utf-8"),
-        "graph": (ROOT / "web/src/pages/graph/elements.ts").read_text(encoding="utf-8"),
-    }
-    for name, source in sources.items():
-        block = source.split("FACT_KIND_LABELS", 1)[1]
+    for name, (path, prefix) in FACT_KIND_DICTIONARIES.items():
+        keys = _dictionary_fact_kinds(path, prefix)
         for kind in openapi_kinds:
-            assert f"{kind}:" in block, f"{name} 的标签表缺 {kind}（tsc 会报缺 key）"
+            assert kind in keys, f"{name} 的标签表缺 {kind}（tsc 会报缺 key）"
         for kind in STAGED_FACT_KINDS:
-            assert f"{kind}:" not in block, f"{name} 已经加了 {kind}，说明 T67 该落地并从 STAGED 删掉了"
+            assert kind not in keys, f"{name} 已经加了 {kind}，说明 T67 该落地并从 STAGED 删掉了"
 
 
 #: facts.schema.json 的 $defs 里除 payload 之外的基础类型（被 payload 组合引用，本身不是 FactKind）。
@@ -431,12 +440,8 @@ def test_web_fact_kind_labels_match_openapi_exactly() -> None:
     只加标签不改 openapi（多出未知键）或只改 openapi 不加标签（缺 key）都会在这里失败。
     """
     openapi_kinds = set(_openapi()["components"]["schemas"]["FactKind"]["enum"])
-    sources = {
-        "facts": (ROOT / "web/src/pages/facts/index.tsx").read_text(encoding="utf-8"),
-        "graph": (ROOT / "web/src/pages/graph/elements.ts").read_text(encoding="utf-8"),
-    }
-    for name, source in sources.items():
-        keys = _label_keys(source)
+    for name, (path, prefix) in FACT_KIND_DICTIONARIES.items():
+        keys = _dictionary_fact_kinds(path, prefix)
         assert keys == openapi_kinds, f"{name} 的标签表与 openapi FactKind 不一致：{keys ^ openapi_kinds}"
 
 

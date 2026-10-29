@@ -894,6 +894,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kyb/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按名称搜索企业（KYB 创建第一步）。返回统一社会信用代码、LEI、香港公司注册编号（CR）
+         *     和登记状态，供用户核对后再创建；不自动选择第一条。
+         */
+        post: operations["searchKybCompanies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kyb/projects/{project_id}/ubo": {
         parameters: {
             query?: never;
@@ -2016,6 +2036,40 @@ export interface components {
             title?: string;
             /** @description 工商名称（补全前显示用） */
             company_name?: string;
+        };
+        KybCompanySearchRequest: {
+            query: string;
+            /** @default 10 */
+            limit: number;
+        };
+        KybCompanyHit: {
+            /**
+             * Format: uuid
+             * @description 已在本库中存在的实体
+             */
+            entity_id?: string | null;
+            name: string;
+            /** @description 中国大陆统一社会信用代码 */
+            uscc?: string | null;
+            /** @description GLEIF 法人识别编码 */
+            lei?: string | null;
+            /** @description 香港公司注册编号（CR）；香港商业登记号（BR）需在税务局核对 */
+            hk_cr_no?: string | null;
+            /** @description 数据来源：qcc_mcp / tianyancha_mcp / akshare / gleif / fixture */
+            provider: string;
+            /** @description 名称匹配度（十进制字符串 0–1，仅供排序） */
+            confidence: string;
+            registered_address?: string | null;
+            status_text?: string | null;
+        };
+        KybSkippedProvider: {
+            provider: string;
+            reason: string;
+            detail?: string | null;
+        };
+        KybCompanySearchResult: {
+            hits: components["schemas"]["KybCompanyHit"][];
+            skipped: components["schemas"]["KybSkippedProvider"][];
         };
         /** @enum {string} */
         UboControlType: "equity_25" | "voting_proxy" | "concert_action" | "agreement_control" | "senior_management_fallback";
@@ -4196,6 +4250,34 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["ConflictProblem"];
+            422: components["responses"]["ValidationError"];
+            502: components["responses"]["UpstreamError"];
+        };
+    };
+    searchKybCompanies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KybCompanySearchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK（可能为空；结果由用户核对后选择） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KybCompanySearchResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             502: components["responses"]["UpstreamError"];
         };

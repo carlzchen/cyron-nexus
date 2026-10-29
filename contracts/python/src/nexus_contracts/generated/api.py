@@ -1308,6 +1308,42 @@ class KybProjectCreate(BaseModel):
     )
 
 
+class KybCompanySearchRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    query: str = Field(..., max_length=200, min_length=1)
+    limit: int | None = Field(10, ge=1, le=20)
+
+
+class KybCompanyHit(BaseModel):
+    entity_id: UUID | None = Field(None, description="已在本库中存在的实体")
+    name: str
+    uscc: str | None = Field(None, description="中国大陆统一社会信用代码")
+    lei: str | None = Field(None, description="GLEIF 法人识别编码")
+    hk_cr_no: str | None = Field(
+        None, description="香港公司注册编号（CR）；香港商业登记号（BR）需在税务局核对"
+    )
+    provider: str = Field(
+        ...,
+        description="数据来源：qcc_mcp / tianyancha_mcp / akshare / gleif / fixture",
+    )
+    confidence: str = Field(..., description="名称匹配度（十进制字符串 0–1，仅供排序）")
+    registered_address: str | None = None
+    status_text: str | None = None
+
+
+class KybSkippedProvider(BaseModel):
+    provider: str
+    reason: str
+    detail: str | None = None
+
+
+class KybCompanySearchResult(BaseModel):
+    hits: list[KybCompanyHit]
+    skipped: list[KybSkippedProvider]
+
+
 class UboControlType(
     RootModel[
         Literal[
