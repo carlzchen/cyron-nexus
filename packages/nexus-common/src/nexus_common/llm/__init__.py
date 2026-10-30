@@ -486,6 +486,12 @@ def _call_route(
                     {"role": "user", "content": _repair_prompt(exc)},
                 ]
                 continue
+            logger.warning(
+                "llm: {} output is not usable JSON after repair: {}; raw={!r}",
+                purpose,
+                exc,
+                str(raw)[:400],
+            )
             raise NexusError(
                 "LLM_OUTPUT_INVALID", f"{purpose}: model output is not usable JSON: {exc}"
             ) from exc
@@ -508,6 +514,12 @@ def _call_route(
                     {"role": "user", "content": _repair_prompt(exc)},
                 ]
                 continue
+            logger.warning(
+                "llm: {} output failed schema validation after repair: {}; raw={!r}",
+                purpose,
+                exc.message,
+                str(raw)[:400],
+            )
             raise NexusError(
                 "LLM_OUTPUT_INVALID",
                 f"{purpose}: model output failed schema validation: {exc.message}",

@@ -166,6 +166,11 @@ NARRATIVE_SCHEMA: dict[str, Any] = {
 #: Facts are sent to the model in bounded batches; a catalogue item never needs the whole project.
 MAX_FACTS_PER_ITEM = 50
 
+#: One narrative call handles at most this many facts. A single call with ~50 facts overflowed the
+#: 4k output budget (the JSON got truncated mid-array), so the sentences are requested in batches and
+#: merged before citation verification. 20 short sentences plus citations fit comfortably in 4k.
+NARRATIVE_FACTS_PER_CALL = 20
+
 
 # --------------------------------------------------------------------------- view models
 
@@ -588,45 +593,50 @@ def _narrative(
         return "", 0, []
 
     allowed = {str(fact.id): fact for fact in facts}
-    payload = {
-        "item": {"code": item.code, "title": item.title, "source": item.source},
-        "confirmed_flags": [
-            {
-                "rule_id": flag.rule_id,
-                "severity": flag.severity,
-                "summary": flag.summary,
-                "degraded_level": flag.degraded_level,
-            }
-            for flag in flags
-        ],
-        "facts": [
-            {
-                "fact_id": str(fact.id),
-                "kind": fact.kind,
-                "quote": fact.quote,
-                "page_start": fact.page_start,
-                "payload": dict(fact.payload),
-            }
-            for fact in facts
-        ],
-        "requirements": {
-            "rules": [
-                "每一句都必须附带 citations，quote 必须是 facts[].quote 中的逐字片段。",
-                "只能使用 confirmed_flags 与 facts，不得引入其他信息。",
-                "不得判断是否构成关联关系；只陈述已确认事实与复核结论。",
-            ]
-        },
-    }
-    result = _draft_completion(
-        messages=[
-            {"role": "system", "content": _prompt_text()},
-            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-        ],
-        schema=NARRATIVE_SCHEMA,
-        source_document_ids=_source_document_ids(facts),
-        org_id=org_id,
-    )
-    return _verify_sentences(result, allowed)
+    flag_payload = [
+        {
+            "rule_id": flag.rule_id,
+            "severity": flag.severity,
+            "summary": flag.summary,
+            "degraded_level": flag.degraded_level,
+        }
+        for flag in flags
+    ]
+    sentences: list[dict[str, Any]] = []
+    for start in range(0, len(facts), NARRATIVE_FACTS_PER_CALL):
+        batch = facts[start : start + NARRATIVE_FACTS_PER_CALL]
+        payload = {
+            "item": {"code": item.code, "title": item.title, "source": item.source},
+            "confirmed_flags": flag_payload,
+            "facts": [
+                {
+                    "fact_id": str(fact.id),
+                    "kind": fact.kind,
+                    "quote": fact.quote,
+                    "page_start": fact.page_start,
+                    "payload": dict(fact.payload),
+                }
+                for fact in batch
+            ],
+            "requirements": {
+                "rules": [
+                    "每一句都必须附带 citations，quote 必须是 facts[].quote 中的逐字片段。",
+                    "只能使用 confirmed_flags 与 facts，不得引入其他信息。",
+                    "不得判断是否构成关联关系；只陈述已确认事实与复核结论。",
+                ]
+            },
+        }
+        result = _draft_completion(
+            messages=[
+                {"role": "system", "content": _prompt_text()},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
+            schema=NARRATIVE_SCHEMA,
+            source_document_ids=_source_document_ids(batch),
+            org_id=org_id,
+        )
+        sentences.extend(result.get("sentences") or [])
+    return _verify_sentences({"sentences": sentences}, allowed)
 
 
 def _verify_sentences(
@@ -666,7 +676,9 @@ def _verify_sentences(
             )
     if not kept:
         return "", dropped, []
-    return "。".join(kept), dropped, citations
+    # The model already ends each sentence with "。"; join without doubling the separator.
+    stripped = [text[:-1] if text.endswith("。") else text for text in kept]
+    return "。".join(stripped) + "。", dropped, citations
 
 
 _QUOTE_TRANSLATION = str.maketrans(

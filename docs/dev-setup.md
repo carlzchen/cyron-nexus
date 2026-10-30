@@ -97,3 +97,24 @@ web 使用 VITE_AUTH_MODE=oidc、VITE_OIDC_ISSUER、VITE_OIDC_CLIENT_ID；gatewa
 令牌不放进 URL；回调中的 code 立即清理，state/verifier 单次使用，ID token 校验签名/issuer/audience/nonce/expiry，并经网关 /me 验证机构身份。访问令牌仅在当前标签页 sessionStorage 中保存，不保存 refresh token；过期后重新认证，不实现静默刷新。退出同时清理本地状态并向 Keycloak POST 退出。
 
 Keycloak 此处使用开发模式。H2 数据保存在 compose 命名卷 `nexus_keycloak-data`（挂到 `/opt/keycloak/data/h2`），重建容器不会丢用户和会话；realm 只在空库时导入，所以重置身份数据用 `docker volume rm nexus_keycloak-data` 后再起 keycloak 即可。生产身份服务、凭据、TLS 与持久化部署需要单独上线验收。
+
+## 端到端出报告（底稿包）
+
+前置条件：
+
+1. 项目已复核：所有 `hit` 红旗 confirm/dismiss，`data_insufficient` 红旗 acknowledge，没有 pending 的疑似同一人/同一公司候选。
+2. 一个**不是项目创建者 / analyst 成员**、且在本项目复核人名单里的 reviewer（四眼原则）。本地预置身份：`analyst-broker-a` 与 `reviewer-broker-a`（密码均为 `nexus-dev`）；把 reviewer 以 `reviewer` 角色加入项目成员后才能复核和批准导出。
+
+一条命令跑完（复核 → 生成 → 批准 → 下载并复验 SHA-256）：
+
+```bash
+uv run python scripts/demo/report_flow.py --project-id <项目 uuid> --template sac_ipo
+```
+
+只复验一个已批准的包：
+
+```bash
+uv run python scripts/demo/report_flow.py --project-id <项目 uuid> --export-id <导出 uuid> --out export.zip
+```
+
+也可以在界面里走同一条路径：项目 → 核查提示（逐条确认/驳回/确认数据不足）→ 候选复核 → 项目概览「完成复核」→ 底稿导出（新建、批准、下载）。已知限制：导出目前是**同步生成**，大项目约 10 分钟，请保持页面/请求打开；后续应改为后台任务 + 轮询。

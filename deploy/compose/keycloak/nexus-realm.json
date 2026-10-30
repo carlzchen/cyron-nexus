@@ -130,6 +130,32 @@
       "realmRoles": [
         "platform_admin"
       ]
+    },
+    {
+      "username": "reviewer-broker-a",
+      "enabled": true,
+      "email": "reviewer@broker-a.test",
+      "emailVerified": true,
+      "firstName": "Broker A",
+      "lastName": "Reviewer",
+      "attributes": {
+        "org_code": [
+          "broker-a"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nexus-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "reviewer"
+      ],
+      "groups": [
+        "/broker-a/g1"
+      ]
     }
   ],
   "clients": [

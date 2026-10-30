@@ -598,3 +598,51 @@ def test_kyb_export_with_no_owners_does_not_claim_no_findings(
     )
     files = _zip_members(harness["uploaded"]["data"])
     assert "经核查未发现" not in _docx_text(files["00_目录.docx"])
+
+
+def test_narrative_batches_facts_so_the_json_never_truncates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A single 50-fact call overflowed the output budget; sentences are requested in 20-fact batches."""
+    batch_sizes: list[int] = []
+
+    def fake_completion(**kwargs: object) -> dict:
+        payload = json.loads(kwargs["messages"][-1]["content"])  # type: ignore[index]
+        batch_sizes.append(len(payload["facts"]))
+        return {"sentences": []}
+
+    monkeypatch.setattr(export_service, "_draft_completion", fake_completion)
+    item = SimpleNamespace(code="5-12-1", title="关联方清单", source="prospectus")
+    facts = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind="shareholder",
+            quote=f"第{i}条原文",
+            page_start=i,
+            document_id=uuid.uuid4(),
+            payload={"holder_name": f"股东{i}"},
+        )
+        for i in range(45)
+    ]
+
+    body, dropped, citations = export_service._narrative(item, (), facts, ORG_ID)
+
+    assert batch_sizes == [20, 20, 5]
+    assert (body, dropped, citations) == ("", 0, [])
+
+
+def test_sentences_are_joined_without_doubling_the_period() -> None:
+    fact = SimpleNamespace(
+        id=uuid.uuid4(),
+        quote="甲方持有发行人 30% 股份",
+        document_id=uuid.uuid4(),
+        page_start=3,
+        page_end=3,
+    )
+    result = {
+        "sentences": [
+            {"text": "第一句。", "citations": [{"fact_id": str(fact.id), "quote": "甲方持有发行人 30% 股份"}]},
+            {"text": "第二句。", "citations": [{"fact_id": str(fact.id), "quote": "甲方持有发行人 30% 股份"}]},
+        ]
+    }
+    body, dropped, _ = export_service._verify_sentences(result, {str(fact.id): fact})
+    assert body == "第一句。第二句。"
+    assert dropped == 0

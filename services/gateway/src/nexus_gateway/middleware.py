@@ -418,6 +418,7 @@ def call_internal(
     *,
     payload: Mapping[str, Any] | None = None,
     params: Mapping[str, Any] | None = None,
+    read_timeout_s: float | None = None,
 ) -> Any:
     """Call an internal service as the caller (contracts/internal.yaml), mapping problems 1:1.
 
@@ -426,7 +427,7 @@ def call_internal(
     preserved (so e.g. a rules ``MODEL_VERSION_NOT_FOUND`` stays a 404).
     """
     try:
-        with client(service) as http:
+        with client(service, read_timeout_s=read_timeout_s) as http:
             with outbound_principal(encode_principal_header(principal)):
                 response = http.request(
                     method,

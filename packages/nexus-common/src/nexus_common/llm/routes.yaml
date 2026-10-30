@@ -25,10 +25,10 @@ purposes:
       fallback: null
   draft:
     public:
-      primary: { provider: deepseek, data_class: public, model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 4000 }
+      primary: { provider: deepseek, data_class: public, model: "deepseek/deepseek-chat", chunk_budget_tokens: 12000, max_output_tokens: 8000 }
       fallback: null   # unavailable -> L4 (generation paused)
     private:
-      primary: { provider: vllm, data_class: private, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 2000 }
+      primary: { provider: vllm, data_class: private, model: "openai/nexus-qwen3-1.7b-extract", api_base_setting: vllm_url, chunk_budget_tokens: 3000, max_output_tokens: 3000 }
       fallback: null
   map_columns:
     public:
