@@ -55,9 +55,41 @@ router = APIRouter(
 )
 
 DOWNLOAD_TTL = timedelta(seconds=60)
+#: A build task that dies without writing a status leaves the row ``building`` forever. The task
+#: contract allows 3600 s, so expire after 3600 s + 5 min of slack (checked lazily on read/create).
+BUILD_STALE_AFTER = timedelta(minutes=65)
 ExportStatusName = Literal["pending", "building", "awaiting_approval", "approved", "failed"]
 ExportItemStatusName = Literal["generated", "manual_required", "not_applicable", "failed"]
 _READY_STATUSES = frozenset({"awaiting_approval", "approved"})
+
+
+def _is_stale_build(status: str, updated_at: datetime, *, now: datetime | None = None) -> bool:
+    """True when a ``building`` export outlived the build task budget (watchdog predicate)."""
+    return status == "building" and updated_at < (now or datetime.now(UTC)) - BUILD_STALE_AFTER
+
+
+def _expire_stale_builds(session: Any, org_id: uuid.UUID) -> int:
+    """Fail stale builds so the UI cannot poll a dead task forever; returns how many were expired."""
+    cutoff = datetime.now(UTC) - BUILD_STALE_AFTER
+    rows = list(
+        session.execute(
+            select(Export).where(
+                Export.org_id == org_id,
+                Export.status == "building",
+                Export.updated_at < cutoff,
+                Export.is_deleted == 0,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        row.status = "failed"
+        row.error = "BUILD_TIMEOUT"
+        row.updated_by = "svc:watchdog"
+    if rows:
+        session.flush()
+    return len(rows)
 
 
 def _actor(principal: Principal) -> str:
@@ -166,6 +198,7 @@ def list_exports(
 ) -> ExportPage:
     project = load_project_checked(project_id, current, "read")
     with session_scope(current.org_id) as session:
+        _expire_stale_builds(session, current.org_id)
         rows = list(
             session.execute(
                 select(Export)
@@ -199,6 +232,7 @@ def create_export(
     actor = _actor(current)
 
     with session_scope(current.org_id) as session:
+        _expire_stale_builds(session, current.org_id)
         template = _template(session, body.template_id, current)
         _assert_review_complete(session, project.id)
         _assert_no_open_hit_flags(session, project.id)
@@ -263,6 +297,7 @@ def get_export(
 ) -> ExportOut:
     project = load_project_checked(project_id, current, "read")
     with session_scope(current.org_id) as session:
+        _expire_stale_builds(session, current.org_id)
         row = _load_export(session, project, export_id)
         return _export_model(session, row)
 

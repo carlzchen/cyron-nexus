@@ -321,22 +321,23 @@ def test_manifest_items_include_status_and_paths(harness: dict) -> None:
 
 
 def test_manual_required_has_reason(harness: dict) -> None:
-    ctx = _context(
-        available=frozenset({export_service.CONTRACTS, export_service.VISITS, export_service.CONFIRMATIONS})
-    )
+    # Bank statements are optional (no-ops -> not_applicable); contracts are still a real gap.
+    ctx = _context(available=frozenset({export_service.VISITS, export_service.CONFIRMATIONS}))
     _run(ctx, harness)
 
     items = {item["code"]: item for item in harness["repository"].items}
-    assert items["3-8-3"]["status"] == "manual_required"
-    assert "需上传银行流水" in items["3-8-3"]["reason"]
+    assert items["3-8-3"]["status"] == "not_applicable"
+    assert "未提供银行流水" in items["3-8-3"]["reason"]
     assert items["3-8-3"]["object_key"] is None
+    assert items["5-12-6-1"]["status"] == "manual_required"
+    assert "需上传合同" in items["5-12-6-1"]["reason"]
 
     members = _zip_members(harness["uploaded"]["data"])  # type: ignore[arg-type]
     assert not any(name.startswith("3-8-3_") for name in members)
     catalogue = _docx_text(members["00_目录.docx"])
     assert "3-8-3" in catalogue
     assert "银行流水核查——发行人及关联方资金往来" in catalogue
-    assert "需上传银行流水" in catalogue
+    assert "未提供银行流水" in catalogue
 
 
 # --------------------------------------------------------------------------- AC3
@@ -685,3 +686,13 @@ def test_dispatch_enqueues_the_draft_task_and_returns_immediately(monkeypatch: p
             "trace_id": "",
         }
     ]
+
+
+def test_bank_items_are_optional_but_other_missing_evidence_is_manual() -> None:
+    """Bank statements are optional extra evidence: without them the item is not applicable."""
+    context = _context(available=frozenset())
+    bank = SimpleNamespace(code="3-8-3", source="manual", title="银行流水核查——发行人及关联方资金往来")
+    contracts = SimpleNamespace(code="5-12-6-1", source="manual", title="关联方合同核查")
+
+    assert export_service._build_item(bank, context, ORG_ID).status == "not_applicable"
+    assert export_service._build_item(contracts, context, ORG_ID).status == "manual_required"

@@ -178,6 +178,8 @@ services:
       # The host-native OCR service is mineru-kit, which only speaks the v1 API
       # (POST /v1/file_parse). The legacy MinerU API is not deployed by this compose file.
       NEXUS_MINERU_PROTOCOL: v1
+      # standard = MinerU 2.5 VLM (llama-cpp) for scanned/handwritten pages; basic is the default.
+      NEXUS_MINERU_TIER: standard
     volumes: [hf-cache:/cache/hf]
     mem_limit: 2304m
   extract-worker:

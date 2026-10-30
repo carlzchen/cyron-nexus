@@ -472,6 +472,14 @@ def _build_item(item: Any, ctx: BuildContext, org_id: uuid.UUID) -> _Outcome:
         return _build_ubo_item(item, ctx)
     required = REQUIRED_DATA.get(item.code)
     if required is not None and required[0] not in ctx.available:
+        if required[0] == BANK:
+            # Bank statements are optional evidence in practice; without them the catalogue item is
+            # not applicable rather than a gap the analyst must fill.
+            return _Outcome(
+                status="not_applicable",
+                body="",
+                reason="本项目未提供银行流水（可选资料），该项不适用",
+            )
         return _Outcome(status="manual_required", body="", reason=required[1])
 
     if item.source == "manual":

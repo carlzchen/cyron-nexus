@@ -120,3 +120,16 @@ uv run python scripts/demo/report_flow.py --project-id <项目 uuid> --export-id
 也可以在界面里走同一条路径：项目 → 核查提示（逐条确认/驳回/确认数据不足）→ 候选复核 → 项目概览「完成复核」→ 底稿导出（新建、批准、下载）。
 
 导出是**后台任务**：新建后立即返回（状态 `pending`，任务领取后 `building`），前端每 3 秒轮询，大项目约 10 分钟；期间可以关掉页面，回来继续看。draft 任务在 `agent-control-worker` 上运行（1g 内存、并发 1）。
+
+## 扫描页/低置信页的 VLM 重解析
+
+MinerU 的 `basic` tier 只做版面/OCR，扫描件或手写页会留下 `needs_manual`。需要把这类页交给 MinerU 2.5 VLM 时：
+
+1. `~/Library/LaunchAgents/local.cyron-nexus.mineru.plist` 里 `--tier` 改为 `standard`，然后
+   `launchctl bootout gui/$(id -u)/local.cyron-nexus.mineru && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.cyron-nexus.mineru.plist`；
+2. parse-worker 设 `NEXUS_MINERU_TIER=standard`（compose 已默认标准档）；
+3. **本地 embedding 服务必须在跑**（否则解析在写 chunks 时会卡住/失败）：`make model-server`，并用
+   `POST /embed` 预热；
+4. 在项目里发起新一轮 run，parse 节点会重新解析仍为 `partial`/待处理的文档。
+
+注意：standard 会显著变慢（整份文档逐页 VLM），大文档可能几十分钟；只对确有必要重解析的项目使用。
