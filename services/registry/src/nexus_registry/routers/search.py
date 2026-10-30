@@ -96,9 +96,7 @@ def registry_search(
 
     # 3. Tianyancha MCP (name or USCC; the free plan covers basic registration data).
     if query_type in ("name", "uscc"):
-        ty_result = tianyancha.search(
-            body.query, query_type=query_type, limit=limit, org_id=principal.org_id
-        )
+        ty_result = tianyancha.search(body.query, query_type=query_type, limit=limit, org_id=principal.org_id)
         skipped.extend(_skips(ty_result.skipped))
         if ty_result:
             hits.extend(

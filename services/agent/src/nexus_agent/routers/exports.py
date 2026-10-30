@@ -25,7 +25,7 @@ def build_export(
     principal: Annotated[Principal, Depends(internal_principal)],
 ) -> ExportBuildResult:
     """operationId agentBuildExport."""
-    return exports_service.build_export_request(principal, project_id, body)
+    return exports_service.dispatch_export_request(principal, project_id, body)
 
 
 __all__ = ["router"]

@@ -230,9 +230,6 @@ def create_export(
             "POST",
             f"/internal/agent/projects/{project.id}/exports",
             payload={"export_id": str(export_id), "template_id": str(body.template_id)},
-            # Drafting batches many DeepSeek calls (one per 20 facts); the task contract allows up to
-            # an hour, so the default 60 s read timeout is far too short for this one call.
-            read_timeout_s=3600,
         )
     except NexusError:
         with session_scope(current.org_id) as session:
@@ -247,6 +244,8 @@ def create_export(
         fetched = session.get(Export, export_id)
         if fetched is None:  # pragma: no cover - just committed
             raise NexusError("EXPORT_NOT_FOUND", "export not found")
+        # The row stays ``pending``: the draft task claims it (and flips it to building itself).
+        # Setting building here made the task's own status guard reject the build as a duplicate.
         result = _export_model(session, fetched)
     return result
 

@@ -233,3 +233,5 @@ KYB 失败证据：UAT-20261027-KYB，USCC 91110108777062155P；界面错误 VAL
 - 深色模式收尾（2026-10-29）：系统页额度不足高亮、表格分隔线、路由卡片边框，以及文档图片边框、项目列表行分隔、关系图证据面板分隔线均已改为主题 token 或中性半透明色；界面里不再有写死的浅色块。系统切换深/浅色仍即时生效。
 
 - 端到端出报告（2026-10-30 验证）：以广东钶锐锶项目（cn_ipo）跑通「26 条红旗复核 → 21 条重复主体候选确认 → 完成复核（status=done）→ sac_ipo 底稿生成（29 个目录项：17 generated / 12 manual_required）→ reviewer 批准 → manifest + ZIP 下载」。ZIP 19 个文件全部通过 manifest SHA-256 复验；导出的 DOCX 叙述含逐字引用，标点为单句号。命令见 `docs/dev-setup.md#端到端出报告底稿包`。
+
+- 异步底稿导出（2026-10-30）：新建导出应立即返回（pending），任务领取后变 building，页面每 3 秒轮询；生成完成后可用 reviewer 批准并下载。已验证：`68d5eefa` 全流程（pending → building → awaiting_approval → approved），19 个文件 manifest SHA-256 全部一致。工作进程崩溃时导出可能停在 building，需人工/定时回收（见 final-review-m2m4 M1）。

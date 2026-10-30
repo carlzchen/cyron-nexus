@@ -117,4 +117,6 @@ uv run python scripts/demo/report_flow.py --project-id <项目 uuid> --template 
 uv run python scripts/demo/report_flow.py --project-id <项目 uuid> --export-id <导出 uuid> --out export.zip
 ```
 
-也可以在界面里走同一条路径：项目 → 核查提示（逐条确认/驳回/确认数据不足）→ 候选复核 → 项目概览「完成复核」→ 底稿导出（新建、批准、下载）。已知限制：导出目前是**同步生成**，大项目约 10 分钟，请保持页面/请求打开；后续应改为后台任务 + 轮询。
+也可以在界面里走同一条路径：项目 → 核查提示（逐条确认/驳回/确认数据不足）→ 候选复核 → 项目概览「完成复核」→ 底稿导出（新建、批准、下载）。
+
+导出是**后台任务**：新建后立即返回（状态 `pending`，任务领取后 `building`），前端每 3 秒轮询，大项目约 10 分钟；期间可以关掉页面，回来继续看。draft 任务在 `agent-control-worker` 上运行（1g 内存、并发 1）。

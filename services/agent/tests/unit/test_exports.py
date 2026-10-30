@@ -639,10 +639,49 @@ def test_sentences_are_joined_without_doubling_the_period() -> None:
     )
     result = {
         "sentences": [
-            {"text": "第一句。", "citations": [{"fact_id": str(fact.id), "quote": "甲方持有发行人 30% 股份"}]},
-            {"text": "第二句。", "citations": [{"fact_id": str(fact.id), "quote": "甲方持有发行人 30% 股份"}]},
+            {
+                "text": "第一句。",
+                "citations": [{"fact_id": str(fact.id), "quote": "甲方持有发行人 30% 股份"}],
+            },
+            {
+                "text": "第二句。",
+                "citations": [{"fact_id": str(fact.id), "quote": "甲方持有发行人 30% 股份"}],
+            },
         ]
     }
     body, dropped, _ = export_service._verify_sentences(result, {str(fact.id): fact})
     assert body == "第一句。第二句。"
     assert dropped == 0
+
+
+def test_dispatch_enqueues_the_draft_task_and_returns_immediately(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Creating an export must not build it inside the HTTP request (minutes of DeepSeek calls)."""
+    from nexus_agent import tasks as agent_tasks
+
+    calls: list[dict] = []
+    monkeypatch.setattr(agent_tasks.draft_export, "delay", lambda **kwargs: calls.append(kwargs))
+    loaded = SimpleNamespace(project=SimpleNamespace(id=PROJECT_ID, current_run_no=3))
+    monkeypatch.setattr(export_service, "_load_request", lambda *args, **kwargs: loaded)
+    principal = Principal(
+        user_id=None,
+        org_id=ORG_ID,
+        org_code="",
+        roles=frozenset(),
+        group_codes=frozenset(),
+        actor="user:reviewer",
+    )
+    request = ExportBuildRequest(export_id=EXPORT_ID, template_id=TEMPLATE_ID)
+
+    result = export_service.dispatch_export_request(principal, PROJECT_ID, request)
+
+    assert result.status == "building"
+    assert calls == [
+        {
+            "org_id": str(ORG_ID),
+            "actor": "user:reviewer",
+            "project_id": str(PROJECT_ID),
+            "export_id": str(EXPORT_ID),
+            "run_no": 3,
+            "trace_id": "",
+        }
+    ]

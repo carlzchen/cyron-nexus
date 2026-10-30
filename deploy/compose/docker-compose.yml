@@ -239,9 +239,11 @@ services:
   agent-control-worker:
     <<: *svc
     image: nexus/agent:dev
-    command: celery -A nexus_agent.tasks worker -Q agent_control -P threads -c 2 -n agent-control@%h
+    # One draft build holds the project's facts, the DOCX renderer and zip in memory; the old 320m
+    # limit OOMed on a real project (RestartCount=4). Drafts are serialised per project, so -c 1.
+    command: celery -A nexus_agent.tasks worker -Q agent_control -P threads -c 1 -n agent-control@%h
     environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent-control-worker }
-    mem_limit: 320m
+    mem_limit: 1024m
 
   web:
     image: node:22-alpine

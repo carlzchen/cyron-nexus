@@ -2044,7 +2044,7 @@ spec:
             - "-P"
             - "threads"
             - "-c"
-            - "2"
+            - "1"
             - "-n"
             - "agent-control@%h"
           envFrom:
@@ -2123,9 +2123,9 @@ spec:
               value: "agent-control-worker"
           resources:
             requests:
-              memory: 160Mi
+              memory: 512Mi
             limits:
-              memory: 320Mi
+              memory: 1Gi
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -132,10 +132,18 @@ def create_export(api: Api, project_id: str, template_code: str) -> str:
         f"/projects/{project_id}/exports",
         json={"template_id": template_id(api, template_code), "note": "end-to-end report flow"},
     )
-    print(f"export: {created['status']}")
-    if created["status"] == "failed":
-        raise SystemExit(f"export failed: {created.get('error')}")
-    return str(created["id"])
+    export_id = str(created["id"])
+    print(f"export: {created['status']} (building in the background)")
+    # The build runs as a Celery task; poll until it is ready for approval (or failed).
+    for _ in range(360):
+        current = api.get(f"/projects/{project_id}/exports/{export_id}")
+        if current["status"] == "awaiting_approval":
+            print(f"export: awaiting approval ({current.get('item_counts')})")
+            return export_id
+        if current["status"] == "failed":
+            raise SystemExit(f"export failed: {current.get('error')}")
+        time.sleep(5)
+    raise SystemExit("export did not finish within 30 minutes")
 
 
 def approve(api: Api, project_id: str, export_id: str) -> None:

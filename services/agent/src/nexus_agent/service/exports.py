@@ -1220,8 +1220,10 @@ class _LoadedRequest:
     cleanup: Callable[[], None] | None = None
 
 
-def _load_request(principal: Principal, project_id: uuid.UUID, req: Any) -> _LoadedRequest:
-    """Load project/export/template and mark the export ``building`` under a row lock."""
+def _load_request(
+    principal: Principal, project_id: uuid.UUID, req: Any, *, claim: bool = True
+) -> _LoadedRequest:
+    """Load project/export/template; ``claim`` marks the export ``building`` under a row lock."""
     with session_scope(principal.org_id) as session:
         project = session.execute(
             select(Project).where(Project.id == project_id, Project.is_deleted == 0).with_for_update()
@@ -1255,9 +1257,10 @@ def _load_request(principal: Principal, project_id: uuid.UUID, req: Any) -> _Loa
             raise NexusError("TEMPLATE_NOT_FOUND", f"template {req.template_id} not found")
 
         asset, cleanup = _resolve_asset(principal.org_id, template)
-        export.status = "building"
+        if claim:
+            export.status = "building"
+            export.updated_by = principal.actor
         export.template_id = template.id
-        export.updated_by = principal.actor
         version = int(template.version)
     return _LoadedRequest(
         project=project,
@@ -1294,6 +1297,39 @@ def _resolve_asset(
     return asset, directory.cleanup
 
 
+def dispatch_export_request(
+    principal: Principal,
+    project_id: uuid.UUID,
+    req: Any,
+) -> Any:
+    """HTTP entry point: validate, enqueue ``agent.draft_export`` and return immediately.
+
+    The build itself takes many minutes (one DeepSeek call per 20 facts), so it must not run inside
+    the gateway request. The task owns the export lock, writes the final status and its own
+    ``pipeline_tasks`` row; the caller polls ``GET /projects/{id}/exports/{export_id}``.
+    """
+    from nexus_agent.tasks import draft_export
+    from nexus_common.context import trace_id_var
+    from nexus_contracts.generated.internal import ExportBuildResult
+
+    loaded = _load_request(principal, project_id, req, claim=False)
+    run_no = int(getattr(loaded.project, "current_run_no", 0) or 0)
+    draft_export.delay(
+        org_id=str(principal.org_id),
+        actor=principal.actor,
+        project_id=str(loaded.project.id),
+        export_id=str(req.export_id),
+        run_no=run_no,
+        trace_id=trace_id_var.get() or "",
+    )
+    return ExportBuildResult(
+        export_id=req.export_id,
+        status="building",
+        item_counts={},
+        manifest_sha256=None,
+    )
+
+
 def build_export_request(
     principal: Principal,
     project_id: uuid.UUID,
@@ -1307,6 +1343,14 @@ def build_export_request(
     repo = repository or SqlExportRepository()
     with _export_lock(project_id) as acquired:
         if not acquired:
+            # A crashed build leaves the row in ``building``; the retry must make the failure visible
+            # instead of leaving the caller polling forever.
+            repo.fail(
+                org_id=principal.org_id,
+                export_id=uuid.UUID(str(req.export_id)),
+                actor=principal.actor,
+                error="PIPELINE_RUNNING",
+            )
             raise NexusError("PIPELINE_RUNNING", "an export build is already running for this project")
 
         loaded = _load_request(principal, project_id, req)

@@ -63,6 +63,11 @@ export default function ExportsPage() {
         }),
       ),
     enabled: validProject,
+    // The build runs as a background task; poll while anything is pending/building and stop after.
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some((item) => item.status === "pending" || item.status === "building") ? 3000 : false;
+    },
   });
 
   const exports = useMemo(
