@@ -151,3 +151,50 @@ def test_section_node_defaults() -> None:
     )
 
     assert node.parent_ordinal is None
+
+
+def test_sub_headings_without_bookmarks_follow_their_numbering() -> None:
+    """颖泰生物公开发行说明书（审议稿）无书签：只认第X节时股东/董监高/客户全被归为 other。"""
+    page = lambda no, *lines: ParsedPage(page_no=no, text="\n".join(lines))  # noqa: E731
+    parsed = ParsedDoc(
+        pages=[
+            page(34, "第四节 发行人基本情况", "一、 发行人基本信息"),
+            page(36, "二、 发行人挂牌期间的基本情况", "三、 发行人的股权结构"),
+            page(37, "四、 发行人股东及实际控制人情况", "（一）控股股东"),
+            page(39, "（二）其他主要股东"),
+            page(56, "五、 发行人股本情况", "六、 影响发行人股权结构的事项", "七、 发行人子公司情况 "),
+            page(79, "八、 董事、监事、高级管理人员"),
+            page(90, "九、 重要承诺"),
+            # 承诺函正文里的编号段落：打破顺序，不是标题
+            page(
+                93,
+                "四、自本承诺函出具日起，本公司承诺赔偿发行人因本公司违反本承诺函所作任何承诺",
+                "二、本人将尽量避免关联交易",
+            ),
+            page(106, "十、 其他事项 "),
+            page(115, "第五节 业务和技术", "一、 发行人主营业务、主要产品或服务情况 "),
+            page(140, "六六六、滴滴涕、毒杀芬"),
+            page(143, "二、 行业基本情况"),
+            page(171, "三、 发行人业务情况", "（一）发行人销售情况和主要客户"),
+            page(175, "（二）发行人的采购情况和主要供应商"),
+            page(186, "四、 关键资源要素"),
+        ]
+    )
+    nodes = build_sections(parsed)
+    by_title = {node.title.strip(): node for node in nodes}
+
+    assert by_title["四、 发行人股东及实际控制人情况"].kind == "shareholders"
+    assert by_title["四、 发行人股东及实际控制人情况"].level == 2
+    assert by_title["（一）控股股东"].kind == "shareholders"
+    assert by_title["（一）控股股东"].level == 3
+    assert by_title["八、 董事、监事、高级管理人员"].kind == "officers"
+    assert by_title["七、 发行人子公司情况"].kind == "subsidiaries"
+    assert by_title["（一）发行人销售情况和主要客户"].kind == "customers_suppliers"
+    assert by_title["（二）发行人的采购情况和主要供应商"].kind == "customers_suppliers"
+    assert (
+        by_title["（二）发行人的采购情况和主要供应商"].start_page,
+        by_title["（二）发行人的采购情况和主要供应商"].end_page,
+    ) == (175, 185)
+    assert by_title["八、 董事、监事、高级管理人员"].end_page == 89
+    assert not any(node.title.startswith(("四、自本承诺函", "二、本人", "六六六")) for node in nodes)
+    assert [node.title for node in nodes if node.level == 1] == ["第四节 发行人基本情况", "第五节 业务和技术"]

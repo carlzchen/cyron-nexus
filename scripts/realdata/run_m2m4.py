@@ -1862,7 +1862,34 @@ def flow_export(runner: Runner, *, fallback_project_id: str | None) -> None:
         flow.observe("目录项统计", json.dumps(counts, ensure_ascii=False, sort_keys=True))
     flow.observe("manifest_sha256", final.get("manifest_sha256"))
 
-    manifest_result = runner.api.get(f"/projects/{project_id}/exports/{export_id}/manifest")
+    # download_url is only issued once a project reviewer (not the analyst) approves the export.
+    if export_status == "awaiting_approval":
+        if runner.reviewer_api is None and not _ensure_reviewer(runner, flow, project_id):
+            return
+        reviewer_api = runner.reviewer_api
+        assert reviewer_api is not None
+        _, approve_step = runner.record(
+            flow,
+            "复核人批准导出",
+            lambda: reviewer_api.post(
+                f"/projects/{project_id}/exports/{export_id}:approve",
+                json_body={"reason": "真实数据验收：复核人批准底稿导出"},
+                retry=False,
+            ),
+            expected="200 status=approved",
+            ok=lambda result: (
+                result.ok and isinstance(result.body, Mapping) and result.body.get("status") == "approved"
+            ),
+            actual=lambda result: describe(result),
+            root_cause="services/gateway/src/nexus_gateway/routers/exports.py:approve_export",
+            log_hint=("approve", "export", "SELF_REVIEW"),
+        )
+        if not approve_step.ok:
+            return
+
+    # P4: only a project reviewer receives download_url; the analyst's manifest has it as null.
+    manifest_api = runner.reviewer_api or runner.api
+    manifest_result = manifest_api.get(f"/projects/{project_id}/exports/{export_id}/manifest")
     manifest = manifest_result.body if isinstance(manifest_result.body, Mapping) else {}
     runner.record_result(
         flow,

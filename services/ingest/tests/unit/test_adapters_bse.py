@@ -443,3 +443,19 @@ def test_get_collector_rejects_unknown_exchange() -> None:
         get_collector("nyse")
 
     assert excinfo.value.code == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("颖泰生物:公开发行说明书（申报稿）", "prospectus_filing"),
+        ("颖泰生物:公开发行说明书（审议稿）", "prospectus_hearing"),
+        ("颖泰生物:法律意见书（审议稿）", "other"),
+        ("颖泰生物:发行保荐书（申报稿）", "other"),
+    ],
+)
+def test_neeq_public_offering_prospectus_is_a_prospectus(title: str, expected: str) -> None:
+    """精选层/北交所的招股书叫「公开发行说明书」，审议稿相当于上会稿（2026-10-31 实跑全部被归为 other）。"""
+    from nexus_ingest.adapters.bse import _doc_type_from_title
+
+    assert _doc_type_from_title(title) == expected

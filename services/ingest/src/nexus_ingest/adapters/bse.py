@@ -77,13 +77,16 @@ _LOOKUP_MAX_PAGES = 20
 
 _JSONP_RE = re.compile(r"^\s*(?:null|[A-Za-z_$][\w$.]*)\s*\((.*)\)\s*;?\s*$", re.DOTALL)
 
-#: Prospectus versions are only meaningful when the title is actually a 招股说明书.
+#: Prospectus versions are only meaningful when the title is actually a prospectus
+#: (招股说明书, or 公开发行说明书 for NEEQ 精选层 / BSE filings).
 #: ``发行保荐书（上会稿）`` must stay ``other`` instead of becoming a prospectus.
 _PROSPECTUS_MARKERS: tuple[tuple[str, str], ...] = (
     ("注册稿", PROSPECTUS_REGISTRATION),
     ("上会稿", PROSPECTUS_HEARING),
+    ("审议稿", PROSPECTUS_HEARING),
     ("申报稿", PROSPECTUS_FILING),
 )
+_PROSPECTUS_TITLES = ("招股说明书", "招股意向书", "公开发行说明书")
 
 
 class BseCollector:
@@ -403,10 +406,10 @@ def _doc_type_from_title(title: str) -> str:
     """Classify BSE titles.
 
     BSE assigns every attached document a version tag (``上会稿``/``注册稿``/``申报稿``), not just
-    the prospectus. Only titles containing 招股说明书 become a prospectus; 发行保荐书（上会稿）
+    the prospectus. Only 招股说明书 / 公开发行说明书 titles become a prospectus; 发行保荐书（上会稿）
     and 法律意见书（注册稿） stay ``other``.
     """
-    if "招股说明书" in title or "招股意向书" in title:
+    if any(word in title for word in _PROSPECTUS_TITLES):
         for marker, doc_type in _PROSPECTUS_MARKERS:
             if marker in title:
                 return doc_type

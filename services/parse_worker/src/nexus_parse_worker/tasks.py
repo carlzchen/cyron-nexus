@@ -31,7 +31,9 @@ from nexus_parse_worker.service.parsers import parse_pdf
 from nexus_parse_worker.service.sections import build_sections
 
 #: contracts/tasks.yaml version: part of the task_key, bumped by the planner on incompatible changes.
-TASK_VERSION = 2  # v2 (X18): table cells clipped by bbox; old parses carry corrupted numbers
+TASK_VERSION = (
+    2  # sub-headings for old parses: scripts/backfill_sections.py; v2 (X18): table cells clipped by bbox
+)
 STEP = "parse"
 
 

@@ -33,7 +33,7 @@ from nexus_extract_worker.service.private_refresh import request_after_extractio
 from nexus_extract_worker.service.quotes import pages_with_tables, verify_quote
 from nexus_extract_worker.service.resolution import ResolutionResult, resolve_entities
 
-TASK_VERSION = 2  # v2 (X17): batched calls + prompt v2
+TASK_VERSION = 3  # v3: re-run after section sub-headings; v2 (X17): batched calls + prompt v2
 RESOLVE_TASK_VERSION = 3  # Cache key includes input content, not only fact IDs.
 PROMPT_VERSION = contracts.PROMPT_VERSION
 
@@ -136,7 +136,12 @@ def _celery_id(task: Task) -> str:
 def _extract_document(
     *, org_id: uuid.UUID, actor: str, project_id: uuid.UUID, run_no: int, document_id: uuid.UUID
 ) -> dict:
-    task_key = f"{project_id}:extract:{document_id}:v{TASK_VERSION}"
+    with session_scope(org_id) as session:
+        found = extraction_repo.get_document(session, document_id)
+    # doc_type is part of the key: a reclassified document (e.g. 公开发行说明书 first stored as
+    # ``other``) must be extracted again; per-kind runs that already saw chunks are still reused.
+    doc_type = found.doc_type if found is not None else "unknown"
+    task_key = f"{project_id}:extract:{document_id}:{doc_type}:v{TASK_VERSION}"
     cached = common_tasks.begin(
         task_key=task_key,
         step="extract",

@@ -53,7 +53,11 @@ def get_document(session: Session, document_id: uuid.UUID) -> Document | None:
 def has_succeeded_run(
     session: Session, *, document_id: uuid.UUID, fact_kind: str, prompt_version: str
 ) -> bool:
-    """A document × kind × prompt_version pair is extracted once (contracts/tasks.yaml)."""
+    """A document × kind × prompt_version pair is extracted once (contracts/tasks.yaml).
+
+    Runs that saw no chunks don't count: they made no LLM call, and the document may since have
+    been re-chunked or reclassified (a 公开发行说明书 stored as ``other`` got 0 prospectus chunks).
+    """
     stmt = (
         select(ExtractionRun.id)
         .where(
@@ -61,6 +65,7 @@ def has_succeeded_run(
             ExtractionRun.fact_kind == fact_kind,
             ExtractionRun.prompt_version == prompt_version,
             ExtractionRun.status == "succeeded",
+            ExtractionRun.chunk_count > 0,
             ExtractionRun.is_deleted == 0,
         )
         .limit(1)

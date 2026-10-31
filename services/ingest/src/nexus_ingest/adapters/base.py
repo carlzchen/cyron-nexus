@@ -219,6 +219,7 @@ _TITLE_DOC_TYPES: tuple[tuple[str, str], ...] = (
     ("上会稿", PROSPECTUS_HEARING),
     ("申报稿", PROSPECTUS_FILING),
     ("招股说明书", PROSPECTUS_FILING),
+    ("公开发行说明书", PROSPECTUS_FILING),
     ("招股意向书", PROSPECTUS_FILING),
     ("问询函的回复", INQUIRY_RESPONSE),
     ("问询函回复", INQUIRY_RESPONSE),

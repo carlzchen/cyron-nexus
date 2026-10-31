@@ -112,7 +112,9 @@ def test_ac2_same_document_kind_and_prompt_version_is_skipped(seed) -> None:
 
     assert first["facts_total"] == 1
     assert len(fake.calls) == calls_after_first == 1
-    assert second["runs"] == 0
+    # Only the officer run saw chunks; zero-chunk kinds are redone (no LLM call) so a document
+    # reclassified or re-sectioned later still gets extracted.
+    assert second["runs"] == first["runs"] - 1
     assert second["facts_total"] == 0
     assert len(seed.facts(org_id, document_id)) == 1
 

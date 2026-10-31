@@ -909,6 +909,7 @@ def run_task(ctx: Ctx, task: dict) -> str:
             return "gate_failed"
 
         say("本地门禁通过。", tid)
+        slim_worktree(wt)
         if not ctx.push:
             ctx.state.update(tid, result="local_ok")
             return "local_ok"
@@ -1166,6 +1167,8 @@ def cmd_dispatch(args) -> int:
     if errors:
         print("tasks.yaml 没通过校验：\n" + "\n".join(f"- {e}" for e in errors))
         return 1
+    if not args.dry_run and cleanup_merged(ctx.root, ctx.state, ctx.data["tasks"]):
+        print("已清理合并过的 worktree。")
     only = {s.strip() for s in args.only.split(",")} if args.only else None
     tasks = [t for t in ctx.data["tasks"]
              if (only and t["id"] in only) or (not only and t["wave"] == args.wave)]
@@ -1275,23 +1278,46 @@ def cmd_status(args) -> int:
     return 0
 
 
-def cmd_cleanup(args) -> int:
-    root = main_root()
-    data = load_tasks(root)
-    state = State(root)
+HEAVY_DIRS = (".venv", "node_modules", ".mypy_cache", ".ruff_cache", ".pytest_cache", "dist", ".vite")
+
+
+def slim_worktree(wt: Path) -> None:
+    """Drop rebuildable dirs (venv, node_modules, caches) once the gate is green; the branch keeps the work."""
+    for name in HEAVY_DIRS:
+        for d in wt.rglob(name):
+            if d.is_dir() and ".git" not in d.parts:
+                shutil.rmtree(d, ignore_errors=True)
+
+
+def merged_locally(root: Path, branch: str, base: str = "main") -> bool:
+    r = subprocess.run(["git", "merge-base", "--is-ancestor", branch, base], cwd=root, capture_output=True)
+    return r.returncode == 0
+
+
+def cleanup_merged(root: Path, state: State, tasks: list[dict], everything: bool = False) -> int:
     prs = pr_map(root) if gh_available(root) else {}
-    for t in data["tasks"]:
+    removed = 0
+    for t in tasks:
         tid = t["id"]
         wt = state.get(tid).get("worktree")
         if not wt or not Path(wt).exists():
             continue
-        merged = (prs.get(f"task/{tid}") or {}).get("state") == "MERGED"
-        if merged or args.all:
+        merged = (prs.get(f"task/{tid}") or {}).get("state") == "MERGED" or merged_locally(root, f"task/{tid}")
+        if merged or everything:
             git(["worktree", "remove", "--force", wt], root, check=False)
+            if Path(wt).exists():
+                shutil.rmtree(wt, ignore_errors=True)
             git(["branch", "-D", f"task/{tid}"], root, check=False)
             state.update(tid, worktree=None)
+            removed += 1
             print(f"已删除 {tid} 的 worktree" + ("（已合并）" if merged else ""))
     git(["worktree", "prune"], root, check=False)
+    return removed
+
+
+def cmd_cleanup(args) -> int:
+    root = main_root()
+    cleanup_merged(root, State(root), load_tasks(root)["tasks"], everything=args.all)
     return 0
 
 
