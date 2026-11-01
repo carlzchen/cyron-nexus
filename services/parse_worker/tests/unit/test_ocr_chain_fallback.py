@@ -90,7 +90,7 @@ def _install_task_fakes(
     monkeypatch.setattr(parse_tasks, "session_scope", _fake_session)
     monkeypatch.setattr(parse_tasks, "DocumentRepo", _DocRepo)
     monkeypatch.setattr(parse_tasks, "load_pdf", lambda _document: b"%PDF-1.7 fake")
-    monkeypatch.setattr(parse_tasks, "parse_pdf", lambda _data: parsed)
+    monkeypatch.setattr(parse_tasks, "parse_pdf", lambda _data, **_kwargs: parsed)
     monkeypatch.setattr(parse_tasks, "run_ocr_chain", lambda *_args, **_kwargs: outcome)
     monkeypatch.setattr(parse_tasks, "build_sections", lambda _parsed: [])
     monkeypatch.setattr(parse_tasks, "make_retrieval_chunks", lambda _parsed, _sections: [])

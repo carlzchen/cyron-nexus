@@ -72,8 +72,10 @@ def _parse_document(document_id: uuid.UUID, org_uuid: uuid.UUID) -> dict[str, An
         except Exception as exc:
             raise TransientError(f"could not read source file for document {document_id}") from exc
 
+    # Private file bytes and text never leave this process (no cloud MinerU, OCR or embeddings).
+    private = document.org_id is not None
     try:
-        parsed = parse_pdf(pdf_bytes)
+        parsed = parse_pdf(pdf_bytes, allow_remote=not private)
     except Exception as exc:  # corrupt/unsupported PDF: this document cannot be parsed in M1
         logger.warning("parse failed for document {}: {}", document_id, type(exc).__name__)
         _mark_parse_failed(document)
@@ -83,8 +85,6 @@ def _parse_document(document_id: uuid.UUID, org_uuid: uuid.UUID) -> dict[str, An
         _mark_parse_failed(document)
         return failed_stats(document_id).as_dict()
 
-    # Private file bytes and text never leave this process for OCR or embeddings.
-    private = document.org_id is not None
     ocr_outcome = run_ocr_chain(pdf_bytes, parsed.pages, allow_mineru=not private)
     apply_ocr(parsed, ocr_outcome)
 

@@ -14,6 +14,7 @@ from loguru import logger
 
 from nexus_common.config import get_settings
 from nexus_common.resilience import call_with_breaker
+from nexus_parse_worker.service import mineru_cloud
 
 ParserName = Literal["mineru", "docling", "pymupdf", "none"]
 PageStatus = Literal["ok", "low_confidence", "needs_manual"]
@@ -53,11 +54,12 @@ class ParsedDoc:
     outline: list[OutlineEntry] = field(default_factory=list)
 
 
-def parse_pdf(data: bytes) -> ParsedDoc:
+def parse_pdf(data: bytes, *, allow_remote: bool = True) -> ParsedDoc:
     """Parse one PDF, recording the parser actually used for every page.
 
     MinerU is tried first, then Docling, then PyMuPDF. A text-less page that still contains an image
     is marked ``needs_manual`` (M1 has no OCR chain yet) and is not chunked later.
+    ``allow_remote=False`` (private documents) skips MinerU when it is the mineru.net cloud API.
     """
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         page_count = doc.page_count
@@ -65,7 +67,7 @@ def parse_pdf(data: bytes) -> ParsedDoc:
             return ParsedDoc()
         outline = _read_outline(doc)
         image_pages = {index for index, page in enumerate(doc, start=1) if page.get_images(full=True)}
-        pages = _parse_with_fallback(data, doc, page_count)
+        pages = _parse_with_fallback(data, doc, page_count, allow_remote=allow_remote)
 
     by_page = {page.page_no: page for page in pages if 1 <= page.page_no <= page_count}
     normalized: list[ParsedPage] = []
@@ -91,8 +93,12 @@ def pages_parser(pages: list[ParsedPage]) -> ParserName:
     return pages[0].parser if pages else "none"
 
 
-def _parse_with_fallback(data: bytes, doc: Any, page_count: int) -> list[ParsedPage]:
+def _parse_with_fallback(
+    data: bytes, doc: Any, page_count: int, *, allow_remote: bool = True
+) -> list[ParsedPage]:
     try:
+        if not allow_remote and get_settings().mineru_protocol == "cloud":
+            raise PermissionError("private document: cloud MinerU not allowed")
         pages = _call_mineru(data)
         if pages:
             return pages
@@ -119,16 +125,20 @@ def _parse_with_mineru(data: bytes) -> list[ParsedPage]:
     settings = get_settings()
     if settings.mineru_protocol == "v1":
         return _parse_with_mineru_v1(data, settings.mineru_url, settings.mineru_tier)
-    url = f"{settings.mineru_url.rstrip('/')}/file_parse"
-    timeout = httpx.Timeout(settings.http_read_timeout_s, connect=settings.http_connect_timeout_s)
-    with httpx.Client(timeout=timeout) as client:
-        response = client.post(
-            url,
-            files={"files": ("document.pdf", data, "application/pdf")},
-            data={"backend": "pipeline", "return_content_list": "true"},
-        )
-        response.raise_for_status()
-        payload = response.json()
+    payload: Any
+    if settings.mineru_protocol == "cloud":
+        payload = {"content_list": mineru_cloud.parse_content_list(data)}
+    else:
+        url = f"{settings.mineru_url.rstrip('/')}/file_parse"
+        timeout = httpx.Timeout(settings.http_read_timeout_s, connect=settings.http_connect_timeout_s)
+        with httpx.Client(timeout=timeout) as client:
+            response = client.post(
+                url,
+                files={"files": ("document.pdf", data, "application/pdf")},
+                data={"backend": "pipeline", "return_content_list": "true"},
+            )
+            response.raise_for_status()
+            payload = response.json()
 
     content_list = _mineru_content_list(payload)
     if not content_list:

@@ -9,6 +9,8 @@ os.environ["NEXUS_REDIS_URL"] = "redis://127.0.0.1:1/0"
 os.environ["NEXUS_DEEPSEEK_API_KEY"] = ""
 os.environ["NEXUS_QCC_API_KEY"] = ""
 os.environ["NEXUS_TIANYANCHA_API_KEY"] = ""
+os.environ["NEXUS_MINERU_API_KEY"] = ""
+os.environ["NEXUS_MINERU_PROTOCOL"] = "legacy"
 os.environ.setdefault("NEXUS_LLM_FAKE", "true")
 
 pytest_plugins = ["nexus_common.testing.fixtures"]

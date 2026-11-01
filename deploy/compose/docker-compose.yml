@@ -175,9 +175,9 @@ services:
       <<: *app-env
       NEXUS_SERVICE_NAME: parse-worker
       HF_HOME: /cache/hf
-      # The host-native OCR service is mineru-kit, which only speaks the v1 API
-      # (POST /v1/file_parse). The legacy MinerU API is not deployed by this compose file.
-      NEXUS_MINERU_PROTOCOL: v1
+      # v1 = host-native mineru-kit (POST /v1/file_parse); set NEXUS_MINERU_PROTOCOL=cloud and
+      # NEXUS_MINERU_API_KEY in .env to use mineru.net instead (public documents only).
+      NEXUS_MINERU_PROTOCOL: ${NEXUS_MINERU_PROTOCOL:-v1}
       # standard = MinerU 2.5 VLM (llama-cpp) for scanned/handwritten pages; basic is the default.
       NEXUS_MINERU_TIER: standard
     volumes: [hf-cache:/cache/hf]

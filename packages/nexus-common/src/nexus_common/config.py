@@ -49,7 +49,15 @@ class Settings(BaseSettings):
     model_server_url: str = "http://localhost:8100"
     vllm_url: str = "http://localhost:8200/v1"
     mineru_url: str = "http://localhost:8300"
-    mineru_protocol: Literal["legacy", "v1"] = "legacy"
+    #: legacy / v1 = self-hosted MinerU; cloud = mineru.net precise-parse API (public documents only:
+    #: private file bytes never leave the deployment, see parse_worker.tasks).
+    mineru_protocol: Literal["legacy", "v1", "cloud"] = "legacy"
+    mineru_api_key: SecretStr = SecretStr("")
+    mineru_cloud_url: str = "https://mineru.net"
+    mineru_cloud_model: Literal["pipeline", "vlm"] = "vlm"
+    mineru_cloud_max_pages: int = Field(default=200, ge=1)  # per uploaded file (API limit)
+    mineru_cloud_timeout_s: float = Field(default=1800.0, gt=0)
+    mineru_cloud_poll_s: float = Field(default=5.0, gt=0)
     mineru_tier: Literal["basic", "flash", "standard"] = "basic"
     opa_url: str = "http://localhost:8181"
     nacos_url: str = "http://localhost:8848"

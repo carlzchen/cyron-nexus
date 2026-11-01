@@ -25,6 +25,7 @@ from loguru import logger
 from nexus_common.config import get_settings
 from nexus_common.errors import NexusError
 from nexus_common.resilience import call_with_breaker
+from nexus_parse_worker.service import mineru_cloud
 from nexus_parse_worker.service.parsers import ParsedDoc, ParsedPage, ParsedTable, _parse_with_mineru_v1
 
 OcrEngine = Literal["mineru", "easyocr"]
@@ -274,6 +275,8 @@ def _call_mineru_ocr(pdf_bytes: bytes) -> dict[int, EnginePage]:
 def _mineru_ocr_request(pdf_bytes: bytes) -> dict[int, EnginePage]:
     """POST the document to MinerU in OCR mode and normalise its content list per page."""
     settings = get_settings()
+    if settings.mineru_protocol == "cloud":
+        return _mineru_pages({"content_list": mineru_cloud.parse_content_list(pdf_bytes, ocr=True)})
     if settings.mineru_protocol == "v1":
         # OCR requires the basic tier even if normal text-layer parsing uses flash.
         # Unsupported tables must not become successful OCR results.
