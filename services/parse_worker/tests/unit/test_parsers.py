@@ -234,3 +234,24 @@ def test_real_table_keeps_thousand_separators_and_decimals(monkeypatch) -> None:
 
     cells = [table.cells for page_ in parsed.pages for table in page_.tables]
     assert cells == [rows]
+
+
+def test_digital_pdf_uses_text_layer_without_calling_mineru(monkeypatch) -> None:
+    """数字版招股书直接读文字层：MinerU VLM 会把标题挂进表格脚注且每次结果不同。"""
+    import pymupdf
+
+    from nexus_parse_worker.service import parsers
+
+    def _fail(_data):
+        raise AssertionError("MinerU must not be called for a digital PDF")
+
+    monkeypatch.setattr(parsers, "_call_mineru", _fail)
+    document = pymupdf.open()
+    for text in (
+        "八、 董事、监事、高级管理人员 " * 5,
+        "（一）控股股东 发行人控股股东为测试科技有限公司 " * 4,
+    ):
+        document.new_page().insert_text((72, 100), text, fontname="china-s", fontsize=8)
+    parsed = parsers.parse_pdf(document.tobytes())
+    assert [page.parser for page in parsed.pages] == ["pymupdf", "pymupdf"]
+    assert "八、 董事、监事、高级管理人员" in parsed.pages[0].text

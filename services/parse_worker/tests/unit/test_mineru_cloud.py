@@ -134,3 +134,22 @@ def test_missing_token_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
     with pytest.raises(mineru_cloud.MinerUCloudError, match="NEXUS_MINERU_API_KEY"):
         mineru_cloud.parse_content_list(pdf(1))
+
+
+def test_headings_in_table_footnotes_and_lists_are_kept_but_page_numbers_dropped() -> None:
+    """颖泰生物审议稿第 79 页：VLM 把「八、 董事、监事、高级管理人员」挂在表格的 table_footnote 上。"""
+    from nexus_parse_worker.service.parsers import content_item_text
+
+    table = {
+        "type": "table",
+        "table_body": "<table></table>",
+        "table_caption": [],
+        "table_footnote": ["八、 董事、监事、高级管理人员"],
+    }
+    assert content_item_text(table) == "八、 董事、监事、高级管理人员"
+    assert (
+        content_item_text({"type": "list", "list_items": ["（一）控股股东", "（二）其他主要股东"]})
+        == "（一）控股股东\n（二）其他主要股东"
+    )
+    assert content_item_text({"type": "page_number", "text": "79"}) == ""
+    assert content_item_text({"type": "text", "text": " 发行人 "}) == "发行人"

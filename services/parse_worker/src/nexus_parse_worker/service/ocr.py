@@ -26,7 +26,13 @@ from nexus_common.config import get_settings
 from nexus_common.errors import NexusError
 from nexus_common.resilience import call_with_breaker
 from nexus_parse_worker.service import mineru_cloud
-from nexus_parse_worker.service.parsers import ParsedDoc, ParsedPage, ParsedTable, _parse_with_mineru_v1
+from nexus_parse_worker.service.parsers import (
+    ParsedDoc,
+    ParsedPage,
+    ParsedTable,
+    _parse_with_mineru_v1,
+    content_item_text,
+)
 
 OcrEngine = Literal["mineru", "easyocr"]
 PageStatus = Literal["ok", "low_confidence", "needs_manual"]
@@ -324,8 +330,7 @@ def _mineru_pages(payload: Any) -> dict[int, EnginePage]:
                 tables.setdefault(page_no, []).append(
                     ParsedTable(page_no=page_no, cells=cells, header_rows=1)
                 )
-            continue
-        text = str(item.get("text", "") or "").strip()
+        text = content_item_text(item)
         if not text:
             continue
         texts.setdefault(page_no, []).append(text)

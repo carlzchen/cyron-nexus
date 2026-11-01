@@ -57,7 +57,8 @@ class ParsedDoc:
 def parse_pdf(data: bytes, *, allow_remote: bool = True) -> ParsedDoc:
     """Parse one PDF, recording the parser actually used for every page.
 
-    MinerU is tried first, then Docling, then PyMuPDF. A text-less page that still contains an image
+    Digital PDFs (a text layer on most pages) are read with PyMuPDF; otherwise MinerU is tried
+    first, then Docling, then PyMuPDF. A text-less page that still contains an image
     is marked ``needs_manual`` (M1 has no OCR chain yet) and is not chunked later.
     ``allow_remote=False`` (private documents) skips MinerU when it is the mineru.net cloud API.
     """
@@ -93,9 +94,24 @@ def pages_parser(pages: list[ParsedPage]) -> ParserName:
     return pages[0].parser if pages else "none"
 
 
+#: A page "has a text layer" with at least this many characters; when most pages do, the PDF is
+#: digital and PyMuPDF's text is exact. Layout models (MinerU VLM) reflow it, drop headings into
+#: table footnotes and differ run to run, so they are kept for scans (and the OCR chain).
+_TEXT_LAYER_MIN_CHARS = 50
+_TEXT_LAYER_MIN_RATIO = 0.8
+
+
+def has_text_layer(doc: Any) -> bool:
+    pages = doc.page_count
+    with_text = sum(1 for page in doc if len(page.get_text("text").strip()) >= _TEXT_LAYER_MIN_CHARS)
+    return pages > 0 and with_text >= _TEXT_LAYER_MIN_RATIO * pages
+
+
 def _parse_with_fallback(
     data: bytes, doc: Any, page_count: int, *, allow_remote: bool = True
 ) -> list[ParsedPage]:
+    if has_text_layer(doc):
+        return _parse_with_pymupdf(doc)
     try:
         if not allow_remote and get_settings().mineru_protocol == "cloud":
             raise PermissionError("private document: cloud MinerU not allowed")
@@ -115,6 +131,27 @@ def _parse_with_fallback(
         logger.warning("docling parser unavailable: {}", type(exc).__name__)
 
     return _parse_with_pymupdf(doc)
+
+
+#: Layout furniture, not content: repeating it would break heading detection and quote checks.
+_MINERU_SKIP_TYPES = frozenset({"page_number", "header", "footer", "page_footnote", "aside_text"})
+
+
+def content_item_text(item: dict[str, Any]) -> str:
+    """Readable text of one MinerU content_list item.
+
+    The VLM backend often attaches nearby headings to a table or image (``table_footnote`` /
+    ``table_caption``), e.g. 「八、 董事、监事、高级管理人员」 above the officer table, and emits
+    bullet blocks as ``list_items``; reading only ``text`` silently dropped them.
+    """
+    if str(item.get("type", "text")) in _MINERU_SKIP_TYPES:
+        return ""
+    parts: list[str] = []
+    for key in ("table_caption", "image_caption", "text", "list_items", "table_footnote", "image_footnote"):
+        value = item.get(key)
+        values = value if isinstance(value, list) else [value]
+        parts.extend(str(entry).strip() for entry in values if isinstance(entry, str) and entry.strip())
+    return "\n".join(parts)
 
 
 def _call_mineru(data: bytes) -> list[ParsedPage]:
@@ -157,8 +194,7 @@ def _parse_with_mineru(data: bytes) -> list[ParsedPage]:
                 tables.setdefault(page_no, []).append(
                     ParsedTable(page_no=page_no, cells=cells, header_rows=1)
                 )
-            continue
-        text = str(item.get("text", "") or "").strip()
+        text = content_item_text(item)
         if text:
             texts.setdefault(page_no, []).append(text)
 
