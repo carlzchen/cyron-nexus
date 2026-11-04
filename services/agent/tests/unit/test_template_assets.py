@@ -37,7 +37,7 @@ from nexus_agent.templates.mapping import (
 )
 from nexus_agent.templates.render import render_docx
 
-BUILTIN_CODES = {"sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd"}
+BUILTIN_CODES = {"sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "wolfsberg_kyc", "big4_kyc"}
 
 #: AC2: every number named by spec §1.2 and by the T39 description.
 REQUIRED_SAC_CODES = {
@@ -92,7 +92,7 @@ def _rendered_text(data: bytes) -> str:
 # --------------------------------------------------------------------------- AC1
 
 
-def test_registry_contains_the_four_builtin_templates() -> None:
+def test_registry_contains_the_builtin_templates() -> None:
     assert set(TEMPLATES) == BUILTIN_CODES
     for asset in TEMPLATES.values():
         assert asset.docx_path.is_file()

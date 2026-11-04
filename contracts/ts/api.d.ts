@@ -1787,7 +1787,7 @@ export interface components {
             download_url: string | null;
         };
         /** @enum {string} */
-        TemplateKind: "sac_ipo" | "cicpa_1323" | "kyb_ubo" | "generic_dd" | "custom";
+        TemplateKind: "sac_ipo" | "cicpa_1323" | "kyb_ubo" | "generic_dd" | "wolfsberg_kyc" | "big4_kyc" | "custom";
         TemplateDefinitionError: {
             placeholder: string;
             message: string;

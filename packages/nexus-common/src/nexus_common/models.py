@@ -200,7 +200,7 @@ class DdTemplate(Base):
     __table_args__ = (
         CheckConstraint("code ~ '^[a-z0-9_]{2,40}$'::text", name='dd_templates_code_check'),
         CheckConstraint('is_deleted = ANY (ARRAY[0, 1])', name='dd_templates_is_deleted_check'),
-        CheckConstraint("kind = ANY (ARRAY['sac_ipo'::text, 'cicpa_1323'::text, 'kyb_ubo'::text, 'generic_dd'::text, 'custom'::text])", name='dd_templates_kind_check'),
+        CheckConstraint("kind = ANY (ARRAY['sac_ipo'::text, 'cicpa_1323'::text, 'kyb_ubo'::text, 'generic_dd'::text, 'wolfsberg_kyc'::text, 'big4_kyc'::text, 'custom'::text])", name='dd_templates_kind_check'),
         CheckConstraint("status = ANY (ARRAY['draft'::text, 'validated'::text, 'disabled'::text])", name='dd_templates_status_check'),
         CheckConstraint('version >= 1', name='dd_templates_version_check'),
         ForeignKeyConstraint(['org_id'], ['public.orgs.id'], ondelete='RESTRICT', name='dd_templates_org_id_fkey'),

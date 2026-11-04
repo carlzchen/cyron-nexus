@@ -1,0 +1,123 @@
+code: wolfsberg_kyc
+kind: wolfsberg_kyc
+name: 对公客户尽职调查报告（Wolfsberg 结构）
+version: "1.0.0"
+description: >-
+  参照 Wolfsberg Group 对公客户尽职调查框架的章节顺序：客户识别、业务性质、股权与受益所有人、
+  其他控制方式、董事及高管、集团结构、关联关系、制裁/PEP/负面信息筛查、资金来源、风险评级与持续监控。
+  公开资料无法覆盖的章节（筛查、资金来源、评级）标注"需人工补充"，不作否定结论。
+items:
+  - code: wb-identity
+    title: 1. 客户识别（Customer identification）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 10
+    body: 'item["wb-identity"].body'
+    facts: [alias]
+  - code: wb-business
+    title: 2. 业务性质与主要往来方（Nature of business and expected activity）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 20
+    body: 'item["wb-business"].body'
+    facts: [top_customer, top_supplier]
+    table:
+      columns:
+        - {key: counterparty_name, label: 往来方, default: "—"}
+        - {key: year, label: 年度, default: "—"}
+        - {key: amount, label: 金额, default: "—"}
+        - {key: share, label: 占比, default: "—"}
+  - code: wb-ownership
+    title: 3. 股权结构（Ownership structure）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 30
+    body: 'item["wb-ownership"].body'
+    facts: [shareholder, trust_or_platform]
+    table:
+      columns:
+        - {key: holder_name, label: 股东, default: "—"}
+        - {key: holder_type, label: 类型, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: is_direct, label: 直接持股, default: "—"}
+  - code: ubo-owners
+    title: 4. 受益所有人（Ultimate beneficial owners, ≥25%）
+    source: graph
+    when_missing: manual_required
+    sort_order: 40
+    body: 'item["ubo-owners"].body'
+    table:
+      columns:
+        - {key: name, label: 姓名, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: control_type, label: 控制方式, default: "—"}
+        - {key: path, label: 穿透路径, default: "—"}
+        - {key: id_number, label: 证件号码, default: 待客户提供}
+        - {key: completeness, label: 结论完整性, default: "—"}
+  - code: wb-control
+    title: 5. 其他方式的控制（Control through other means）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 50
+    body: 'item["wb-control"].body'
+    facts: [concert_party, voting_proxy]
+    rules: [CN-09, CN-11]
+  - code: wb-management
+    title: 6. 董事及高级管理人员（Directors and senior management）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 60
+    body: 'item["wb-management"].body'
+    facts: [officer]
+    table:
+      columns:
+        - {key: person_name, label: 姓名, default: "—"}
+        - {key: position_text, label: 职务, default: "—"}
+        - {key: term_start, label: 任期起, default: "—"}
+        - {key: nationality, label: 国籍, default: "—"}
+  - code: wb-group
+    title: 7. 集团结构（Group structure）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 70
+    body: 'item["wb-group"].body'
+    facts: [subsidiary]
+    table:
+      columns:
+        - {key: subsidiary_name, label: 子公司, default: "—"}
+        - {key: parent_name, label: 持股方, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: relation, label: 关系, default: "—"}
+  - code: wb-related
+    title: 8. 关联关系与异常往来（Connected parties and unusual relationships）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 80
+    body: 'item["wb-related"].body'
+    facts: [disclosed_related_party, related_transaction]
+    rules: [CN-01, CN-02, CN-03, CN-04, CN-05, CN-06, CN-07, CN-08, CN-10]
+  - code: wb-screening
+    title: 9. 制裁、PEP 与负面信息筛查（Sanctions, PEP and adverse media screening）
+    source: manual
+    when_missing: manual_required
+    sort_order: 90
+    body: 'item["wb-screening"].body'
+  - code: wb-funds
+    title: 10. 资金来源与资金往来（Source of funds）
+    source: rule
+    when_missing: manual_required
+    sort_order: 100
+    body: 'item["wb-funds"].body'
+    rules: [PV-01, PV-02, PV-03, PV-04, PV-05]
+  - code: wb-rating
+    title: 11. 风险评级（Customer risk rating）
+    source: manual
+    when_missing: manual_required
+    sort_order: 110
+    body: 'item["wb-rating"].body'
+  - code: wb-monitoring
+    title: 12. 强化尽调与持续监控（EDD and ongoing monitoring）
+    source: manual
+    when_missing: manual_required
+    sort_order: 120
+    body: 'item["wb-monitoring"].body'

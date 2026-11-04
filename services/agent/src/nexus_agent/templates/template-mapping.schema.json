@@ -5,7 +5,13 @@
   "description": "mapping.yaml for a bottom-working-paper template (docx + YAML). Field semantics are documented in services/agent/src/nexus_agent/templates/README.md.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["code", "kind", "name", "version", "items"],
+  "required": [
+    "code",
+    "kind",
+    "name",
+    "version",
+    "items"
+  ],
   "properties": {
     "code": {
       "type": "string",
@@ -13,7 +19,15 @@
     },
     "kind": {
       "type": "string",
-      "enum": ["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]
+      "enum": [
+        "sac_ipo",
+        "cicpa_1323",
+        "kyb_ubo",
+        "generic_dd",
+        "wolfsberg_kyc",
+        "big4_kyc",
+        "custom"
+      ]
     },
     "name": {
       "type": "string",
@@ -30,14 +44,23 @@
     "items": {
       "type": "array",
       "minItems": 1,
-      "items": {"$ref": "#/$defs/item"}
+      "items": {
+        "$ref": "#/$defs/item"
+      }
     }
   },
   "$defs": {
     "item": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "title", "source", "when_missing", "sort_order", "body"],
+      "required": [
+        "code",
+        "title",
+        "source",
+        "when_missing",
+        "sort_order",
+        "body"
+      ],
       "properties": {
         "code": {
           "type": "string",
@@ -51,11 +74,19 @@
         },
         "source": {
           "type": "string",
-          "enum": ["rule", "fact_query", "graph", "manual"]
+          "enum": [
+            "rule",
+            "fact_query",
+            "graph",
+            "manual"
+          ]
         },
         "when_missing": {
           "type": "string",
-          "enum": ["manual_required", "not_applicable"]
+          "enum": [
+            "manual_required",
+            "not_applicable"
+          ]
         },
         "sort_order": {
           "type": "integer",
@@ -66,25 +97,52 @@
           "pattern": "^item\\[\"[0-9a-z-]+\"\\]\\.body$",
           "description": "Exact docxtpl placeholder for this item's narrative/generated body."
         },
-        "table": {"$ref": "#/$defs/table"}
+        "table": {
+          "$ref": "#/$defs/table"
+        },
+        "facts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]*$"
+          },
+          "description": "Fact kinds cited by this item (templates without SAC catalogue numbers)."
+        },
+        "rules": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2,3}-[0-9]{2}$"
+          },
+          "description": "Rule ids whose flags belong to this item."
+        }
       }
     },
     "table": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["columns"],
+      "required": [
+        "columns"
+      ],
       "properties": {
         "columns": {
           "type": "array",
           "minItems": 1,
-          "items": {"$ref": "#/$defs/column"}
+          "items": {
+            "$ref": "#/$defs/column"
+          }
         }
       }
     },
     "column": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "label"],
+      "required": [
+        "key",
+        "label"
+      ],
       "properties": {
         "key": {
           "type": "string",

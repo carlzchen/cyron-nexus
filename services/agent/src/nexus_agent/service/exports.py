@@ -225,6 +225,8 @@ class BuildContext:
     dismissed_flags: tuple[FlagView, ...] = ()
     facts: tuple[FactView, ...] = ()
     available: frozenset[str] = frozenset()
+    #: Rule ids whose latest run reported data_insufficient (never render those as "未发现").
+    insufficient_rules: frozenset[str] = frozenset()
     rule_set_versions: Mapping[str, str] = field(default_factory=dict)
     degraded_level: int = 0
 
@@ -485,8 +487,11 @@ def _build_item(item: Any, ctx: BuildContext, org_id: uuid.UUID) -> _Outcome:
     if item.source == "manual":
         return _Outcome(status="manual_required", body="", reason=f"需人工补充：{item.title}")
 
-    confirmed = _flags_for(item.code, ctx.confirmed_flags)
-    facts = _facts_for(item.code, ctx.facts)
+    confirmed = _item_flags(item, ctx.confirmed_flags)
+    if item.rules:
+        # Rule-bound (KYC) items report hits only; data_insufficient is handled as a gap below.
+        confirmed = tuple(flag for flag in confirmed if flag.outcome != "data_insufficient")
+    facts = _item_facts(item, ctx.facts)
 
     if confirmed:
         body, dropped, citations = _narrative(item, confirmed, facts, org_id)
@@ -502,7 +507,26 @@ def _build_item(item: Any, ctx: BuildContext, org_id: uuid.UUID) -> _Outcome:
         )
 
     if item.source == "rule":
-        body = _not_found_body(item.code, ctx.dismissed_flags)
+        if item.rules and not _rules_ran(item, ctx):
+            # Rules the project never ran (e.g. KYB rules on an IPO project): no conclusion either way.
+            return _Outcome(
+                status=item.when_missing,
+                body="",
+                reason=f"本项目未运行 {', '.join(item.rules)} 规则，无法得出结论",
+            )
+        lacking = sorted(set(item.rules) & ctx.insufficient_rules)
+        if lacking and len(lacking) == len(set(item.rules)):
+            return _Outcome(
+                status=item.when_missing,
+                body="",
+                reason=f"{', '.join(lacking)} 数据不足（缺少所需资料或工商数据），无法得出结论，需人工补充",
+            )
+        body = _not_found_body(item.code, _item_flags(item, ctx.dismissed_flags) or ctx.dismissed_flags)
+        if lacking:
+            checked = sorted(set(item.rules) - set(lacking))
+            body = (
+                f"已运行规则 {', '.join(checked)}：{body}。以下规则数据不足、未得出结论：{', '.join(lacking)}"
+            )
         return _Outcome(status="generated", body=body, citations=[])
 
     if facts:
@@ -566,6 +590,36 @@ def _build_parent_item(item: Any, ctx: BuildContext, outcomes: Mapping[str, _Out
     else:
         body = f"本节六个子项{NOT_FOUND_TEXT}，复核理由见下表。"
     return _Outcome(status="generated", body=body, rows=rows)
+
+
+def _item_facts(item: Any, facts: tuple[FactView, ...]) -> tuple[FactView, ...]:
+    """Facts cited by an item: its mapping ``facts`` binding, else the SAC catalogue table."""
+    kinds = frozenset(getattr(item, "facts", ()) or ()) or FACT_KINDS_BY_CODE.get(item.code)
+    if not kinds:
+        return ()
+    return tuple(fact for fact in facts if fact.kind in kinds)[:MAX_FACTS_PER_ITEM]
+
+
+#: Rule id prefix -> rule set code (contracts/rulesets/*.yaml).
+_RULE_SET_BY_PREFIX: dict[str, str] = {
+    "CN": "cn_ipo",
+    "PV": "cn_private",
+    "HK": "hk_14a",
+    "HKC": "hk_cornerstone",
+    "KYB": "kyb_ubo",
+}
+
+
+def _rules_ran(item: Any, ctx: BuildContext) -> bool:
+    """True when every rule bound to the item belongs to a rule set this project actually ran."""
+    sets = {_RULE_SET_BY_PREFIX.get(rule.split("-", 1)[0]) for rule in item.rules}
+    return bool(sets) and None not in sets and sets <= set(ctx.rule_set_versions)
+
+
+def _item_flags(item: Any, flags: tuple[FlagView, ...]) -> tuple[FlagView, ...]:
+    """Flags of an item: SAC catalogue references, or the rule ids bound in the mapping."""
+    rules = frozenset(getattr(item, "rules", ()) or ())
+    return tuple(flag for flag in flags if item.code in flag.sac_refs or flag.rule_id in rules)
 
 
 def _facts_for(code: str, facts: tuple[FactView, ...]) -> tuple[FactView, ...]:
@@ -803,7 +857,34 @@ def _table_rows(item: Any, ctx: BuildContext) -> list[dict[str, str]]:
         return []
     if item.code == "5-12-1-1":
         return _related_party_rows(ctx.facts)
+    if getattr(item, "facts", ()):
+        return _fact_rows(item, ctx.facts)
     return []
+
+
+def _fact_rows(item: Any, facts: tuple[FactView, ...]) -> list[dict[str, str]]:
+    """Table rows straight from fact payloads: each column key names a payload field."""
+    rows: list[dict[str, str]] = []
+    seen: set[tuple[str, ...]] = set()
+    keys = [column.key for column in item.table.columns]
+    for fact in _item_facts(item, facts):
+        payload = dict(fact.payload)
+        row = {key: _cell(payload.get(key)) for key in keys}
+        signature = tuple(row.values())
+        if signature not in seen and any(row.values()):
+            seen.add(signature)
+            rows.append(row)
+    return rows
+
+
+def _cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, list | tuple):
+        return "、".join(str(entry) for entry in value if entry not in (None, ""))
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    return str(value)
 
 
 def _related_party_rows(facts: tuple[FactView, ...]) -> list[dict[str, str]]:
@@ -1027,8 +1108,9 @@ class SqlExportRepository:
             )
 
             versions: dict[str, str] = {}
-            for code, version in session.execute(
-                select(RuleSet.code, RuleSet.version)
+            latest_run: dict[str, uuid.UUID] = {}
+            for code, version, run_id in session.execute(
+                select(RuleSet.code, RuleSet.version, RuleRun.id)
                 .join(RuleRun, RuleRun.rule_set_id == RuleSet.id)
                 .where(
                     RuleRun.project_id == project_id,
@@ -1038,6 +1120,12 @@ class SqlExportRepository:
                 .order_by(RuleRun.started_at)
             ):
                 versions[str(code)] = str(version)
+                latest_run[str(code)] = run_id
+            insufficient = frozenset(
+                str(flag.rule_id)
+                for flag in flags
+                if flag.outcome == "data_insufficient" and flag.rule_run_id in set(latest_run.values())
+            )
 
             available = set()
             if bank_count:
@@ -1108,6 +1196,7 @@ class SqlExportRepository:
                 ),
                 facts=tuple(_fact_view(fact) for fact in facts),
                 available=frozenset(available),
+                insufficient_rules=insufficient,
                 rule_set_versions=versions,
                 degraded_level=int(project.degraded_level or 0),
             )

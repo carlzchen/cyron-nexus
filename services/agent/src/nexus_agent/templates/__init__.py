@@ -15,7 +15,14 @@ from nexus_agent.templates.docx_utils import extract_placeholders
 from nexus_agent.templates.mapping import TemplateItem, TemplateMapping, load_mapping
 
 TEMPLATES_DIR = Path(__file__).resolve().parent
-BUILTIN_CODES: tuple[str, ...] = ("sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd")
+BUILTIN_CODES: tuple[str, ...] = (
+    "sac_ipo",
+    "cicpa_1323",
+    "kyb_ubo",
+    "generic_dd",
+    "wolfsberg_kyc",
+    "big4_kyc",
+)
 
 GLOBAL_PLACEHOLDERS: frozenset[str] = frozenset({"project.title", "manifest.template_version"})
 

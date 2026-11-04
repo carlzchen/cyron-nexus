@@ -2488,7 +2488,7 @@ components:
 
     TemplateKind:
       type: string
-      enum: [sac_ipo, cicpa_1323, kyb_ubo, generic_dd, custom]
+      enum: [sac_ipo, cicpa_1323, kyb_ubo, generic_dd, wolfsberg_kyc, big4_kyc, custom]
 
     TemplateDefinitionError:
       type: object

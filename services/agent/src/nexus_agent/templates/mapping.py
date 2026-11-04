@@ -68,6 +68,10 @@ class TemplateItem:
     sort_order: int
     body: str
     table: TemplateTable | None = None
+    #: Data bindings for templates without SAC catalogue numbers (wolfsberg_kyc, big4_kyc):
+    #: fact kinds cited by the item and rule ids whose flags belong to it.
+    facts: tuple[str, ...] = ()
+    rules: tuple[str, ...] = ()
 
     @property
     def status_placeholder(self) -> str:
@@ -159,6 +163,8 @@ def _build_item(path: Path, entry: dict[str, Any]) -> TemplateItem:
         sort_order=entry["sort_order"],
         body=entry["body"],
         table=table,
+        facts=tuple(entry.get("facts") or ()),
+        rules=tuple(entry.get("rules") or ()),
     )
 
 

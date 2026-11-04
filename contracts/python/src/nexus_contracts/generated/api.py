@@ -1054,9 +1054,27 @@ class ExportManifest(BaseModel):
 
 
 class TemplateKind(
-    RootModel[Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]]
+    RootModel[
+        Literal[
+            "sac_ipo",
+            "cicpa_1323",
+            "kyb_ubo",
+            "generic_dd",
+            "wolfsberg_kyc",
+            "big4_kyc",
+            "custom",
+        ]
+    ]
 ):
-    root: Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]
+    root: Literal[
+        "sac_ipo",
+        "cicpa_1323",
+        "kyb_ubo",
+        "generic_dd",
+        "wolfsberg_kyc",
+        "big4_kyc",
+        "custom",
+    ]
 
 
 class TemplateDefinitionError(BaseModel):

@@ -40,8 +40,10 @@ router = APIRouter(
 
 TEMPLATE_MAX_BYTES = 20 * 1024 * 1024
 CODE_RE = re.compile(r"^[a-z0-9_]{2,40}$")
-TemplateKindName = Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]
-_KINDS = frozenset({"sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"})
+TemplateKindName = Literal[
+    "sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "wolfsberg_kyc", "big4_kyc", "custom"
+]
+_KINDS = frozenset({"sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "wolfsberg_kyc", "big4_kyc", "custom"})
 
 
 def _require_org_admin(principal: Principal) -> None:

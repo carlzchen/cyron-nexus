@@ -1,0 +1,117 @@
+code: big4_kyc
+kind: big4_kyc
+name: KYC 尽职调查报告（四大事务所结构）
+version: "1.0.0"
+description: >-
+  参照四大会计师事务所 KYC / 诚信尽调报告的常见结构：摘要与结论先行，随后是工作范围、公司概况、
+  股权与受益所有人、关键管理人员、主要业务往来、关联方发现、筛查结果、风险提示、信息缺口与限制。
+  每项发现均附原文出处；无数据的章节标注"需人工补充"。
+items:
+  - code: b4-summary
+    title: 1. 摘要与主要发现（Executive summary and key findings）
+    source: rule
+    when_missing: manual_required
+    sort_order: 10
+    body: 'item["b4-summary"].body'
+    rules: [CN-01, CN-02, CN-03, CN-04, CN-05, CN-06, CN-07, CN-08, CN-09, CN-10, CN-11]
+  - code: b4-scope
+    title: 2. 工作范围与信息来源（Scope and sources）
+    source: manual
+    when_missing: manual_required
+    sort_order: 20
+    body: 'item["b4-scope"].body'
+  - code: b4-profile
+    title: 3. 公司概况（Corporate profile）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 30
+    body: 'item["b4-profile"].body'
+    facts: [alias, subsidiary]
+  - code: b4-shareholding
+    title: 4. 股权结构（Shareholding）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 40
+    body: 'item["b4-shareholding"].body'
+    facts: [shareholder, trust_or_platform, concert_party, voting_proxy]
+    table:
+      columns:
+        - {key: holder_name, label: 股东, default: "—"}
+        - {key: holder_type, label: 类型, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: as_of, label: 截至日期, default: "—"}
+  - code: ubo-owners
+    title: 5. 受益所有人（Ultimate beneficial ownership）
+    source: graph
+    when_missing: manual_required
+    sort_order: 50
+    body: 'item["ubo-owners"].body'
+    table:
+      columns:
+        - {key: name, label: 姓名, default: "—"}
+        - {key: ratio, label: 持股比例, default: "—"}
+        - {key: control_type, label: 控制方式, default: "—"}
+        - {key: path, label: 穿透路径, default: "—"}
+        - {key: id_number, label: 证件号码, default: 待客户提供}
+        - {key: completeness, label: 结论完整性, default: "—"}
+  - code: b4-kmp
+    title: 6. 关键管理人员（Key management personnel）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 60
+    body: 'item["b4-kmp"].body'
+    facts: [officer]
+    table:
+      columns:
+        - {key: person_name, label: 姓名, default: "—"}
+        - {key: position_text, label: 职务, default: "—"}
+        - {key: birth_year, label: 出生年份, default: "—"}
+        - {key: resume_snippet, label: 履历摘要, default: "—"}
+  - code: b4-counterparties
+    title: 7. 主要客户与供应商（Key customers and suppliers）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 70
+    body: 'item["b4-counterparties"].body'
+    facts: [top_customer, top_supplier]
+    rules: [CN-03, CN-04, CN-06]
+    table:
+      columns:
+        - {key: counterparty_name, label: 名称, default: "—"}
+        - {key: year, label: 年度, default: "—"}
+        - {key: rank, label: 排名, default: "—"}
+        - {key: amount, label: 金额, default: "—"}
+        - {key: share, label: 占比, default: "—"}
+  - code: b4-related
+    title: 8. 关联方与关联交易发现（Related-party findings）
+    source: fact_query
+    when_missing: manual_required
+    sort_order: 80
+    body: 'item["b4-related"].body'
+    facts: [disclosed_related_party, related_transaction]
+    rules: [CN-01, CN-02, CN-05, CN-07, CN-08, CN-10, CN-11]
+  - code: b4-screening
+    title: 9. 制裁、PEP、诉讼与负面新闻筛查（Screening results）
+    source: manual
+    when_missing: manual_required
+    sort_order: 90
+    body: 'item["b4-screening"].body'
+  - code: b4-redflags
+    title: 10. 风险提示（Red flags and risk assessment）
+    source: rule
+    when_missing: manual_required
+    sort_order: 100
+    body: 'item["b4-redflags"].body'
+    rules: [CN-01, CN-02, CN-03, CN-04, CN-05, CN-06, CN-07, CN-08, CN-09, CN-10, CN-11]
+  - code: b4-gaps
+    title: 11. 信息缺口与待客户提供资料（Information gaps and RFIs）
+    source: manual
+    when_missing: manual_required
+    sort_order: 110
+    body: 'item["b4-gaps"].body'
+  - code: b4-limitations
+    title: 12. 工作限制与免责声明（Limitations）
+    source: manual
+    when_missing: manual_required
+    sort_order: 120
+    body: 'item["b4-limitations"].body'

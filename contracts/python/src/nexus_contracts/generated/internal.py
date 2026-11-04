@@ -1133,9 +1133,27 @@ class ExportManifest(BaseModel):
 
 
 class TemplateKind(
-    RootModel[Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]]
+    RootModel[
+        Literal[
+            "sac_ipo",
+            "cicpa_1323",
+            "kyb_ubo",
+            "generic_dd",
+            "wolfsberg_kyc",
+            "big4_kyc",
+            "custom",
+        ]
+    ]
 ):
-    root: Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"]
+    root: Literal[
+        "sac_ipo",
+        "cicpa_1323",
+        "kyb_ubo",
+        "generic_dd",
+        "wolfsberg_kyc",
+        "big4_kyc",
+        "custom",
+    ]
 
 
 class TemplateDefinitionError(BaseModel):
@@ -2093,9 +2111,18 @@ class TemplateValidateRequest(BaseModel):
     )
     code: str = Field(..., pattern="^[a-z0-9_]{2,40}$")
     name: str
-    kind: Literal["sac_ipo", "cicpa_1323", "kyb_ubo", "generic_dd", "custom"] | None = (
-        "custom"
-    )
+    kind: (
+        Literal[
+            "sac_ipo",
+            "cicpa_1323",
+            "kyb_ubo",
+            "generic_dd",
+            "wolfsberg_kyc",
+            "big4_kyc",
+            "custom",
+        ]
+        | None
+    ) = "custom"
     mapping_yaml: str
     docx_object_key: str
     source_filename: str | None = None

@@ -32,6 +32,8 @@ const KIND_LABELS: Record<Schemas["TemplateKind"], string> = {
   cicpa_1323: "templates.kind_cicpa_1323",
   kyb_ubo: "templates.kind_kyb_ubo",
   generic_dd: "templates.kind_generic_dd",
+  wolfsberg_kyc: "templates.kind_wolfsberg_kyc",
+  big4_kyc: "templates.kind_big4_kyc",
   custom: "templates.kind_custom",
 };
 
