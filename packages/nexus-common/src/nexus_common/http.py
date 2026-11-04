@@ -42,12 +42,14 @@ REQUEST_ID_HEADER = "X-Request-ID"
 
 #: Encoded X-Nexus-Principal for outbound internal calls, bound per request by the gateway
 #: (`encode_principal_header` from nexus_common.auth); never sent to third-party providers.
-principal_header_var: ContextVar[str] = ContextVar("principal_header", default="")
+#: A callable is re-invoked for every request: the header expires after
+#: PRINCIPAL_HEADER_MAX_TTL_S (60 s), so a long rule run must not reuse the one minted at its start.
+principal_header_var: ContextVar[str | Callable[[], str]] = ContextVar("principal_header", default="")
 
 
 @contextmanager
-def outbound_principal(encoded_header: str) -> Iterator[None]:
-    """Bind the encoded X-Nexus-Principal for outbound internal-service calls made in this context."""
+def outbound_principal(encoded_header: str | Callable[[], str]) -> Iterator[None]:
+    """Bind X-Nexus-Principal for outbound internal calls; pass a callable to re-sign per request."""
     token = principal_header_var.set(encoded_header)
     try:
         yield
@@ -172,7 +174,8 @@ def _make_request_hook(internal: bool) -> Callable[[httpx.Request], None]:
         tid = trace_id_var.get()
         if tid and REQUEST_ID_HEADER not in request.headers:
             request.headers[REQUEST_ID_HEADER] = tid
-        principal = principal_header_var.get()
+        bound = principal_header_var.get()
+        principal = bound() if callable(bound) else bound
         if internal and principal and PRINCIPAL_HEADER not in request.headers:
             request.headers[PRINCIPAL_HEADER] = principal
 

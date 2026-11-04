@@ -107,7 +107,7 @@ def run_rules(
     try:
         with client("graph") as http:
             graph = HttpGraphPort(body.project_id, http)
-            with outbound_principal(encode_principal_header(principal)):
+            with outbound_principal(lambda: encode_principal_header(principal)):
                 result = run_ruleset(
                     rule_set,
                     PostgresFactsPort(principal.org_id, body.project_id),

@@ -33,7 +33,7 @@ from langgraph.types import Command, interrupt
 from loguru import logger
 from sqlalchemy import select, update
 
-from nexus_agent.service.runs import rule_set_codes
+from nexus_agent.service.runs import RULES_HTTP_TIMEOUT_S, rule_set_codes
 from nexus_common import projects
 from nexus_common.auth import Principal, encode_principal_header
 from nexus_common.db import session_scope
@@ -423,8 +423,8 @@ def run_rules_step(state: AgentState) -> dict[str, Any]:
         group_codes=frozenset(),
         actor=state.get("actor", "svc:agent"),
     )
-    with client("rules") as http:
-        with outbound_principal(encode_principal_header(principal)):
+    with client("rules", read_timeout_s=RULES_HTTP_TIMEOUT_S) as http:
+        with outbound_principal(lambda: encode_principal_header(principal)):
             if scenario == "kyb":
                 response = http.post(
                     "/internal/rules/ubo", json={"project_id": state["project_id"], "persist": True}

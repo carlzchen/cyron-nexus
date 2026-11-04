@@ -136,7 +136,7 @@ def compute_ubo(
     try:
         with client("graph") as http:
             graph = HttpUboGraphPort(body.project_id, http)
-            with outbound_principal(encode_principal_header(principal)):
+            with outbound_principal(lambda: encode_principal_header(principal)):
                 result = compute(
                     project_view,
                     entity_id,

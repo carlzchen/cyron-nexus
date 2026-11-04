@@ -49,6 +49,9 @@ from nexus_contracts.generated.internal import (
 #: Statuses from which a new run may be started (openapi.yaml#/projects/{project_id}/runs).
 STARTABLE_STATUSES = frozenset({"created", "partial", "done", "failed"})
 ACTIVE_RUN_STATUSES = ("running", "interrupted")
+#: A rule run makes one graph query per target; with registry shareholders it exceeds the 60 s default.
+RULES_HTTP_TIMEOUT_S = 900.0
+
 RULE_SET_BY_SCENARIO: dict[str, tuple[str, ...]] = {
     "cn_ipo": ("cn_ipo",),
     "hk_ipo": ("hk_14a", "hk_cornerstone"),  # connected persons (Ch.14A) and cornerstone independence
@@ -391,8 +394,8 @@ def complete_review(principal: Principal, project_id: uuid.UUID) -> RunAccepted:
 def _call_rules(principal: Principal, project_id: uuid.UUID, rule_set_code: str) -> RuleRunResult:
     """Synchronous rules POST; tests replace this function with a fake."""
     body = RuleRunRequest(project_id=project_id, rule_set_code=rule_set_code, rule_ids=None)  # type: ignore[arg-type]
-    with client("rules") as http:
-        with outbound_principal(encode_principal_header(principal)):
+    with client("rules", read_timeout_s=RULES_HTTP_TIMEOUT_S) as http:
+        with outbound_principal(lambda: encode_principal_header(principal)):
             response = http.post(
                 "/internal/rules/runs",
                 json=body.model_dump(mode="json"),
@@ -407,7 +410,10 @@ def _call_rules(principal: Principal, project_id: uuid.UUID, rule_set_code: str)
 def _call_kyb_ubo(principal: Principal, project_id: uuid.UUID) -> UboRunResult:
     """Refresh the persisted beneficial-owner calculation alongside KYB rule flags."""
     body = UboRunRequest(project_id=project_id, entity_id=None, rule_ids=None, persist=True)
-    with client("rules") as http, outbound_principal(encode_principal_header(principal)):
+    with (
+        client("rules", read_timeout_s=RULES_HTTP_TIMEOUT_S) as http,
+        outbound_principal(lambda: encode_principal_header(principal)),
+    ):
         response = http.post("/internal/rules/ubo", json=body.model_dump(mode="json"))
     if response.status_code >= 400:
         raise NexusError("INTERNAL_ERROR", f"UBO calculation returned {response.status_code}")

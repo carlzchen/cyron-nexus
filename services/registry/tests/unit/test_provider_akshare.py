@@ -16,6 +16,7 @@ import pytest
 import respx
 
 from nexus_registry import service as _registry_service  # noqa: F401  # breaks providers <-> lookup cycle
+from nexus_registry.providers import akshare as akshare_module
 from nexus_registry.providers.akshare import (
     AKSHARE_API,
     AkshareProvider,
@@ -104,8 +105,9 @@ def test_stock_code_forms(raw: str) -> None:
 
 
 @respx.mock
-def test_non_listed_not_applicable() -> None:
+def test_non_listed_not_applicable(monkeypatch: pytest.MonkeyPatch) -> None:
     """HK/non-listed entities have no A-share code, so AKShare is not applicable."""
+    monkeypatch.setattr(akshare_module, "_listed_index", dict)
     calls: list[ProviderCallRecord] = []
     result = provider(call_sink=calls.append).lookup(entity(uscc="91310000MA1FL0TX7X"), ["shareholder"])
 

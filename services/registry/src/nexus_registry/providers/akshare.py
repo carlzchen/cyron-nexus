@@ -8,11 +8,16 @@ percent numbers and are divided by 100 before they enter a registry fact.
 
 from __future__ import annotations
 
+import json
 import re
+import tempfile
+import time
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -50,6 +55,14 @@ AKSHARE_HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     ),
 }
+
+#: Full legal name -> A-share code (Eastmoney F10 basic info, ~25k rows, refreshed daily). Prospectus
+#: counterparties carry only a name, so without this AKShare never saw a customer or supplier.
+LISTED_INDEX_URL = "https://datacenter.eastmoney.com/securities/api/data/v1/get"
+LISTED_INDEX_PATH = Path(tempfile.gettempdir()) / "nexus_listed_companies.json"
+LISTED_INDEX_MAX_AGE_S = 24 * 3600
+_LISTED_INDEX: dict[str, str] | None = None
+_NAME_NOISE = re.compile(r"[\s()（）\[\]【】·.,，、]+")
 
 _STOCK_CODE_RE = re.compile(r"^(?:(sh|sz|bj))?(\d{6})(?:\.(sh|sz|bj))?$", re.IGNORECASE)
 
@@ -332,7 +345,69 @@ def stock_code(entity: EntityView) -> str | None:
         code = stock_code_from_text(raw)
         if code is not None:
             return code
-    return None
+    return listed_code_by_name(entity.name) if entity.kind != "person" else None
+
+
+def normalise_company_name(name: str) -> str:
+    return _NAME_NOISE.sub("", unicodedata.normalize("NFKC", name or "")).lower()
+
+
+def listed_code_by_name(name: str) -> str | None:
+    """Exact full-name match only: a wrong company is worse than no lookup."""
+    if not name:
+        return None
+    index = _listed_index()
+    return index.get(normalise_company_name(name)) if index else None
+
+
+def _listed_index() -> dict[str, str]:
+    global _LISTED_INDEX
+    path = LISTED_INDEX_PATH
+    fresh = path.exists() and time.time() - path.stat().st_mtime < LISTED_INDEX_MAX_AGE_S
+    if _LISTED_INDEX is not None and fresh:
+        return _LISTED_INDEX
+    if not fresh:
+        try:
+            rows = _download_listed_index()
+            path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            logger.warning("akshare: listed-company index refresh failed: {}", type(exc).__name__)
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        rows = {}
+    _LISTED_INDEX = {str(key): str(value) for key, value in rows.items()}
+    return _LISTED_INDEX
+
+
+def _download_listed_index() -> dict[str, str]:
+    rows: dict[str, str] = {}
+    with httpx.Client(timeout=30.0, headers={"Referer": "https://emweb.securities.eastmoney.com/"}) as client:
+        page, pages = 1, 1
+        while page <= pages:
+            response = client.get(
+                LISTED_INDEX_URL,
+                params={
+                    "reportName": "RPT_F10_BASIC_ORGINFO",
+                    "columns": "SECUCODE,ORG_NAME",
+                    "pageSize": "500",
+                    "pageNumber": str(page),
+                    "source": "HSF10",
+                    "client": "PC",
+                },
+            )
+            response.raise_for_status()
+            result = response.json().get("result") or {}
+            pages = int(result.get("pages") or 0)
+            for row in result.get("data") or []:
+                code = stock_code_from_text(str(row.get("SECUCODE") or ""))
+                name = normalise_company_name(str(row.get("ORG_NAME") or ""))
+                if code and name:
+                    rows[name] = code
+            page += 1
+    if not rows:
+        raise ValueError("empty listed-company index")
+    return rows
 
 
 def stock_code_from_text(value: str) -> str | None:

@@ -35,7 +35,7 @@ def test_kyb_ubo_request_uses_project_subject_and_persists(monkeypatch: pytest.M
             seen.append((path, json))
             return Response()
 
-    monkeypatch.setattr(runs, "client", lambda name: nullcontext(Http()))
+    monkeypatch.setattr(runs, "client", lambda name, **_kwargs: nullcontext(Http()))
     monkeypatch.setattr(runs, "outbound_principal", lambda header: nullcontext())
     result = runs._call_kyb_ubo(principal, project_id)
     assert result.rule_run_id == rule_run_id
@@ -57,7 +57,7 @@ def test_kyb_ubo_http_failure_is_not_success(monkeypatch: pytest.MonkeyPatch) ->
         def post(self, path: str, *, json: Any) -> Any:
             return type("Response", (), {"status_code": 503})()
 
-    monkeypatch.setattr(runs, "client", lambda name: nullcontext(Http()))
+    monkeypatch.setattr(runs, "client", lambda name, **_kwargs: nullcontext(Http()))
     monkeypatch.setattr(runs, "outbound_principal", lambda header: nullcontext())
     principal = Principal(user_id=None, org_id=uuid.uuid4(), org_code="test", actor="svc:test")
     with pytest.raises(NexusError) as error:

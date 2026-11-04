@@ -433,7 +433,7 @@ def test_kyb_rules_call_ubo_after_graph(seed: Any, monkeypatch: pytest.MonkeyPat
             return Response()
 
     @contextmanager
-    def fake_client(name: str) -> Any:
+    def fake_client(name: str, **_kwargs: Any) -> Any:
         assert name == "rules"
         yield Http()
 
@@ -478,7 +478,7 @@ def test_kyb_rules_rejects_invalid_upstream_result(seed: Any, monkeypatch: pytes
             return Response()
 
     @contextmanager
-    def fake_client(name: str) -> Any:
+    def fake_client(name: str, **_kwargs: Any) -> Any:
         yield Http()
 
     monkeypatch.setattr(graph_flow, "client", fake_client)
