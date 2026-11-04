@@ -237,6 +237,7 @@ services:
     image: nexus/agent:dev
     command: celery -A nexus_agent.tasks worker -Q agent_run -P threads -c 4 -n agent-run@%h
     environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent-run-worker }
+    volumes: [screening-cache:/cache/screening]
     mem_limit: 448m
   agent-control-worker:
     <<: *svc
@@ -245,6 +246,7 @@ services:
     # limit OOMed on a real project (RestartCount=4). Drafts are serialised per project, so -c 1.
     command: celery -A nexus_agent.tasks worker -Q agent_control -P threads -c 1 -n agent-control@%h
     environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent-control-worker }
+    volumes: [screening-cache:/cache/screening]
     mem_limit: 1024m
 
   web:
@@ -371,4 +373,4 @@ services:
     restart: unless-stopped
     profiles: [ops, full]
 
-volumes: { pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {}, nacos-data: {}, keycloak-data: {} }
+volumes: { screening-cache: {}, pg: {}, minio: {}, neo4j: {}, clickhouse: {}, hf-cache: {}, web-node-modules: {}, nacos-data: {}, keycloak-data: {} }

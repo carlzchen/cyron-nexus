@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     mineru_url: str = "http://localhost:8300"
     #: legacy / v1 = self-hosted MinerU; cloud = mineru.net precise-parse API (public documents only:
     #: private file bytes never leave the deployment, see parse_worker.tasks).
+    #: Sanctions screening: OpenSanctions "sanctions" collection (OFAC, UN, EU, UK, MOFCOM, ...),
+    #: CC BY-NC 4.0 — non-commercial use only; a commercial deployment needs a data licence.
+    screening_url: str = "https://data.opensanctions.org/datasets/latest/sanctions/targets.simple.csv"
+    screening_cache_dir: str = "/cache/screening"
+    screening_max_age_h: float = Field(default=24.0, gt=0)
+    screening_fuzzy_cutoff: float = Field(default=92.0, ge=50, le=100)
     mineru_protocol: Literal["legacy", "v1", "cloud"] = "legacy"
     mineru_api_key: SecretStr = SecretStr("")
     mineru_cloud_url: str = "https://mineru.net"

@@ -92,10 +92,18 @@ items:
     rules: [CN-01, CN-02, CN-05, CN-07, CN-08, CN-10, CN-11]
   - code: b4-screening
     title: 9. 制裁、PEP、诉讼与负面新闻筛查（Screening results）
-    source: manual
+    source: screening
     when_missing: manual_required
     sort_order: 90
     body: 'item["b4-screening"].body'
+    table:
+      columns:
+        - {key: name, label: 被筛查名称, default: "—"}
+        - {key: role, label: 角色, default: "—"}
+        - {key: listed_name, label: 名单所列名称, default: "—"}
+        - {key: datasets, label: 名单来源, default: "—"}
+        - {key: score, label: 相似度, default: "—"}
+        - {key: url, label: 链接, default: "—"}
   - code: b4-redflags
     title: 10. 风险提示（Red flags and risk assessment）
     source: rule

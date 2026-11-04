@@ -143,7 +143,7 @@ def test_sac_ipo_covers_required_codes() -> None:
 
 def test_sac_ipo_items_declare_source_and_when_missing() -> None:
     for item in TEMPLATES["sac_ipo"].items:
-        assert item.source in {"rule", "fact_query", "graph", "manual"}
+        assert item.source in {"rule", "fact_query", "graph", "manual", "screening"}
         assert item.when_missing in WHEN_MISSING_VALUES
 
 
@@ -224,7 +224,7 @@ def test_every_item_declares_when_missing() -> None:
         raw = _raw_mapping(asset)
         for item in raw["items"]:
             assert item["when_missing"] in WHEN_MISSING_VALUES
-            assert item["source"] in {"rule", "fact_query", "graph", "manual"}
+            assert item["source"] in {"rule", "fact_query", "graph", "manual", "screening"}
         validator.validate(raw)
 
 

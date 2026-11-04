@@ -28,6 +28,6 @@ COPY services ./services
 COPY native ./native
 COPY db ./db
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --package ${PACKAGE} \
- && useradd --create-home --uid 10001 nexus && mkdir -p /cache && chown nexus /cache
+ && useradd --create-home --uid 10001 nexus && mkdir -p /cache/hf /cache/screening && chown -R nexus /cache
 USER nexus
 ENV PATH="/app/.venv/bin:$PATH"

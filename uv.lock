@@ -1921,6 +1921,7 @@ dependencies = [
     { name = "langgraph-checkpoint-postgres" },
     { name = "nexus-common" },
     { name = "python-docx" },
+    { name = "rapidfuzz" },
 ]
 
 [package.metadata]
@@ -1931,6 +1932,7 @@ requires-dist = [
     { name = "langgraph-checkpoint-postgres", specifier = ">=2.0" },
     { name = "nexus-common", editable = "packages/nexus-common" },
     { name = "python-docx", specifier = ">=1.1" },
+    { name = "rapidfuzz", specifier = ">=3.10" },
 ]
 
 [[package]]

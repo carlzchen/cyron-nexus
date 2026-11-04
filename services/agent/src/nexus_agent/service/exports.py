@@ -38,6 +38,7 @@ from loguru import logger
 from sqlalchemy import func, select, update
 
 from nexus_agent.service import manifest as manifest_service
+from nexus_agent.service import screening
 from nexus_agent.templates import TemplateAsset, get_templates
 from nexus_agent.templates.docx_utils import extract_placeholders
 from nexus_agent.templates.mapping import load_mapping
@@ -486,6 +487,8 @@ def _build_item(item: Any, ctx: BuildContext, org_id: uuid.UUID) -> _Outcome:
 
     if item.source == "manual":
         return _Outcome(status="manual_required", body="", reason=f"需人工补充：{item.title}")
+    if item.source == "screening":
+        return _build_screening_item(item, ctx)
 
     confirmed = _item_flags(item, ctx.confirmed_flags)
     if item.rules:
@@ -818,6 +821,64 @@ def _build_ubo_item(item: Any, ctx: BuildContext) -> _Outcome:
             )
     return _Outcome(
         status="manual_required", body="", reason="受益人计算记录、数据来源或结论完整性需人工核实和补充"
+    )
+
+
+#: Fact payload field -> role of the screened name in the KYC file.
+_SCREENING_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("shareholder", "company_name", "发行人"),
+    ("officer", "company_name", "发行人"),
+    ("shareholder", "holder_name", "股东"),
+    ("officer", "person_name", "董监高"),
+    ("top_customer", "counterparty_name", "主要客户"),
+    ("top_supplier", "counterparty_name", "主要供应商"),
+    ("disclosed_related_party", "party_name", "关联方"),
+    ("subsidiary", "subsidiary_name", "子公司"),
+)
+
+
+def screening_subjects(facts: tuple[FactView, ...]) -> list[screening.Subject]:
+    seen: dict[str, screening.Subject] = {}
+    for kind, field_name, role in _SCREENING_FIELDS:
+        for fact in facts:
+            name = str(dict(fact.payload).get(field_name) or "").strip() if fact.kind == kind else ""
+            if name and name not in seen:
+                seen[name] = screening.Subject(name=name, role=role)
+    return list(seen.values())
+
+
+def _build_screening_item(item: Any, ctx: BuildContext) -> _Outcome:
+    subjects = screening_subjects(ctx.facts)
+    if not subjects:
+        return _Outcome(
+            status="manual_required", body="", reason="本项目没有可筛查的名称（无已校验事实），需人工补充"
+        )
+    try:
+        result = screening.screen(subjects)
+    except screening.ScreeningUnavailable as exc:
+        return _Outcome(status="manual_required", body="", reason=f"制裁名单暂不可用（{exc}），需人工筛查")
+    scope = (
+        f"已对 {result.screened} 个名称（发行人、股东、董监高、主要客户与供应商、关联方、子公司）比对 OpenSanctions "
+        f"制裁合集（含 OFAC SDN、联合国、欧盟、英国、中国商务部等名单，数据日期 {result.list_date}）。"
+        "仅按名称比对，未覆盖 PEP、诉讼与负面新闻，音译差异可能漏检，需人工补充。"
+    )
+    if not result.matches:
+        return _Outcome(status="generated", body=f"{scope}名称比对{NOT_FOUND_TEXT}。")
+    rows = [
+        {
+            "name": match.subject.name,
+            "role": match.subject.role,
+            "listed_name": match.listed_name,
+            "datasets": match.datasets,
+            "score": f"{match.score:.0f}",
+            "url": match.url,
+        }
+        for match in result.matches
+    ]
+    return _Outcome(
+        status="generated",
+        body=f"{scope}命中 {len(rows)} 项疑似匹配，须人工确认是否为同一主体（核对证件号、出生日期、国籍、地址）。",
+        rows=rows,
     )
 
 

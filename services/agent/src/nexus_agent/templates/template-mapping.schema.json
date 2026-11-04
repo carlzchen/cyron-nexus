@@ -78,7 +78,8 @@
             "rule",
             "fact_query",
             "graph",
-            "manual"
+            "manual",
+            "screening"
           ]
         },
         "when_missing": {

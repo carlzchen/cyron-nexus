@@ -19,10 +19,10 @@ from typing import Any, Literal
 import yaml
 from jsonschema import Draft202012Validator
 
-Source = Literal["rule", "fact_query", "graph", "manual"]
+Source = Literal["rule", "fact_query", "graph", "manual", "screening"]
 WhenMissing = Literal["manual_required", "not_applicable"]
 
-SOURCES: tuple[Source, ...] = ("rule", "fact_query", "graph", "manual")
+SOURCES: tuple[Source, ...] = ("rule", "fact_query", "graph", "manual", "screening")
 WHEN_MISSING_VALUES: tuple[WhenMissing, ...] = ("manual_required", "not_applicable")
 
 SCHEMA_PATH = Path(__file__).with_name("template-mapping.schema.json")
