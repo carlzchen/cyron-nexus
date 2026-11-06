@@ -29,7 +29,7 @@
 .bf-agents li.done i::after{content:"";position:absolute;left:6px;top:3px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
 @keyframes bf-spin{to{transform:rotate(360deg)}}
 .bf-in{animation:bf-fade .5s ease-out}
-@keyframes bf-fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes bf-fade{from{transform:translateY(8px)}to{transform:none}}
 
 /* hero + verdict */
 .bf-hero{display:flex;justify-content:space-between;gap:24px;align-items:flex-end;padding-bottom:26px;border-bottom:1px solid var(--line)}

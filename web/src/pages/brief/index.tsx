@@ -7,6 +7,7 @@ import { loadAllPages } from "@/api/pagination";
 import { buildBrief, shortDoc, type Brief, type Evidence, type Finding, type Row } from "./model";
 import { downloadWord } from "./word";
 import { Shell } from "./Shell";
+import { GraphCanvas } from "@/pages/graph/GraphCanvas";
 
 const RUNNING = new Set(["created", "ingesting", "parsing", "extracting", "enriching", "graphing", "ruling"]);
 
@@ -164,6 +165,16 @@ const TABS: { key: keyof Brief; label: string; cols: [string, string][] }[] = [
   { key: "transactions", label: "关联交易", cols: [["year", "年度"], ["name", "对方"], ["amount", "金额"]] },
 ];
 
+function MiniGraph({ id }: { id: string }) {
+  const graph = useQuery({
+    queryKey: ["bf-graph", id],
+    queryFn: async () => unwrap(await api.GET("/projects/{project_id}/graph", { params: { path: { project_id: id }, query: { depth: 2, include_weak: true } } })),
+  });
+  if (graph.isLoading) return <p className="bf-muted">正在加载关系图…</p>;
+  if (!graph.data?.nodes.length) return <p className="bf-muted">暂无关系数据</p>;
+  return <GraphCanvas subgraph={graph.data} height={460} />;
+}
+
 function Report({ id, b }: { id: string; b: Brief }) {
   const [tab, setTab] = useState(0);
   const verdict = verdictOf(b);
@@ -202,6 +213,8 @@ function Report({ id, b }: { id: string; b: Brief }) {
         </Section>
 
         {b.notices.length > 0 && <Section title="一般提示" count={b.notices.length}>{b.notices.map((f, i) => <FindingCard key={f.ruleId} id={id} f={f} n={i + 1} />)}</Section>}
+
+        <Section title="关系图"><MiniGraph id={id} /></Section>
 
         <Section title="资料缺口" count={b.gaps.length}>
           <div className="bf-gaps">
