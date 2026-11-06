@@ -370,7 +370,7 @@ def _listed_index() -> dict[str, str]:
         try:
             rows = _download_listed_index()
             path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-        except (httpx.HTTPError, OSError, ValueError) as exc:
+        except Exception as exc:  # best-effort hint: enrich must never fail because the index is unreachable
             logger.warning("akshare: listed-company index refresh failed: {}", type(exc).__name__)
     try:
         rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

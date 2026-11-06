@@ -229,6 +229,7 @@ services:
     <<: *svc
     image: nexus/agent:dev
     command: uvicorn nexus_agent.app:app --host 0.0.0.0 --port 8005 --no-access-log
+    volumes: [screening-cache:/cache/screening]
     environment: { <<: *app-env, NEXUS_SERVICE_NAME: agent, PORT: "8005" }
     healthcheck: *http-health
     mem_limit: 512m  # 320m OOM after python-docx/jieba for working papers and Q&A

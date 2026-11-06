@@ -28,6 +28,7 @@ import ProjectsPage from "@/pages/projects";
 import ReportPage from "@/pages/report";
 import HomePage from "@/pages/home";
 import BriefPage from "@/pages/brief";
+import QuickPage from "@/pages/quick";
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000 } } });
 
@@ -56,6 +57,7 @@ export function AppRoutes() {
       <Route path="/login/callback" element={<LoginCallbackPage />} />
       <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
       <Route path="/brief/:id" element={<RequireAuth><BriefPage /></RequireAuth>} />
+      <Route path="/quick" element={<RequireAuth><QuickPage /></RequireAuth>} />
       <Route path="/projects" element={<ProtectedLayout />}>
         <Route index element={<ProjectsPage />} />
       </Route>

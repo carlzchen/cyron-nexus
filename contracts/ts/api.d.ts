@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/quick-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 上市公司快速核查报告（公开结构化数据 + 制裁筛查，秒级返回，转发 agent） */
+        get: operations["quickReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/issuers/search": {
         parameters: {
             query?: never;
@@ -1114,6 +1131,38 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 快速核查报告。字段见 services/agent/src/nexus_agent/service/quick.py（company、shareholders、controllers、executives、dealings、screening、findings、agents、seconds、sources）。 */
+        QuickReport: {
+            company: {
+                [key: string]: unknown;
+            };
+            as_of?: string;
+            shareholders?: {
+                [key: string]: string;
+            }[];
+            controllers?: {
+                [key: string]: string;
+            }[];
+            executives?: {
+                [key: string]: string;
+            }[];
+            dealings?: {
+                [key: string]: string;
+            }[];
+            screening?: {
+                [key: string]: unknown;
+            };
+            findings: {
+                [key: string]: unknown;
+            }[];
+            agents: {
+                [key: string]: unknown;
+            }[];
+            seconds: number;
+            sources?: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** @enum {string} */
         ErrorCode: "UNAUTHORIZED" | "TOKEN_EXPIRED" | "FORBIDDEN" | "VALIDATION_ERROR" | "RATE_LIMITED" | "PROJECT_NOT_FOUND" | "PROJECT_EXISTS" | "INVALID_PROJECT_STATE" | "PIPELINE_RUNNING" | "OPEN_FLAGS_REMAIN" | "MEMBER_EXISTS" | "USER_NOT_FOUND" | "GROUP_NOT_FOUND" | "DOCUMENT_NOT_FOUND" | "PAGE_NOT_FOUND" | "TASK_NOT_FOUND" | "INVALID_TASK_STATE" | "FLAG_NOT_FOUND" | "CANDIDATE_NOT_FOUND" | "EDGE_NOT_FOUND" | "ENTITY_NOT_FOUND" | "ISSUER_NOT_FOUND" | "UPSTREAM_UNAVAILABLE" | "LOCAL_MODEL_UNAVAILABLE" | "LLM_OUTPUT_INVALID" | "NOT_IMPLEMENTED" | "INTERNAL_ERROR" | "SELF_REVIEW_FORBIDDEN" | "PENDING_CANDIDATES_REMAIN" | "RULES_RERUNNING" | "PROJECT_HAS_REVIEWS" | "MEMBER_NOT_FOUND" | "NO_ACTIVE_RUN" | "RULE_RUN_NOT_FOUND" | "EXPORT_NOT_FOUND" | "EXPORT_NOT_READY" | "TEMPLATE_NOT_FOUND" | "TEMPLATE_INVALID" | "UPLOAD_NOT_FOUND" | "UNSUPPORTED_FILE_TYPE" | "FILE_TOO_LARGE" | "BANK_IMPORT_NOT_FOUND" | "BANK_MAPPING_NOT_FOUND" | "INVALID_BANK_MAPPING" | "INVALID_BANK_IMPORT_STATE" | "QA_SESSION_NOT_FOUND" | "MODEL_VERSION_NOT_FOUND" | "MODEL_UNAVAILABLE" | "EVAL_RUN_NOT_FOUND" | "EVAL_RUNNING" | "REVIEW_INCOMPLETE" | "CONFIG_KEY_UNKNOWN";
         Problem: {
@@ -2444,6 +2493,33 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    quickReport: {
+        parameters: {
+            query: {
+                /** @description 公司全称、简称或 A 股代码 */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ProjectNotFound"];
+            422: components["responses"]["ValidationError"];
+            502: components["responses"]["UpstreamError"];
         };
     };
     searchIssuers: {

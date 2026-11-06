@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query
 
 from nexus_common.auth import Principal
 from nexus_common.errors import NexusError
-from nexus_contracts.generated.api import Exchange, IssuerCandidatePage
+from nexus_contracts.generated.api import Exchange, IssuerCandidatePage, QuickReport
 from nexus_gateway.clients import Internal
 from nexus_gateway.deps import gateway_principal, rate_limited, validate_request_id
 
@@ -82,3 +82,13 @@ def search_issuers(
 
 
 __all__ = ["router"]
+
+
+@router.get("/quick-report", response_model=QuickReport, operation_id="quickReport")
+def quick_report(
+    current: Annotated[Principal, Depends(gateway_principal)],
+    q: Annotated[str, Query(min_length=2, max_length=100)],
+) -> QuickReport:
+    """Seconds-level report for an A-share listed company from public structured data (agent)."""
+    with Internal(current) as internal:
+        return internal.agent.quick_report(q.strip())

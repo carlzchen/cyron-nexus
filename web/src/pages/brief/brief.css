@@ -97,3 +97,12 @@
 .hm-list button span{grid-row:2;color:var(--mute);font-size:13px;margin-top:2px}
 .hm-list button em{grid-row:1/3;grid-column:2;align-self:center;font-style:normal;color:var(--gold);font-size:13px}
 @media (max-width:720px){.bf-hero{flex-direction:column;align-items:flex-start}.bf-kpis{grid-template-columns:repeat(2,1fr)}.hm h1{font-size:32px}.bf-top{padding:12px 18px}.bf-user{display:none}}
+.bf-agents-row{grid-template-columns:repeat(5,1fr);margin:22px 0 0}
+.bf-agents-row li{grid-template-columns:18px 1fr;padding:10px 12px;gap:8px}
+.bf-agents-row li em{grid-column:2;font-size:12px}
+.bf-agents-row li span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bf-profile{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.bf-profile div{background:var(--card);padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.bf-profile span{font-size:12px;color:var(--mute)}.bf-profile b{font-weight:500;font-size:14px;word-break:break-all}
+.hm-quick{border-color:var(--gold)!important;background:#fbf7ee!important}
+@media (max-width:720px){.bf-agents-row{grid-template-columns:1fr 1fr}.bf-profile{grid-template-columns:1fr 1fr}}

@@ -16,7 +16,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI
 
-from nexus_agent.routers import exports, qa, runs, templates
+from nexus_agent.routers import exports, qa, quick, runs, templates
 from nexus_common.auth import Principal, internal_principal
 from nexus_common.context import trace_id_var
 from nexus_common.health import standard_checks
@@ -32,6 +32,7 @@ EVAL_QUEUE = "agent_control"
 #: operationId per (method, path) from contracts/internal.yaml. FastAPI derives the id from the function
 #: name by default, so the contract ids are assigned to the router entries before they are mounted.
 CONTRACT_OPERATION_IDS: dict[tuple[str, str], str] = {
+    ("GET", "/internal/agent/quick"): "agentQuickReport",
     ("POST", "/internal/agent/projects/{project_id}/runs"): "agentStartRun",
     ("POST", "/internal/agent/projects/{project_id}/review:complete"): "agentCompleteReview",
     ("POST", "/internal/agent/projects/{project_id}/rerun-rules"): "agentRerunRules",
@@ -108,6 +109,7 @@ def create_app() -> FastAPI:
         exports.router,
         templates.router,
         qa.router,
+        quick.router,
         eval_router,
     )
     _apply_contract_operation_ids(*service_routers)

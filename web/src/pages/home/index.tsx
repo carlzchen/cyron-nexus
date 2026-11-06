@@ -47,9 +47,14 @@ export default function HomePage() {
     onSuccess: (p) => navigate(`/brief/${p.id}`),
   });
 
+  const needle = q.trim();
+  const exact = known.find((p) => cleanName(p.title) === needle || p.title === needle);
+  const quick = () => navigate(`/quick?q=${encodeURIComponent(needle)}`);
+  // Enter: a company we already analysed opens its deep report; anything else gets the quick report.
   const submit = () => {
-    if (known[0]) navigate(`/brief/${known[0].id}`);
-    else if (fresh[0]) create.mutate(fresh[0]);
+    if (exact) navigate(`/brief/${exact.id}`);
+    else if (needle.length >= 2) quick();
+    else if (known[0]) navigate(`/brief/${known[0].id}`);
   };
 
   return (
@@ -59,12 +64,22 @@ export default function HomePage() {
         <h1>输入公司名称，<br />生成关联关系核查报告</h1>
         <p className="hm-sub">自动读取招股书与问询回复，识别隐藏关联方、客户供应商重叠和持股平台，给出结论、证据页码和核查建议。</p>
         <form className="hm-search" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="例如：广东钶锐锶数控技术股份有限公司" />
-          <button type="submit" disabled={!known.length && !fresh.length}>生成报告</button>
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="公司全称、简称或股票代码，例如：宁德时代" />
+          <button type="submit" disabled={q.trim().length < 2 && !known.length}>生成报告</button>
         </form>
         {create.error && <p className="bf-error">{String((create.error as Error).message ?? "新建失败")}</p>}
 
         <div className="hm-list">
+          {needle.length >= 2 && !exact && (
+            <>
+              <p className="hm-h">上市公司 · 秒级快速报告</p>
+              <button type="button" className="hm-quick" onClick={quick}>
+                <b>{needle}</b>
+                <span>工商信息、前十大股东、实际控制人、董监高、制裁筛查 · 约 3 秒</span>
+                <em>快速报告 →</em>
+              </button>
+            </>
+          )}
           {known.length > 0 && <p className="hm-h">{q.trim() ? "已有数据 · 秒出报告" : "最近的公司"}</p>}
           {known.map((p) => (
             <button type="button" key={p.id} onClick={() => navigate(`/brief/${p.id}`)}>

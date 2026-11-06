@@ -20,6 +20,7 @@ from nexus_contracts.generated.api import (
     Exchange,
     IssuerCandidate,
     IssuerCandidatePage,
+    QuickReport,
     RunAccepted,
     Subgraph,
 )
@@ -195,6 +196,11 @@ class AgentClient(_Group):
     def rerun_rules(self, project_id: uuid.UUID) -> RuleRunResult:
         payload = self._request("POST", f"/internal/agent/projects/{project_id}/rerun-rules")
         return RuleRunResult.model_validate(payload)
+
+    def quick_report(self, name: str) -> QuickReport:
+        return QuickReport.model_validate(
+            self._request("GET", "/internal/agent/quick", params={"name": name})
+        )
 
 
 class Internal:

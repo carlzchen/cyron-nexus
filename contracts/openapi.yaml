@@ -55,6 +55,27 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /quick-report:
+    get:
+      tags: [issuers]
+      operationId: quickReport
+      summary: 上市公司快速核查报告（公开结构化数据 + 制裁筛查，秒级返回，转发 agent）
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 公司全称、简称或 A 股代码
+          schema: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QuickReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
   /issuers/search:
     get:
       tags: [issuers]
@@ -1603,6 +1624,23 @@ components:
           schema: { $ref: "#/components/schemas/ProjectExistsProblem" }
 
   schemas:
+    QuickReport:
+      type: object
+      description: 快速核查报告。字段见 services/agent/src/nexus_agent/service/quick.py（company、shareholders、controllers、executives、dealings、screening、findings、agents、seconds、sources）。
+      required: [company, findings, agents, seconds]
+      additionalProperties: true
+      properties:
+        company: { type: object, additionalProperties: true }
+        as_of: { type: string }
+        shareholders: { type: array, items: { type: object, additionalProperties: { type: string } } }
+        controllers: { type: array, items: { type: object, additionalProperties: { type: string } } }
+        executives: { type: array, items: { type: object, additionalProperties: { type: string } } }
+        dealings: { type: array, items: { type: object, additionalProperties: { type: string } } }
+        screening: { type: object, additionalProperties: true }
+        findings: { type: array, items: { type: object, additionalProperties: true } }
+        agents: { type: array, items: { type: object, additionalProperties: true } }
+        seconds: { type: number }
+        sources: { type: array, items: { type: string } }
     ErrorCode:
       type: string
       enum:

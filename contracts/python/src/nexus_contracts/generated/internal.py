@@ -133,6 +133,27 @@ class RelType(
     ]
 
 
+class QuickReport(BaseModel):
+    """
+    快速核查报告。字段见 services/agent/src/nexus_agent/service/quick.py（company、shareholders、controllers、executives、dealings、screening、findings、agents、seconds、sources）。
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    company: dict[str, Any]
+    as_of: str | None = None
+    shareholders: list[dict[str, str]] | None = None
+    controllers: list[dict[str, str]] | None = None
+    executives: list[dict[str, str]] | None = None
+    dealings: list[dict[str, str]] | None = None
+    screening: dict[str, Any] | None = None
+    findings: list[dict[str, Any]]
+    agents: list[dict[str, Any]]
+    seconds: float
+    sources: list[str] | None = None
+
+
 class ErrorCode(
     RootModel[
         Literal[
