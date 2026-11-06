@@ -26,6 +26,8 @@ import TemplatesPage from "@/pages/templates";
 import UploadsPage from "@/pages/uploads";
 import ProjectsPage from "@/pages/projects";
 import ReportPage from "@/pages/report";
+import HomePage from "@/pages/home";
+import BriefPage from "@/pages/brief";
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000 } } });
 
@@ -52,6 +54,8 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/login/callback" element={<LoginCallbackPage />} />
+      <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
+      <Route path="/brief/:id" element={<RequireAuth><BriefPage /></RequireAuth>} />
       <Route path="/projects" element={<ProtectedLayout />}>
         <Route index element={<ProjectsPage />} />
       </Route>
@@ -76,7 +80,7 @@ export function AppRoutes() {
         <Route path="exports" element={<ExportsPage />} />
         <Route path="report" element={<ReportPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/projects" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

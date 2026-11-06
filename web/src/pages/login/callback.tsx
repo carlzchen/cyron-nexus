@@ -31,7 +31,7 @@ export default function LoginCallbackPage() {
     }
     void flight.current.then(session => {
       if (!active) return;
-      client.clear(); auth.setOidc(session); navigate("/projects", { replace: true });
+      client.clear(); auth.setOidc(session); navigate("/", { replace: true });
     }).catch(() => {
       if (!active) return;
       auth.clear(); setError(t("login.callback_error"));

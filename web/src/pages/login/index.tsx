@@ -31,7 +31,7 @@ export default function LoginPage() {
     }
     setError(null);
     auth.set(value);
-    navigate("/projects", { replace: true });
+    navigate("/", { replace: true });
   };
 
   return (

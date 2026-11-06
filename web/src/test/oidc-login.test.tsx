@@ -87,11 +87,11 @@ test("StrictMode callback exchanges once, clears URL and rejects app access fail
 });
 test("AC3: explicit dev mode retains original debug entry",async()=>{vi.stubEnv("VITE_AUTH_MODE","dev");mount("/login");expect(await screen.findByTestId("login-token")).toBeInTheDocument();expect(screen.queryByRole("button",{name:"企业账号登录"})).not.toBeInTheDocument();});
 
-test("AC1: successful browser callback enters projects without manual credentials",async()=>{
+test("AC1: successful browser callback enters the home page without manual credentials",async()=>{
  await begin();
  server.use(http.get("/api/v1/projects",()=>HttpResponse.json({items:[],total:0,page:1,size:20})));
  mount(`/login/callback${callback()}`);
- expect(await screen.findByTestId("page-projects")).toBeInTheDocument();
+ expect(await screen.findByTestId("page-home")).toBeInTheDocument();
  expect(auth.get()).toBe("access-token");expect(calls).toBe(1);
 });
 test("401 clears OIDC credentials",async()=>{

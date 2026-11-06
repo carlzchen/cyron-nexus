@@ -75,6 +75,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   });
 
   const workspaceItems = [
+    { key: "home", label: <Link to="/">{t("nav.home")}</Link> },
     { key: "projects", label: <Link to="/projects">{t("nav.projects")}</Link> },
     { key: "kyb", label: <Link to="/kyb">{t("nav.kyb")}</Link> },
     { key: "templates", label: <Link to="/templates">{t("nav.templates")}</Link> },

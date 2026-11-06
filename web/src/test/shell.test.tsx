@@ -41,7 +41,7 @@ describe("auth guard", () => {
     expect(await screen.findByTestId("page-login")).toBeInTheDocument();
   });
 
-  test("login stores the token and enters /projects", async () => {
+  test("login stores the token and enters the home page", async () => {
     const user = userEvent.setup();
     auth.clear();
     renderApp("/login");
@@ -51,7 +51,7 @@ describe("auth guard", () => {
 
     expect(auth.get()).toBe("dev-token");
     expect(localStorage.getItem("nexus.token")).toBe("dev-token");
-    expect(await screen.findByTestId("page-projects")).toBeInTheDocument();
+    expect(await screen.findByTestId("page-home")).toBeInTheDocument();
   });
 
   test("401 clears the token and returns to /login", async () => {

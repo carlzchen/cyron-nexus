@@ -274,7 +274,11 @@ class Neo4jStore:
                 for rel in path.relationships:
                     edge = _edge_from_rel(rel)
                     edges[edge.edge_key] = edge
-        ordered_ids = list(dict.fromkeys(uuid.UUID(value) for value in ids))
+        # Start entities with no qualifying path are absent from `nodes`; they are not part of the
+        # subgraph, and looking them up would raise and push every read onto the PG fallback.
+        ordered_ids = [
+            node_id for node_id in dict.fromkeys(uuid.UUID(value) for value in ids) if node_id in nodes
+        ]
         ordered_ids.extend(sorted((node_id for node_id in nodes if node_id not in ordered_ids), key=str))
         truncated = len(ordered_ids) > node_limit
         kept = set(ordered_ids[:node_limit])
